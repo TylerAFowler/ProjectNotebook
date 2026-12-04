@@ -1,6 +1,6 @@
 ProjectNotebook prototype: build D, built from the object definitions (3-4 Dec 2026).
 Throwaway prototype, not product code. This copy is EMPTY: setup has not been run. It is the one to keep your own
-notes in. The same plugin with test data: ../sample/.
+notes in. The same plugin with test data: ../sample_vault/.
 
 WHAT IT IS
 An Obsidian vault (Obsidian 1.13.0 or later; checked in 1.15.1 on Linux, not on Windows) with one plugin,

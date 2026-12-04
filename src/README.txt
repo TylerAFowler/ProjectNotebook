@@ -13,12 +13,12 @@ schema.json                           the object definitions as data (generated 
 versions.json                         plugin version -> lowest Obsidian version it needs
 build.mjs                             joins the parts into main.js (not committed) and checks it with node --check
 
-tools/demo.js                         makes the demo vault (examples/demo/) through the plugin's own functions: run it
+tools/demo.js                         makes the demo vault (examples/demo_vault/) through the plugin's own functions: run it
                                       in Obsidian's developer console on a vault just set up with __pn.runSetup('Sam
                                       Carter', ['Crash Data Systems', 'Permits Portal'])
 tools/mkdemo.mjs                      the same, driven from outside; needs a test driver that is not in this repository
 
 TO CHANGE THE PLUGIN
-Edit src/, then from the repository root: node build.mjs examples/empty examples/demo examples/sample
+Edit src/, then from the repository root: node build.mjs examples/empty_vault examples/demo_vault examples/sample_vault
 (Node.js 18 or later). That builds main.js and installs main.js, manifest.json, styles.css and schema.json into each
 vault named. The test scripts that checked it are not in this repository.

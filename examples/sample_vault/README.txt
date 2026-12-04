@@ -1,14 +1,14 @@
 ProjectNotebook prototype: build D with test data (3-4 Dec 2026).
-Throwaway prototype, not product code. The same plugin as ../empty/ (the empty copy for your own notes); this copy
+Throwaway prototype, not product code. The same plugin as ../empty_vault/ (the empty copy for your own notes); this copy
 has setup done and test data made through the plugin's own functions, to look around and for the checks.
 
 WHAT IT IS
 An Obsidian vault (Obsidian 1.13.0 or later; checked in 1.15.1 on Linux, not on Windows) with one plugin,
-"Project Notebook (build D)" (.obsidian/plugins/pn-buildd/). What build D is: ../empty/README.txt, "WHAT IT IS".
+"Project Notebook (build D)" (.obsidian/plugins/pn-buildd/). What build D is: ../empty_vault/README.txt, "WHAT IT IS".
 
 WHAT A NEW USER SEES
 This copy skips the welcome dialog (setup was done when the test data was made, with You = Alex Morgan and the areas
-App Dev & Support and Crash Database). To see the setup itself, open ../empty/; its README goes through it step by
+App Dev & Support and Crash Database). To see the setup itself, open ../empty_vault/; its README goes through it step by
 step. Here: open the folder as a vault, trust the plugin when Obsidian asks, and Home opens with the Navigator in the
 left sidebar.
 
@@ -40,7 +40,7 @@ WHAT TO TRY
 9. Edit a note by hand (for example type a parent: that is the task's own subtask) and run "Check references".
 
 NOT BUILT
-As in ../empty/README.txt: recurring meetings, external projects, "- [ ] text" conversion, issues and
+As in ../empty_vault/README.txt: recurring meetings, external projects, "- [ ] text" conversion, issues and
 requirements, daily and weekly views, email, sync features; Windows not checked. The Undo history lives outside the
 vault (on Windows in %LOCALAPPDATA%\ProjectNotebook\), so it starts empty on your machine.
 

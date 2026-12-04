@@ -13,7 +13,7 @@ The repository is now an Obsidian **plugin**, not a vault template. Working prot
   and a History command); **rules** that refuse what is never allowed and ask before what is usually wrong, with
   anything you continue past listed in the **Inbox**.
 - New: a **first-run setup** (your name, your areas).
-- New: `examples/empty` (start here), `examples/demo` (invented data, for showing it), `examples/sample` (test data).
+- New: `examples/empty_vault` (start here), `examples/demo_vault` (invented data, for showing it), `examples/sample_vault` (test data).
 - Titles: in Reading view the title cannot be typed over; change it with ✎ Edit, the Change title command, or the
   title in Editing view. Titles of the plugin's own pages (Home, Inbox …) cannot be changed.
 - Link previews close a moment after the mouse leaves them.

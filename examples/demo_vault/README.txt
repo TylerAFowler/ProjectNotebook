@@ -1,5 +1,5 @@
 ProjectNotebook prototype: build D demo vault (4 Dec 2026).
-A small, realistic-looking vault for showing what Project Notebook does. Same plugin as ../empty/. All people,
+A small, realistic-looking vault for showing what Project Notebook does. Same plugin as ../empty_vault/. All people,
 systems and numbers are invented. Nothing in it is deliberately broken: the Inbox is empty and "Check references"
 finds nothing.
 
@@ -37,5 +37,5 @@ A DEMO PATH (about ten minutes)
     it asks, then Undo.
 
 NOT BUILT
-As ../empty/README.txt: recurring meetings, external projects, "- [ ] text" conversion, issues and requirements,
+As ../empty_vault/README.txt: recurring meetings, external projects, "- [ ] text" conversion, issues and requirements,
 daily and weekly views, email, sync features; Windows not checked.

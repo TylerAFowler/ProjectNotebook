@@ -1,7 +1,7 @@
 // Builds the plugin: joins src/*.js (in name order: 00-head.js ... 80-plugin.js) into main.js and checks it.
 // The parts are plain scripts sharing one scope, not modules, so they are joined rather than bundled.
 //   node build.mjs                      build main.js (ignored by Git)
-//   node build.mjs examples/demo ...    build, then install the plugin into each vault given
+//   node build.mjs examples/demo_vault ...    build, then install the plugin into each vault given
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
