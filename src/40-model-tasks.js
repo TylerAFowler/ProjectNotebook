@@ -1,0 +1,328 @@
+// =====================================================================================================
+// Step 6, tasks. Derived values (home, owners, order, "2/4", "next:", split / block, waiting on / blocked by, list
+// membership, next action) and every write a task has, each one transaction. Methods are mixed into the plugin.
+// =====================================================================================================
+const TaskModel = {
+  // ---------- basics ----------
+  sv() { return this.store.memo('sv', '', () => new StoreView(this.store)); },
+  exists(id) { return this.store.exists(id); },
+  fm(id) { return this.store.fm(id) || {}; },
+  nameOf(id) { return this.store.nameOf(id); },
+  idOf(f) { return f instanceof TFile ? f.basename : f || null; },
+  fileOf(id) { return this.store.file(id); },
+  // the title shown everywhere; a note that cannot be found: its title from .trash, else the words of the link
+  titleOf(id, text) { if (this.store.exists(id)) { const t = this.store.fm(id)?.title; return t != null && String(t).trim() ? String(t) : id; } return this.trashTitle(id) || text || id; },
+  label(id) { return this.isYou(id) ? 'You' : this.titleOf(id); },
+  you() { const y = this.settings.you; return y && this.store.exists(y) ? y : null; },
+  isYou(id) { return !!id && id === this.settings.you; },
+  isOurs(id) { const n = this.store.nameOf(id); return !!n || !!this.pageKeyOf(id); },
+  pageKeyOf(id) { const fm = this.store.fm(id); if (!fm) return null; if (fm.type === 'page' && fm.page) return String(fm.page); if (fm.type === 'archive') return 'archive'; return null; },
+  // the plugin's own pages are views, not objects: their titles are fixed (BD5); General Knowledge too (BD4: a view)
+  isViewPage(id) { return !!id && (PAGES.some(p => this.page(p.key) === id) || id === this.settings.generalKnowledge); },
+  page(key) { const p = PAGES.find(x => x.key === key); const f = p && this.app.vault.getAbstractFileByPath(p.file); return f instanceof TFile ? f.basename : null; },
+  linkText(id) { const t = this.titleOf(id); return this.pageKeyOf(id) || this.store.schema.singletons[id] ? `[[${id}]]` : t.includes(']]') || t === id ? `[[${id}]]` : `[[${id}|${t}]]`; },
+  // a reference as the views draw it: { id, text, state: ok | deleted | missing }
+  ref(e) { if (!e) return null; if (e.to && this.store.exists(e.to)) return { id: e.to, text: this.label(e.to), state: 'ok' }; if (e.to && this.trash.has(e.to)) return { id: e.to, text: `${this.trashTitle(e.to) || e.text}`, state: 'deleted' }; return { id: e.to, text: e.text || e.to || '?', state: 'missing' }; },
+  // ---------- tasks ----------
+  tasks() { return this.store.memo('tasks', '', () => this.store.ofName('Task')); },
+  isTask(id) { return this.store.nameOf(id) === 'Task'; },
+  isDone(id) { return this.store.fm(id)?.done === true; },
+  homeOf(id) { return this.store.memo('home', id, () => D.home(this.sv(), id)); },
+  archived(id) { return this.store.memo('arch', id, () => D.archived(this.sv(), id)); },
+  parentOf(id) { return this.store.target('SubtaskOf', id); },
+  ancestors(id) { const out = [], seen = new Set([id]); let p = this.parentOf(id); while (p && !seen.has(p)) { out.push(p); seen.add(p); p = this.parentOf(p); } return out; },
+  inLoop(id) { const seen = new Set([id]); let p = this.parentOf(id); while (p) { if (p === id) return true; if (seen.has(p)) return false; seen.add(p); p = this.parentOf(p); } return false; },
+  sortList(ids, ordered) {
+    const c = id => String(this.store.fm(id)?.created || ''), o = id => { const n = Number(this.store.fm(id)?.order); return Number.isFinite(n) && n > 0 ? n : 1e9; };
+    return [...ids].sort((a, b) => ordered ? (o(a) - o(b) || c(a).localeCompare(c(b))) : c(a).localeCompare(c(b)));
+  },
+  isOrdered(id) { return this.store.fm(id)?.ordered === true; },
+  children(id) { return [...this.store.memo('kids', id, () => this.sortList(this.store.sources('SubtaskOf', id).filter(k => this.isTask(k)), this.isOrdered(id)))]; },
+  descendants(id) { return [...this.store.memo('desc', id, () => { const out = [], seen = new Set([id]), q = [id]; while (q.length) { const x = q.shift(); for (const k of this.store.sources('SubtaskOf', x)) { if (seen.has(k)) continue; seen.add(k); out.push(k); q.push(k); } } return out; })]; },
+  // top-level tasks of every home, one pass (own `in`, else a meeting's home)
+  topIndex() {
+    return this.store.memo('topIndex', '', () => {
+      const m = new Map(); for (const t of this.tasks()) { if (this.parentOf(t)) continue; const h = this.homeOf(t) || ''; if (!m.has(h)) m.set(h, []); m.get(h).push(t); }
+      for (const [h, l] of m) m.set(h, this.sortList(l, !!h && this.isOrdered(h)));
+      return m;
+    });
+  },
+  topTasksOf(home) { return [...(this.topIndex().get(home || '') || [])]; },
+  // the ordered list a task belongs to: its parent's subtasks, or its home's top-level tasks
+  siblingsOf(id) { const p = this.parentOf(id); if (p) return { owner: p, list: this.children(p) }; const h = this.homeOf(id); return h ? { owner: h, list: this.topTasksOf(h) } : { owner: null, list: [] }; },
+  position(id) { const s = this.siblingsOf(id); if (!s.owner || !this.isOrdered(s.owner)) return null; return { n: s.list.indexOf(id) + 1, of: s.list.length, owner: s.owner }; },
+  counts(id) { const k = this.children(id); return { done: k.filter(x => this.isDone(x)).length, total: k.length }; },
+  nextStep(id) { if (!this.isOrdered(id)) return null; return this.children(id).find(x => !this.isDone(x)) || null; },
+  ownerEdges(id) { return this.store.outEdges('TaskOwner', id); },
+  ownersOf(id) { return this.store.targets('TaskOwner', id); },
+  notifyOf(id) { return this.store.targets('NotifyWhenDone', id); },
+  ownedByYou(id) { const y = this.you(); return !!y && this.ownersOf(id).includes(y); },
+  splitOrBlock(id) { const p = this.parentOf(id), own = this.ownersOf(id); if (!p || !own.length) return null; const theirs = new Set(this.ownersOf(p)); return own.every(x => theirs.has(x)) ? 'split' : 'block'; },
+  // "waiting on Tom" / "blocked by Tom" on a task you own, worked out, never stored (3 Dec 2026)
+  waitLabel(id) {
+    return this.store.memo('wait', id, () => {
+      if (this.isDone(id) || !this.ownedByYou(id)) return null;
+      const open = this.children(id).filter(k => !this.isDone(k)), theirs = open.filter(k => this.splitOrBlock(k) === 'block');
+      if (!theirs.length) return null;
+      const own = new Set(this.ownersOf(id)), names = [];
+      for (const k of theirs) for (const o of this.ownersOf(k)) if (!own.has(o)) { const l = this.label(o); if (!names.includes(l)) names.push(l); }
+      let blocked = open.length === theirs.length; const nx = this.nextStep(id); if (nx && theirs.includes(nx)) blocked = true;
+      const st = this.store.fm(id)?.status; if (blocked && st && st !== 'cancelled') blocked = false;
+      return [blocked ? 'blocked by' : 'waiting on', names.join(', ')];
+    });
+  },
+  // work views count work projects only (Q43): a task whose home is a personal project stays on that project's page
+  isWork(id) { const h = this.homeOf(id); return !h || this.store.fm(h)?.scope !== 'personal'; },
+  inList(id, list, host) {
+    const y = this.you();
+    switch (list) {
+      case 'mine': return this.ownedByYou(id) && this.isWork(id);
+      case 'waiting': return !this.ownedByYou(id) && !!y && this.notifyOf(id).includes(y) && this.isWork(id);
+      case 'waitingOnMe': return this.ownedByYou(id) && this.notifyOf(id).some(p => p !== y) && this.isWork(id);
+      case 'noHome': return this.rules.inbox().find(s => s.rule === 'E-task-has-home')?.ids.includes(id) || false;
+      case 'noOwner': return this.rules.inbox().find(s => s.rule === 'E-task-has-owner')?.ids.includes(id) || false;
+      case 'home': return !!host && this.homeOf(id) === host;
+      case 'meeting': return !!host && this.store.target('TaskFromMeeting', id) === host;
+      case 'person': return !!host && (this.ownersOf(id).includes(host) || this.notifyOf(id).includes(host));
+      case 'personOwns': return !!host && this.ownersOf(id).includes(host);
+      case 'personNotify': return !!host && this.notifyOf(id).includes(host) && !this.ownersOf(id).includes(host);
+      case 'subtasks': return !!host && this.parentOf(id) === host;
+      case 'related': return !!host && this.store.targets('RelatedTo', id).includes(host);
+      default: return true;
+    }
+  },
+  // Next action (Q14, decided 3 Dec 2026): the picked task if there is one; else the rule over the top-level tasks in
+  // order: done, cancelled, waiting and blocked tasks are skipped with everything under them; the first remaining task
+  // gives its first remaining subtask found the same way, at any depth, else itself.
+  nextAction(project) {
+    return this.store.memo('nextAction', project, () => {
+      const picked = this.store.target('NextAction', project);
+      if (picked && !this.isDone(picked)) return { id: picked, picked: true };
+      const skip = t => this.isDone(t) || ['waiting', 'blocked'].includes(String(this.store.fm(t)?.status || '')) || !!this.waitLabel(t);
+      const pick = (list, seen) => { for (const t of list) { if (seen.has(t) || skip(t)) continue; seen.add(t); return pick(this.children(t), seen) || t; } return null; };
+      const id = pick(this.topTasksOf(project), new Set());
+      return id ? { id, picked: false } : null;
+    });
+  },
+  // ---------- running transactions ----------
+  async run(tx) { return TxRunner.run(this, tx); },
+  // run, and show a refusal as a notice (actions not started from a form)
+  async runOrShow(tx) {
+    try { return await this.run(tx); }
+    catch (e) { if (e instanceof Refused) { new Notice(`Not done: ${e.problems.map(p => p.message).join(' ')}`, 10000); this.note('refused', e.problems); return null; } if (!e.rolledBack) { console.error(e); new Notice(`Not done: ${e.message}`); } return null; }
+  },
+  // ---------- done, status, order ----------
+  stampDone(tx, id, done, cancel) {
+    tx.set(id, 'done', done);
+    if (done) { if (!this.store.fm(id)?.done_date) tx.set(id, 'done_date', today()); if (cancel) tx.set(id, 'status', 'cancelled'); else if (this.store.fm(id)?.status) tx.set(id, 'status', undefined); }
+    else { tx.set(id, 'done_date', undefined); if (this.store.fm(id)?.status === 'cancelled') tx.set(id, 'status', undefined); }
+  },
+  // tick or cancel with open subtasks asks first; reopening under a finished parent asks first
+  async requestDone(id, done, cancel = false, tx = null) {
+    const own = !tx; tx = tx || new Tx(this, `${done ? (cancel ? 'Cancel' : 'Done') : 'Reopen'}: ${this.titleOf(id)}`);
+    const p = this.parentOf(id);
+    if (done) {
+      const open = this.descendants(id).filter(d => !this.isDone(d));
+      if (open.length) {
+        const nested = open.filter(d => this.parentOf(d) !== id).length;
+        const choice = await ask(this, `${cancel ? 'Cancel' : 'Close'} ${this.titleOf(id)}?`, `It has ${plural(open.length, 'open subtask')}${nested ? ` (${nested} nested)` : ''}.`, (cancel ? [['cancel', 'Cancel them too', { cta: true }], ['done', 'Mark them done'], ['leave', 'Leave them open'], ['back', 'Back', { cancel: true }]] : [['done', 'Done too', { cta: true }], ['cancel', 'Cancel them'], ['leave', 'Leave them open'], ['back', 'Back', { cancel: true }]]));
+        if (!choice || choice === 'back') return false;
+        if (choice === 'done') for (const d of open) this.stampDone(tx, d, true, false);
+        if (choice === 'cancel') for (const d of open) this.stampDone(tx, d, true, true);
+      }
+    } else if (p && this.isDone(p)) {
+      const choice = await ask(this, `Reopen ${this.titleOf(id)}?`, `It is part of ${this.titleOf(p)}, which is done.`, [['reopen', `Reopen ${this.titleOf(p)}`, { cta: true }], ['keep', `Keep ${this.titleOf(p)} done`], ['back', 'Back', { cancel: true }]]);
+      if (!choice || choice === 'back') return false;
+      if (choice === 'reopen') this.stampDone(tx, p, false, false);
+    }
+    this.stampDone(tx, id, done, cancel);
+    if (!own) return true;
+    const r = await this.runOrShow(tx); if (!r?.ok) return false;
+    if (done) this.afterFinished(id);
+    return true;
+  },
+  // the last open subtask finished: an ignorable notice (C13: whether finished or cancelled)
+  afterFinished(id) {
+    const p = this.parentOf(id); if (!p || this.isDone(p)) return;
+    const k = this.children(p); if (k.length && k.every(x => this.isDone(x))) this.choiceNotice(`All ${plural(k.length, 'subtask')} of ${this.titleOf(p)} done. Mark it done?`, [['Mark done', () => this.requestDone(p, true)]], 10000);
+  },
+  // the row's status drop-down: cancelled goes through the close question; another status reopens a finished task
+  async setStatus(id, s) {
+    if (s === 'cancelled') return this.requestDone(id, true, true);
+    const tx = new Tx(this, `Status: ${this.titleOf(id)} → ${s && s !== '—' ? s : 'none'}`);
+    if (this.isDone(id)) { const ok = await this.requestDone(id, false, false, tx); if (!ok) return false; }
+    tx.set(id, 'status', !s || s === '—' ? undefined : s);
+    return !!(await this.runOrShow(tx))?.ok;
+  },
+  // In order on / off, on a task (its subtasks) or a project or area (its top-level tasks)
+  async setOrdered(owner, on) {
+    const list = this.isTask(owner) ? this.children(owner) : this.topTasksOf(owner);
+    const tx = new Tx(this, `In order ${on ? 'on' : 'off'}: ${this.titleOf(owner)}`);
+    tx.set(owner, 'ordered', on ? true : undefined);
+    list.forEach((k, i) => tx.set(k, 'order', on ? i + 1 : undefined));
+    const r = await this.runOrShow(tx);
+    if (r?.ok && !on) this.choiceNotice(`In order is off: ${plural(list.length, 'number')} removed.`, [['Undo', () => this.undoLast()]], 8000);
+  },
+  renumberIn(tx, list) { list.forEach((k, i) => { if (Number(this.store.fm(k)?.order) !== i + 1 || tx.changes.get(k)) tx.set(k, 'order', i + 1); }); },
+  nextOrderIn(owner) { if (!owner || !this.isOrdered(owner)) return null; const list = this.isTask(owner) ? this.children(owner) : this.topTasksOf(owner); return Math.max(list.length, ...list.map(x => Number(this.store.fm(x)?.order) || 0)) + 1; },
+  async moveInOrder(id, delta) {
+    const { owner, list } = this.siblingsOf(id); if (!owner || !this.isOrdered(owner)) return;
+    const i = list.indexOf(id), j = i + delta; if (i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    const tx = new Tx(this, `Reorder: ${this.titleOf(id)}`); this.renumberIn(tx, list); await this.runOrShow(tx);
+  },
+  // ---------- create (one create function for every way in) ----------
+  // v: { title, parent, home, meeting, owners[], notify[], related[], status, due, target, priority, branch, needed, kind }
+  // ids for links; new people come as { name } and are made in the same transaction
+  async createTask(v, opts = {}) {
+    const parent = v.parent || null;
+    if (parent && this.isDone(parent) && !['done', 'cancelled'].includes(v.status)) {
+      const t = this.titleOf(parent);
+      const c = await ask(this, `${t} is done`, `Add “${v.title}” under it?`, [['reopen', `Reopen ${t}`, { cta: true }], ['keep', `Keep ${t} done`], ['back', 'Back', { cancel: true }]]);
+      if (!c || c === 'back') return null;
+      v.reopenParent = c === 'reopen';
+    }
+    const tx = new Tx(this, `New ${parent ? 'subtask' : 'task'}: ${v.title}`, { ask: !!opts.ask });
+    const st = v.status || 'open', done = st === 'done' || st === 'cancelled';
+    const id = tx.create('Task', v.title, { kind: v.kind || 'task', done, done_date: done ? today() : undefined, status: st !== 'open' && st !== 'done' ? st : undefined, due: v.due, target: v.target, priority: v.priority, branch: v.branch, ordered: true },
+      `\`\`\`pn-view\n\`\`\`\n\n## What's needed\n${v.needed ? v.needed.trim() + '\n' : ''}\n## Log\n\n## Notes\n`);
+    if (v.reopenParent) this.stampDone(tx, parent, false, false);
+    if (parent) { tx.attach('SubtaskOf', id, parent); const o = this.nextOrderIn(parent); if (o) tx.set(id, 'order', o); }
+    else if (v.home) { tx.attach('TaskIn', id, v.home); const o = this.nextOrderIn(v.home); if (o) tx.set(id, 'order', o); }
+    if (v.meeting) { tx.attach('TaskFromMeeting', id, v.meeting); if (!parent && !v.home) { const mh = this.store.target('MeetingIn', v.meeting); const o = mh && this.nextOrderIn(mh); if (o) tx.set(id, 'order', o); } }
+    for (const p of this.peopleIn(tx, v.owners)) tx.attach('TaskOwner', id, p);
+    for (const p of this.peopleIn(tx, v.notify)) tx.attach('NotifyWhenDone', id, p);
+    for (const h of v.related || []) tx.attach('RelatedTo', id, h);
+    const r = await this.run(tx); // a refusal is thrown to the caller (the form shows it)
+    if (!r?.ok) return null;
+    this.note('created', { id, title: v.title, kind: v.kind || 'task' });
+    return id;
+  },
+  // people picked in a form: ids, or { name } for "+ New person" (made on save, in the same transaction)
+  peopleIn(tx, list) { return (list || []).map(r => typeof r === 'string' ? r : r?.id ? r.id : r?.name ? (r.madeId || (r.madeId = tx.create('Person', r.name, {}, PERSON_BODY))) : null).filter(Boolean); },
+  // P5 / G11: no notice when a list on the page you are on shows the new note; otherwise "<Type> created: X · Open"
+  afterCreate(id) {
+    if (!id) return;
+    this.bump();
+    setTimeout(() => {
+      const leaf = this.app.workspace.getMostRecentLeaf();
+      const shown = [...this.live].some(c => c.wouldShow && c.root?.isConnected && leaf?.view?.containerEl?.contains(c.root) && c.wouldShow(id));
+      this.note('after-create', { id, shown });
+      if (!shown) this.choiceNotice(`${cap(TYPE_LABEL[this.nameOf(id)] || 'note')} created: ${this.titleOf(id)}`, [['Open', () => this.openId(id)]], 8000);
+    }, 150);
+  },
+  // ---------- edit (rule 7: the form writes only the fields that were changed) ----------
+  async saveTaskEdit(id, v, start) {
+    const changed = k => JSON.stringify(v[k]) !== JSON.stringify(start[k]);
+    const tx = new Tx(this, `Edit task: ${this.titleOf(id)}`, { ask: true });
+    if (changed('title')) this.retitleIn(tx, id, v.title);
+    if (changed('status')) {
+      const fm = this.store.fm(id) || {}, wasDone = fm.done === true, nowDone = v.status === 'done' || v.status === 'cancelled';
+      if (nowDone !== wasDone || (v.status === 'cancelled') !== (fm.status === 'cancelled')) { const ok = await this.requestDone(id, nowDone, v.status === 'cancelled', tx); if (!ok) return false; }
+      if (!nowDone) tx.set(id, 'status', v.status === 'open' ? undefined : v.status);
+    }
+    for (const k of ['due', 'target', 'priority', 'branch']) if (changed(k)) tx.set(id, k, v[k] || undefined);
+    if (changed('home') && !this.parentOf(id)) {
+      const old = this.store.target('TaskIn', id);
+      if (old) tx.detach('TaskIn', id, old);
+      if (v.home) { tx.attach('TaskIn', id, v.home); const o = this.nextOrderIn(v.home); tx.set(id, 'order', o || undefined); }
+      else tx.set(id, 'order', undefined);
+      if (old && this.isOrdered(old)) this.renumberIn(tx, this.topTasksOf(old).filter(x => x !== id));
+    }
+    if (changed('meeting')) { const old = this.store.target('TaskFromMeeting', id); if (old) tx.detach('TaskFromMeeting', id, old); if (v.meeting) tx.attach('TaskFromMeeting', id, v.meeting); }
+    const diff = (key, rel) => { if (!changed(key)) return { added: [], removed: [] }; const now = this.peopleIn(tx, v[key]), was = start[key].map(r => r.id).filter(Boolean); const removed = was.filter(x => !now.includes(x)), added = now.filter(x => !was.includes(x)); for (const x of removed) tx.detach(rel, id, x); for (const x of added) tx.attach(rel, id, x); return { added, removed }; };
+    const od = diff('owners', 'TaskOwner'); diff('notify', 'NotifyWhenDone');
+    if (changed('related')) { const now = v.related, was = start.related; for (const x of was.filter(x => !now.includes(x))) tx.detach('RelatedTo', id, x); for (const x of now.filter(x => !was.includes(x))) tx.attach('RelatedTo', id, x); }
+    // Owners changed: "Also change the owner on its N subtasks that had X?" Never automatic (3 Dec 2026)
+    for (const gone of od.removed) {
+      const subs = this.descendants(id).filter(d => this.ownersOf(d).includes(gone)); if (!subs.length) continue;
+      const to = od.added.length === 1 ? od.added[0] : null;
+      const name = this.label(gone), toName = to ? (tx.changes.get(to)?.kind === 'create' ? tx.titleOf(to) : this.label(to)) : null;
+      const a = await ask(this, `Also change the owner on its ${plural(subs.length, 'subtask')} that had ${name}?`, subs.map(s => this.titleOf(s)).join(' · '), [...(to ? [['change', `Change them to ${toName}`, { cta: true }]] : []), ['leave', 'Leave them'], ['back', 'Back', { cancel: true }]]);
+      if (!a || a === 'back') return false;
+      if (a === 'change') for (const s of subs) { tx.detach('TaskOwner', s, gone); tx.attach('TaskOwner', s, to); }
+    }
+    const r = await this.run(tx);
+    return !!r?.ok;
+  },
+  // ---------- move ----------
+  // Move under… (the picker leaves out the task and its descendants); null = top level in the old home (Q27)
+  async moveUnder(id, newParent) {
+    if (newParent && (newParent === id || this.descendants(id).includes(newParent))) { new Notice('Not done: that would make a loop. Circular relationships are not allowed.'); return; }
+    const tx = new Tx(this, newParent ? `Move ${this.titleOf(id)} under ${this.titleOf(newParent)}` : `Move ${this.titleOf(id)} to the top level`);
+    const oldHome = this.homeOf(id), sib = this.siblingsOf(id), oldParent = this.parentOf(id);
+    if (oldParent) tx.detach('SubtaskOf', id, oldParent);
+    const own = this.store.target('TaskIn', id); if (own) tx.detach('TaskIn', id, own);
+    if (newParent) { tx.attach('SubtaskOf', id, newParent); const o = this.nextOrderIn(newParent); tx.set(id, 'order', o || undefined); }
+    else if (oldHome) { tx.attach('TaskIn', id, oldHome); const o = this.nextOrderIn(oldHome); tx.set(id, 'order', o || undefined); }
+    else tx.set(id, 'order', undefined);
+    if (sib.owner && this.isOrdered(sib.owner)) this.renumberIn(tx, sib.list.filter(x => x !== id));
+    // a subtask has one owner (G5): moving a task with several owners under a parent is refused by C-subtask-one-owner
+    const r = await this.runOrShow(tx);
+    if (r?.ok) new Notice(newParent ? `Moved under ${this.titleOf(newParent)}` : `${this.titleOf(id)} is now a top-level task${oldHome ? ` in ${this.titleOf(oldHome)}` : ''}`);
+  },
+  pickParent(id, showDone = this.isDone(id)) {
+    const banned = new Set([id, ...this.descendants(id)]);
+    const items = [{ label: '(top level: no parent)', id: null }, ...this.tasks().filter(t => !banned.has(t) && !this.archived(t) && (showDone || !this.isDone(t))).map(t => ({ label: this.titleOf(t) + (this.isDone(t) ? ' ✓' : ''), sub: this.homeOf(t) ? this.titleOf(this.homeOf(t)) : 'no project or area', id: t }))];
+    if (!showDone) items.push({ label: 'Show finished tasks too', sub: 'Finished tasks are hidden here', showDone: true });
+    new PickModal(this, items, 'Move under which task?', it => { if (it.showDone) setTimeout(() => this.pickParent(id, true), 50); else this.moveUnder(id, it.id); }).open();
+  },
+  // ---------- delete ----------
+  // With subtasks: Trash them too · Move them up a level · Back. Without: no question. Undo from the history.
+  async deleteTask(id) {
+    const desc = this.descendants(id), kids = this.children(id), name = this.titleOf(id);
+    let choice = 'alone';
+    if (desc.length) {
+      choice = await ask(this, `Delete ${name}?`, `It has ${plural(desc.length, 'subtask')}${desc.length > kids.length ? ` (${desc.length - kids.length} nested)` : ''}.`, [['trash', 'Trash them too', { warning: true }], ['up', 'Move them up a level'], ['back', 'Back', { cancel: true }]]);
+      if (!choice || choice === 'back') return;
+    }
+    const tx = new Tx(this, `Delete task: ${name}${choice === 'trash' ? ` and ${plural(desc.length, 'subtask')}` : ''}`);
+    const up = this.parentOf(id), home = this.homeOf(id), sib = this.siblingsOf(id);
+    let after = sib.list.filter(x => x !== id);
+    if (choice === 'up') {
+      const i = sib.list.indexOf(id); after = [...sib.list.slice(0, i), ...kids, ...sib.list.slice(i + 1)];
+      for (const k of kids) {
+        tx.detach('SubtaskOf', k, id);
+        if (up) tx.attach('SubtaskOf', k, up); else if (home) tx.attach('TaskIn', k, home);
+        // a moved-up subtask under a parent keeps one owner; at the top level its owner stays as it is
+      }
+    }
+    const victims = choice === 'trash' ? [...desc, id] : [id];
+    for (const v of victims) { tx.detachAllLinkNotes(v); tx.trash(v); }
+    if (sib.owner && this.isOrdered(sib.owner)) this.renumberIn(tx, after.filter(x => !victims.includes(x)));
+    else if (choice === 'up') for (const k of kids) tx.set(k, 'order', undefined);
+    const r = await this.runOrShow(tx); if (!r?.ok) return;
+    await this.refreshTrash();
+    this.choiceNotice(`Deleted ${name}${choice === 'trash' ? ` and ${plural(desc.length, 'subtask')}` : choice === 'up' ? `; ${plural(kids.length, 'subtask')} moved up` : ''}.`, [['Undo', () => this.undoLast()]], 10000);
+  },
+  // ---------- progress notes (P11): a list item under ## Log, newest first ----------
+  async addEntry(id, dateStr, type, text) {
+    const added = today(), lines = text.trim().split('\n').map(s => s.trim()).filter(Boolean);
+    const entry = [`- ${dateStr} · ${type}: ${lines[0]}${dateStr !== added ? ` (added ${added})` : ''}`, ...lines.slice(1).map(s => '  ' + s)];
+    const tx = new Tx(this, `Progress note: ${this.titleOf(id)}`);
+    tx.body(id, b => insertUnder(b, 'Log', entry, dateStr));
+    await this.runOrShow(tx);
+  },
+  // Related to… (RelatedTo, link notes): a task related to projects and areas other than its home
+  pickRelated(id) {
+    const home = this.homeOf(id), cur = new Set(this.store.targets('RelatedTo', id));
+    new MultiPickModal(this, `${this.titleOf(id)} is related to…`, this.containers(['Project', 'Area']).filter(h => h !== home), cur, async picked => {
+      const tx = new Tx(this, `Related to: ${this.titleOf(id)}`);
+      for (const h of cur) if (!picked.has(h)) tx.detach('RelatedTo', id, h);
+      for (const h of picked) if (!cur.has(h)) tx.attach('RelatedTo', id, h);
+      await this.runOrShow(tx);
+    }).open();
+  },
+};
+// a list entry inserted under a ## heading, kept in date order (newest first) when entries carry dates
+function insertUnder(body, heading, entry, dateStr) {
+  const ls = body.split('\n');
+  let s = ls.findIndex(l => new RegExp(`^##\\s+${esc(heading)}\\s*$`).test(l));
+  if (s < 0) { while (ls.length && ls[ls.length - 1].trim() === '') ls.pop(); ls.push('', `## ${heading}`, ''); s = ls.length - 2; }
+  let e = ls.findIndex((l, i) => i > s && /^##?\s/.test(l)); if (e < 0) e = ls.length;
+  let at = -1, last = -1;
+  for (let i = s + 1; i < e; i++) { const m = ls[i].match(/^- (\d{4}-\d{2}-\d{2})\b/); if (!m) continue; last = i; if (at < 0 && dateStr && m[1] <= dateStr) at = i; }
+  if (at < 0) { if (last >= 0) { at = last + 1; while (at < e && /^\s{2,}\S/.test(ls[at])) at++; } else { at = s + 1; if (ls[at] === '') at++; else ls.splice(at++, 0, ''); } }
+  ls.splice(at, 0, ...entry);
+  return ls.join('\n');
+}

@@ -1,0 +1,1995 @@
+{
+ "schema_version": 1,
+ "generated": "2026-12-04",
+ "shared": {
+  "id_format": "<prefix><YYYYMMDD>-<HHMMSS>-<random>",
+  "home_property": "in",
+  "link_format": "[[ID|Title]]",
+  "title_property": "title",
+  "plugin_state_folder": ".project-notebook"
+ },
+ "objects": {
+  "Area": {
+   "type": "area",
+   "prefix": "A-",
+   "folder": "Areas",
+   "implements": [
+    "IArchivable",
+    "IContainer",
+    "IWorkContainer"
+   ],
+   "attributes": [
+    {
+     "name": "ordered",
+     "type": "checkbox"
+    }
+   ],
+   "sections": [
+    "What it covers",
+    "Projects",
+    "Routine work",
+    "Meetings",
+    "Knowledge"
+   ],
+   "states": [
+    "Active",
+    "Archived"
+   ]
+  },
+  "Email": {
+   "type": "email",
+   "prefix": "EM-",
+   "folder": "Email",
+   "implements": [],
+   "attributes": [
+    {
+     "name": "sent",
+     "type": "datetime"
+    }
+   ],
+   "sections": [
+    "Body"
+   ],
+   "states": []
+  },
+  "EmailChain": {
+   "type": "emailchain",
+   "prefix": "EC-",
+   "folder": "Email",
+   "implements": [],
+   "attributes": [],
+   "sections": [
+    "Notes"
+   ],
+   "states": []
+  },
+  "ExternalProject": {
+   "type": "externalproject",
+   "prefix": "XP-",
+   "folder": "ExternalProjects",
+   "implements": [
+    "IArchivable",
+    "IContainer",
+    "IProject",
+    "IWorkContainer"
+   ],
+   "attributes": [
+    {
+     "name": "ordered",
+     "type": "checkbox"
+    }
+   ],
+   "sections": [
+    "What they told me",
+    "My notes",
+    "Documentation and links",
+    "My tasks",
+    "Meetings"
+   ],
+   "states": [
+    "Active",
+    "Archived"
+   ]
+  },
+  "FilePath": {
+   "type": "filepath",
+   "prefix": "FP-",
+   "folder": "Knowledge",
+   "implements": [
+    "IArchivable",
+    "IKnowledge"
+   ],
+   "attributes": [
+    {
+     "name": "path",
+     "type": "text"
+    }
+   ],
+   "sections": [
+    "Notes"
+   ],
+   "states": [
+    "Active",
+    "Archived"
+   ]
+  },
+  "Issue": {
+   "type": "issue",
+   "prefix": "IS-",
+   "folder": "Issues",
+   "implements": [],
+   "attributes": [
+    {
+     "name": "status",
+     "type": "text"
+    },
+    {
+     "name": "severity",
+     "type": "text"
+    },
+    {
+     "name": "found",
+     "type": "date"
+    },
+    {
+     "name": "fixed",
+     "type": "date"
+    },
+    {
+     "name": "ticket",
+     "type": "text"
+    }
+   ],
+   "sections": [
+    "Symptoms",
+    "Steps to reproduce",
+    "Cause",
+    "Workaround",
+    "Fix / follow-up"
+   ],
+   "states": [
+    "Open",
+    "Fixed",
+    "Won't fix"
+   ]
+  },
+  "KnowledgeBase": {
+   "type": "knowledgebase",
+   "prefix": "KB-",
+   "folder": "KnowledgeBases",
+   "implements": [
+    "IArchivable",
+    "IContainer"
+   ],
+   "attributes": [],
+   "sections": [
+    "What it holds",
+    "Contents"
+   ],
+   "states": [
+    "Active",
+    "Archived"
+   ]
+  },
+  "Meeting": {
+   "type": "meeting",
+   "prefix": "M-",
+   "folder": "Meetings",
+   "implements": [],
+   "attributes": [
+    {
+     "name": "date",
+     "type": "date"
+    },
+    {
+     "name": "time",
+     "type": "text"
+    },
+    {
+     "name": "cancelled",
+     "type": "checkbox"
+    },
+    {
+     "name": "cancel_reason",
+     "type": "text"
+    }
+   ],
+   "sections": [
+    "Prep / questions to ask",
+    "Agenda",
+    "Notes",
+    "Decisions",
+    "Action items",
+    "Requirements discussed",
+    "Open from earlier meetings"
+   ],
+   "states": [
+    "Planned",
+    "Held",
+    "Cancelled"
+   ]
+  },
+  "Note": {
+   "type": "note",
+   "prefix": "N-",
+   "folder": "Knowledge",
+   "implements": [
+    "IArchivable",
+    "IKnowledge"
+   ],
+   "attributes": [
+    {
+     "name": "last_reviewed",
+     "type": "date"
+    }
+   ],
+   "sections": [
+    "Body"
+   ],
+   "states": [
+    "Active",
+    "Archived"
+   ]
+  },
+  "Person": {
+   "type": "person",
+   "prefix": "PE-",
+   "folder": "People",
+   "implements": [],
+   "attributes": [
+    {
+     "name": "role",
+     "type": "text"
+    },
+    {
+     "name": "org",
+     "type": "text"
+    },
+    {
+     "name": "email",
+     "type": "text"
+    },
+    {
+     "name": "phone",
+     "type": "text"
+    },
+    {
+     "name": "inactive",
+     "type": "checkbox"
+    }
+   ],
+   "sections": [
+    "Notes",
+    "Open tasks",
+    "Tasks to tell them about",
+    "Waiting on them",
+    "Meetings",
+    "Projects seen"
+   ],
+   "states": [
+    "Active",
+    "Inactive"
+   ]
+  },
+  "Project": {
+   "type": "project",
+   "prefix": "P-",
+   "folder": "Projects",
+   "implements": [
+    "IArchivable",
+    "IContainer",
+    "IProject",
+    "IWorkContainer"
+   ],
+   "attributes": [
+    {
+     "name": "repo",
+     "type": "list"
+    },
+    {
+     "name": "started",
+     "type": "date"
+    },
+    {
+     "name": "scope",
+     "type": "text"
+    },
+    {
+     "name": "left_off",
+     "type": "text"
+    },
+    {
+     "name": "left_off_on",
+     "type": "date"
+    },
+    {
+     "name": "ordered",
+     "type": "checkbox"
+    }
+   ],
+   "sections": [
+    "What it is",
+    "Tasks",
+    "Meetings",
+    "Knowledge",
+    "Integrates with / depends on"
+   ],
+   "states": [
+    "Active",
+    "Archived"
+   ]
+  },
+  "RecurringMeeting": {
+   "type": "recurringmeeting",
+   "prefix": "RM-",
+   "folder": "Series",
+   "implements": [],
+   "attributes": [
+    {
+     "name": "every",
+     "type": "text"
+    },
+    {
+     "name": "on_day",
+     "type": "text"
+    },
+    {
+     "name": "at",
+     "type": "text"
+    },
+    {
+     "name": "starts",
+     "type": "date"
+    },
+    {
+     "name": "ended",
+     "type": "date"
+    }
+   ],
+   "sections": [
+    "What it is for",
+    "Upcoming",
+    "Meetings",
+    "Open items involving you",
+    "Everyone's items",
+    "Log"
+   ],
+   "states": [
+    "Active",
+    "Ended"
+   ]
+  },
+  "Requirement": {
+   "type": "requirement",
+   "prefix": "RQ-",
+   "folder": "Requirements",
+   "implements": [],
+   "attributes": [
+    {
+     "name": "req_id",
+     "type": "text"
+    },
+    {
+     "name": "status",
+     "type": "text"
+    },
+    {
+     "name": "priority",
+     "type": "text"
+    },
+    {
+     "name": "version",
+     "type": "number"
+    },
+    {
+     "name": "added",
+     "type": "date"
+    },
+    {
+     "name": "last_changed",
+     "type": "date"
+    }
+   ],
+   "sections": [
+    "Current requirement",
+    "Acceptance criteria",
+    "Notes",
+    "Version history"
+   ],
+   "states": []
+  },
+  "Runbook": {
+   "type": "runbook",
+   "prefix": "RB-",
+   "folder": "Knowledge",
+   "implements": [
+    "IArchivable",
+    "IKnowledge"
+   ],
+   "attributes": [
+    {
+     "name": "frequency",
+     "type": "text"
+    },
+    {
+     "name": "last_run",
+     "type": "date"
+    },
+    {
+     "name": "last_reviewed",
+     "type": "date"
+    }
+   ],
+   "sections": [
+    "What it produces / why",
+    "Inputs and prerequisites",
+    "Steps",
+    "Commands / queries",
+    "Output",
+    "How to check it worked",
+    "Gotchas",
+    "Run log"
+   ],
+   "states": [
+    "Active",
+    "Archived"
+   ]
+  },
+  "Snapshot": {
+   "type": "snapshot",
+   "prefix": "SN-",
+   "folder": "Snapshots",
+   "implements": [],
+   "attributes": [
+    {
+     "name": "period",
+     "type": "text"
+    },
+    {
+     "name": "period_start",
+     "type": "date"
+    },
+    {
+     "name": "capture",
+     "type": "text"
+    },
+    {
+     "name": "version",
+     "type": "number"
+    }
+   ],
+   "sections": [
+    "Content",
+    "Notes"
+   ],
+   "states": []
+  },
+  "Task": {
+   "type": "task",
+   "prefix": "T-",
+   "folder": "Tasks",
+   "implements": [],
+   "attributes": [
+    {
+     "name": "kind",
+     "type": "text"
+    },
+    {
+     "name": "done",
+     "type": "checkbox"
+    },
+    {
+     "name": "done_date",
+     "type": "date"
+    },
+    {
+     "name": "status",
+     "type": "text"
+    },
+    {
+     "name": "due",
+     "type": "date"
+    },
+    {
+     "name": "target",
+     "type": "text"
+    },
+    {
+     "name": "priority",
+     "type": "text"
+    },
+    {
+     "name": "branch",
+     "type": "text"
+    },
+    {
+     "name": "ordered",
+     "type": "checkbox"
+    }
+   ],
+   "sections": [
+    "Subtasks",
+    "What's needed",
+    "Log",
+    "Notes"
+   ],
+   "states": [
+    "Open",
+    "In progress",
+    "Waiting",
+    "Blocked",
+    "Done",
+    "Cancelled"
+   ]
+  },
+  "WebLink": {
+   "type": "weblink",
+   "prefix": "WL-",
+   "folder": "Knowledge",
+   "implements": [
+    "IArchivable",
+    "IKnowledge"
+   ],
+   "attributes": [
+    {
+     "name": "url",
+     "type": "text"
+    }
+   ],
+   "sections": [
+    "Notes"
+   ],
+   "states": [
+    "Active",
+    "Archived"
+   ]
+  },
+  "WriteUp": {
+   "type": "writeup",
+   "prefix": "WU-",
+   "folder": "Knowledge",
+   "implements": [
+    "IArchivable",
+    "IKnowledge"
+   ],
+   "attributes": [
+    {
+     "name": "kind",
+     "type": "text"
+    },
+    {
+     "name": "last_reviewed",
+     "type": "date"
+    }
+   ],
+   "sections": [
+    "Background / context",
+    "Body",
+    "Gotchas",
+    "Change log"
+   ],
+   "states": [
+    "Active",
+    "Archived"
+   ]
+  }
+ },
+ "interfaces": {
+  "IArchivable": {
+   "extends": [],
+   "members": [
+    "Area",
+    "ExternalProject",
+    "FilePath",
+    "KnowledgeBase",
+    "Note",
+    "Project",
+    "Runbook",
+    "WebLink",
+    "WriteUp"
+   ]
+  },
+  "IContainer": {
+   "extends": [
+    "IArchivable"
+   ],
+   "members": [
+    "Area",
+    "ExternalProject",
+    "KnowledgeBase",
+    "Project"
+   ]
+  },
+  "IKnowledge": {
+   "extends": [
+    "IArchivable"
+   ],
+   "members": [
+    "FilePath",
+    "Note",
+    "Runbook",
+    "WebLink",
+    "WriteUp"
+   ]
+  },
+  "IProject": {
+   "extends": [],
+   "members": [
+    "ExternalProject",
+    "Project"
+   ]
+  },
+  "IWorkContainer": {
+   "extends": [
+    "IContainer"
+   ],
+   "members": [
+    "Area",
+    "ExternalProject",
+    "Project"
+   ]
+  }
+ },
+ "relationships": {
+  "ArchivedIn": {
+   "from": {
+    "type": "IArchivable",
+    "name": "archivedIn",
+    "many": "0..1",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "FilePath",
+     "KnowledgeBase",
+     "Note",
+     "Project",
+     "Runbook",
+     "WebLink",
+     "WriteUp"
+    ]
+   },
+   "to": {
+    "type": "Archive",
+    "name": "contents",
+    "many": "0..n",
+    "types": [
+     "Archive"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "Pointer",
+    "property": "archived"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "Attendance": {
+   "from": {
+    "type": "Meeting",
+    "name": "attendance",
+    "many": "0..n",
+    "types": [
+     "Meeting"
+    ]
+   },
+   "to": {
+    "type": "Person",
+    "name": "meetingsAttended",
+    "many": "0..n",
+    "types": [
+     "Person"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [
+    {
+     "name": "status",
+     "type": "text"
+    }
+   ],
+   "ordering": "off",
+   "hooks": []
+  },
+  "DependsOn": {
+   "from": {
+    "type": "IWorkContainer",
+    "name": "dependsOn",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "to": {
+    "type": "ExternalProject",
+    "name": "dependedOnBy",
+    "many": "0..n",
+    "types": [
+     "ExternalProject"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": [
+    "beforeAttach"
+   ]
+  },
+  "EmailChainIn": {
+   "from": {
+    "type": "EmailChain",
+    "name": "home",
+    "many": "0..1",
+    "types": [
+     "EmailChain"
+    ]
+   },
+   "to": {
+    "type": "IWorkContainer",
+    "name": "emailChains",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "in"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "EmailInChain": {
+   "from": {
+    "type": "Email",
+    "name": "chain",
+    "many": "0..1",
+    "types": [
+     "Email"
+    ]
+   },
+   "to": {
+    "type": "EmailChain",
+    "name": "emails",
+    "many": "0..n",
+    "types": [
+     "EmailChain"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "chain"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "EmailParticipant": {
+   "from": {
+    "type": "Email",
+    "name": "participants",
+    "many": "0..n",
+    "types": [
+     "Email"
+    ]
+   },
+   "to": {
+    "type": "Person",
+    "name": "emails",
+    "many": "0..n",
+    "types": [
+     "Person"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [
+    {
+     "name": "role",
+     "type": "text"
+    }
+   ],
+   "ordering": "off",
+   "hooks": []
+  },
+  "ExternalProjectOwner": {
+   "from": {
+    "type": "ExternalProject",
+    "name": "owner",
+    "many": "1",
+    "types": [
+     "ExternalProject"
+    ]
+   },
+   "to": {
+    "type": "Person",
+    "name": "externalProjectsOwned",
+    "many": "0..n",
+    "types": [
+     "Person"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "Pointer",
+    "property": "owner"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "IssueIn": {
+   "from": {
+    "type": "Issue",
+    "name": "home",
+    "many": "0..1",
+    "types": [
+     "Issue"
+    ]
+   },
+   "to": {
+    "type": "IWorkContainer",
+    "name": "issues",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "in"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "IssueNotify": {
+   "from": {
+    "type": "Issue",
+    "name": "notify",
+    "many": "0..n",
+    "types": [
+     "Issue"
+    ]
+   },
+   "to": {
+    "type": "Person",
+    "name": "issuesWaitingOn",
+    "many": "0..n",
+    "types": [
+     "Person"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "KnowledgeBaseIn": {
+   "from": {
+    "type": "KnowledgeBase",
+    "name": "parent",
+    "many": "0..1",
+    "types": [
+     "KnowledgeBase"
+    ]
+   },
+   "to": {
+    "type": "IContainer",
+    "name": "knowledgeBases",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "KnowledgeBase",
+     "Project"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Aggregation",
+   "storage": {
+    "form": "Pointer",
+    "property": "in"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "KnowledgeFor": {
+   "from": {
+    "type": "IKnowledge",
+    "name": "for",
+    "many": "0..n",
+    "types": [
+     "FilePath",
+     "Note",
+     "Runbook",
+     "WebLink",
+     "WriteUp"
+    ]
+   },
+   "to": {
+    "type": "IWorkContainer",
+    "name": "relatedKnowledge",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "KnowledgeIn": {
+   "from": {
+    "type": "IKnowledge",
+    "name": "knowledgeBase",
+    "many": "0..1",
+    "types": [
+     "FilePath",
+     "Note",
+     "Runbook",
+     "WebLink",
+     "WriteUp"
+    ]
+   },
+   "to": {
+    "type": "KnowledgeBase",
+    "name": "items",
+    "many": "0..n",
+    "types": [
+     "KnowledgeBase"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "in"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "MeetingIn": {
+   "from": {
+    "type": "Meeting",
+    "name": "home",
+    "many": "0..1",
+    "types": [
+     "Meeting"
+    ]
+   },
+   "to": {
+    "type": "IWorkContainer",
+    "name": "meetings",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "in"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "MeetingOfSeries": {
+   "from": {
+    "type": "Meeting",
+    "name": "series",
+    "many": "0..1",
+    "types": [
+     "Meeting"
+    ]
+   },
+   "to": {
+    "type": "RecurringMeeting",
+    "name": "meetings",
+    "many": "0..n",
+    "types": [
+     "RecurringMeeting"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Aggregation",
+   "storage": {
+    "form": "Pointer",
+    "property": "series"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": [
+    "onWholeDeleted"
+   ]
+  },
+  "Mentions": {
+   "from": {
+    "type": "Any",
+    "name": "mentions",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "Email",
+     "EmailChain",
+     "ExternalProject",
+     "FilePath",
+     "Issue",
+     "KnowledgeBase",
+     "Meeting",
+     "Note",
+     "Person",
+     "Project",
+     "RecurringMeeting",
+     "Requirement",
+     "Runbook",
+     "Snapshot",
+     "Task",
+     "WebLink",
+     "WriteUp"
+    ]
+   },
+   "to": {
+    "type": "Any",
+    "name": "mentionedIn",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "Email",
+     "EmailChain",
+     "ExternalProject",
+     "FilePath",
+     "Issue",
+     "KnowledgeBase",
+     "Meeting",
+     "Note",
+     "Person",
+     "Project",
+     "RecurringMeeting",
+     "Requirement",
+     "Runbook",
+     "Snapshot",
+     "Task",
+     "WebLink",
+     "WriteUp"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "ObsidianIndex"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "NextAction": {
+   "from": {
+    "type": "Project",
+    "name": "nextActionPicked",
+    "many": "0..1",
+    "types": [
+     "Project"
+    ]
+   },
+   "to": {
+    "type": "Task",
+    "name": "nextActionOf",
+    "many": "0..1",
+    "types": [
+     "Task"
+    ]
+   },
+   "how_many": "OneToOne",
+   "kind": "Association",
+   "storage": {
+    "form": "Pointer",
+    "property": "next_action"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": [
+    "onPartFinished",
+    "onPartMoved",
+    "onPartDeleted"
+   ]
+  },
+  "NotifyWhenDone": {
+   "from": {
+    "type": "Task",
+    "name": "notify",
+    "many": "0..n",
+    "types": [
+     "Task"
+    ]
+   },
+   "to": {
+    "type": "Person",
+    "name": "toTellAbout",
+    "many": "0..n",
+    "types": [
+     "Person"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "ProjectInArea": {
+   "from": {
+    "type": "IProject",
+    "name": "areas",
+    "many": "0..n",
+    "types": [
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "to": {
+    "type": "Area",
+    "name": "projects",
+    "many": "0..n",
+    "types": [
+     "Area"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Aggregation",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "ProjectPerson": {
+   "from": {
+    "type": "IProject",
+    "name": "people",
+    "many": "0..n",
+    "types": [
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "to": {
+    "type": "Person",
+    "name": "projects",
+    "many": "0..n",
+    "types": [
+     "Person"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "RelatedTo": {
+   "from": {
+    "type": "Task",
+    "name": "relatedTo",
+    "many": "0..n",
+    "types": [
+     "Task"
+    ]
+   },
+   "to": {
+    "type": "IWorkContainer",
+    "name": "relatedWork",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": [
+    "beforeAttach"
+   ]
+  },
+  "RequirementDiscussedIn": {
+   "from": {
+    "type": "Requirement",
+    "name": "discussedIn",
+    "many": "0..n",
+    "types": [
+     "Requirement"
+    ]
+   },
+   "to": {
+    "type": "Meeting",
+    "name": "requirementsDiscussed",
+    "many": "0..n",
+    "types": [
+     "Meeting"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "RequirementIn": {
+   "from": {
+    "type": "Requirement",
+    "name": "home",
+    "many": "0..1",
+    "types": [
+     "Requirement"
+    ]
+   },
+   "to": {
+    "type": "IWorkContainer",
+    "name": "requirements",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "in"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "RequirementPeople": {
+   "from": {
+    "type": "Requirement",
+    "name": "people",
+    "many": "0..n",
+    "types": [
+     "Requirement"
+    ]
+   },
+   "to": {
+    "type": "Person",
+    "name": "requirements",
+    "many": "0..n",
+    "types": [
+     "Person"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "SeriesAttendee": {
+   "from": {
+    "type": "RecurringMeeting",
+    "name": "attendees",
+    "many": "0..n",
+    "types": [
+     "RecurringMeeting"
+    ]
+   },
+   "to": {
+    "type": "Person",
+    "name": "series",
+    "many": "0..n",
+    "types": [
+     "Person"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [
+    {
+     "name": "since",
+     "type": "date"
+    },
+    {
+     "name": "until",
+     "type": "date"
+    }
+   ],
+   "ordering": "off",
+   "hooks": []
+  },
+  "SeriesContinues": {
+   "from": {
+    "type": "RecurringMeeting",
+    "name": "continues",
+    "many": "0..1",
+    "types": [
+     "RecurringMeeting"
+    ]
+   },
+   "to": {
+    "type": "RecurringMeeting",
+    "name": "continuedBy",
+    "many": "0..1",
+    "types": [
+     "RecurringMeeting"
+    ]
+   },
+   "how_many": "OneToOne",
+   "kind": "Association",
+   "storage": {
+    "form": "Pointer",
+    "property": "continues"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": [
+    "beforeAttach"
+   ]
+  },
+  "SeriesIn": {
+   "from": {
+    "type": "RecurringMeeting",
+    "name": "home",
+    "many": "0..1",
+    "types": [
+     "RecurringMeeting"
+    ]
+   },
+   "to": {
+    "type": "IWorkContainer",
+    "name": "series",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "in"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "SubtaskOf": {
+   "from": {
+    "type": "Task",
+    "name": "parent",
+    "many": "0..1",
+    "types": [
+     "Task"
+    ]
+   },
+   "to": {
+    "type": "Task",
+    "name": "subtasks",
+    "many": "0..n",
+    "types": [
+     "Task"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "parent"
+   },
+   "link_attributes": [
+    {
+     "name": "order",
+     "type": "number"
+    }
+   ],
+   "ordering": "on",
+   "hooks": [
+    "onWholeFinished",
+    "onWholeDeleted",
+    "onPartReopened"
+   ]
+  },
+  "TaskFromEmail": {
+   "from": {
+    "type": "Task",
+    "name": "email",
+    "many": "0..1",
+    "types": [
+     "Task"
+    ]
+   },
+   "to": {
+    "type": "Email",
+    "name": "tasks",
+    "many": "0..n",
+    "types": [
+     "Email"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "Pointer",
+    "property": "from_email"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
+  "TaskFromMeeting": {
+   "from": {
+    "type": "Task",
+    "name": "meeting",
+    "many": "0..1",
+    "types": [
+     "Task"
+    ]
+   },
+   "to": {
+    "type": "Meeting",
+    "name": "actionItems",
+    "many": "0..n",
+    "types": [
+     "Meeting"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "Pointer",
+    "property": "meeting"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": [
+    "onTargetDeleted"
+   ]
+  },
+  "TaskIn": {
+   "from": {
+    "type": "Task",
+    "name": "home",
+    "many": "0..1",
+    "types": [
+     "Task"
+    ]
+   },
+   "to": {
+    "type": "IWorkContainer",
+    "name": "tasks",
+    "many": "0..n",
+    "types": [
+     "Area",
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "in"
+   },
+   "link_attributes": [
+    {
+     "name": "order",
+     "type": "number"
+    }
+   ],
+   "ordering": "on",
+   "hooks": []
+  },
+  "TaskOwner": {
+   "from": {
+    "type": "Task",
+    "name": "owners",
+    "many": "0..n",
+    "types": [
+     "Task"
+    ]
+   },
+   "to": {
+    "type": "Person",
+    "name": "ownedTasks",
+    "many": "0..n",
+    "types": [
+     "Person"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  }
+ },
+ "rules": {
+  "C-area-top-level": {
+   "type": "Constraint",
+   "objects": [
+    "Area"
+   ],
+   "relationships": [],
+   "exclusive": []
+  },
+  "C-composition-one-whole": {
+   "type": "Constraint",
+   "objects": [],
+   "relationships": [
+    "EmailChainIn",
+    "EmailInChain",
+    "IssueIn",
+    "KnowledgeIn",
+    "MeetingIn",
+    "RequirementIn",
+    "SeriesIn",
+    "SubtaskOf",
+    "TaskIn"
+   ],
+   "exclusive": []
+  },
+  "C-general-knowledge-kept": {
+   "type": "Constraint",
+   "objects": [
+    "KnowledgeBase"
+   ],
+   "relationships": [],
+   "exclusive": []
+  },
+  "C-has-title": {
+   "type": "Constraint",
+   "objects": [
+    "Area",
+    "Email",
+    "EmailChain",
+    "ExternalProject",
+    "FilePath",
+    "Issue",
+    "KnowledgeBase",
+    "Meeting",
+    "Note",
+    "Person",
+    "Project",
+    "RecurringMeeting",
+    "Requirement",
+    "Runbook",
+    "Snapshot",
+    "Task",
+    "WebLink",
+    "WriteUp"
+   ],
+   "relationships": [],
+   "exclusive": []
+  },
+  "C-how-many": {
+   "type": "Constraint",
+   "objects": [],
+   "relationships": [
+    "ArchivedIn",
+    "EmailChainIn",
+    "EmailInChain",
+    "ExternalProjectOwner",
+    "IssueIn",
+    "KnowledgeBaseIn",
+    "KnowledgeIn",
+    "MeetingIn",
+    "MeetingOfSeries",
+    "NextAction",
+    "RequirementIn",
+    "SeriesContinues",
+    "SeriesIn",
+    "SubtaskOf",
+    "TaskFromEmail",
+    "TaskFromMeeting",
+    "TaskIn"
+   ],
+   "exclusive": []
+  },
+  "C-link-ends-exist": {
+   "type": "Constraint",
+   "objects": [],
+   "relationships": [
+    "Attendance",
+    "DependsOn",
+    "EmailParticipant",
+    "IssueNotify",
+    "KnowledgeFor",
+    "NotifyWhenDone",
+    "ProjectInArea",
+    "ProjectPerson",
+    "RelatedTo",
+    "RequirementDiscussedIn",
+    "RequirementPeople",
+    "SeriesAttendee",
+    "TaskOwner"
+   ],
+   "exclusive": []
+  },
+  "C-meeting-record-locked": {
+   "type": "Constraint",
+   "objects": [
+    "Meeting"
+   ],
+   "relationships": [
+    "Attendance",
+    "TaskFromMeeting"
+   ],
+   "exclusive": []
+  },
+  "C-next-action-in-project": {
+   "type": "Constraint",
+   "objects": [],
+   "relationships": [
+    "NextAction"
+   ],
+   "exclusive": []
+  },
+  "C-no-cycles": {
+   "type": "Constraint",
+   "objects": [],
+   "relationships": [
+    "EmailChainIn",
+    "EmailInChain",
+    "IssueIn",
+    "KnowledgeBaseIn",
+    "KnowledgeIn",
+    "MeetingIn",
+    "MeetingOfSeries",
+    "ProjectInArea",
+    "RequirementIn",
+    "SeriesIn",
+    "SubtaskOf",
+    "TaskIn"
+   ],
+   "exclusive": []
+  },
+  "C-one-type-per-property": {
+   "type": "Constraint",
+   "objects": [
+    "Area",
+    "Email",
+    "EmailChain",
+    "ExternalProject",
+    "FilePath",
+    "Issue",
+    "KnowledgeBase",
+    "Meeting",
+    "Note",
+    "Person",
+    "Project",
+    "RecurringMeeting",
+    "Requirement",
+    "Runbook",
+    "Snapshot",
+    "Task",
+    "WebLink",
+    "WriteUp"
+   ],
+   "relationships": [],
+   "exclusive": []
+  },
+  "C-project-not-in-project": {
+   "type": "Constraint",
+   "objects": [
+    "Project"
+   ],
+   "relationships": [],
+   "exclusive": []
+  },
+  "C-subtask-no-home": {
+   "type": "Constraint",
+   "objects": [],
+   "relationships": [
+    "SubtaskOf",
+    "TaskIn"
+   ],
+   "exclusive": [
+    "SubtaskOf",
+    "TaskIn"
+   ]
+  },
+  "C-subtask-one-owner": {
+   "type": "Constraint",
+   "objects": [
+    "Task"
+   ],
+   "relationships": [
+    "TaskOwner"
+   ],
+   "exclusive": []
+  },
+  "C-target-type": {
+   "type": "Constraint",
+   "objects": [],
+   "relationships": [
+    "ArchivedIn",
+    "Attendance",
+    "DependsOn",
+    "EmailChainIn",
+    "EmailInChain",
+    "EmailParticipant",
+    "ExternalProjectOwner",
+    "IssueIn",
+    "IssueNotify",
+    "KnowledgeBaseIn",
+    "KnowledgeFor",
+    "KnowledgeIn",
+    "MeetingIn",
+    "MeetingOfSeries",
+    "Mentions",
+    "NextAction",
+    "NotifyWhenDone",
+    "ProjectInArea",
+    "ProjectPerson",
+    "RelatedTo",
+    "RequirementDiscussedIn",
+    "RequirementIn",
+    "RequirementPeople",
+    "SeriesAttendee",
+    "SeriesContinues",
+    "SeriesIn",
+    "SubtaskOf",
+    "TaskFromEmail",
+    "TaskFromMeeting",
+    "TaskIn",
+    "TaskOwner"
+   ],
+   "exclusive": []
+  },
+  "C-unique-id": {
+   "type": "Constraint",
+   "objects": [
+    "Area",
+    "Email",
+    "EmailChain",
+    "ExternalProject",
+    "FilePath",
+    "Issue",
+    "KnowledgeBase",
+    "Meeting",
+    "Note",
+    "Person",
+    "Project",
+    "RecurringMeeting",
+    "Requirement",
+    "Runbook",
+    "Snapshot",
+    "Task",
+    "WebLink",
+    "WriteUp"
+   ],
+   "relationships": [],
+   "exclusive": []
+  },
+  "C-you-not-deleted": {
+   "type": "Constraint",
+   "objects": [
+    "Person"
+   ],
+   "relationships": [],
+   "exclusive": []
+  },
+  "E-knowledge-has-home": {
+   "type": "Expectation",
+   "objects": [
+    "FilePath",
+    "Note",
+    "Runbook",
+    "WebLink",
+    "WriteUp"
+   ],
+   "relationships": [
+    "KnowledgeIn"
+   ],
+   "exclusive": []
+  },
+  "E-knowledgebase-has-home": {
+   "type": "Expectation",
+   "objects": [
+    "KnowledgeBase"
+   ],
+   "relationships": [
+    "KnowledgeBaseIn"
+   ],
+   "exclusive": []
+  },
+  "E-project-in-area": {
+   "type": "Expectation",
+   "objects": [
+    "ExternalProject",
+    "Project"
+   ],
+   "relationships": [
+    "ProjectInArea"
+   ],
+   "exclusive": []
+  },
+  "E-task-has-home": {
+   "type": "Expectation",
+   "objects": [
+    "Task"
+   ],
+   "relationships": [
+    "TaskIn"
+   ],
+   "exclusive": []
+  },
+  "E-task-has-owner": {
+   "type": "Expectation",
+   "objects": [
+    "Task"
+   ],
+   "relationships": [
+    "TaskOwner"
+   ],
+   "exclusive": []
+  },
+  "E-unique-title": {
+   "type": "Expectation",
+   "objects": [
+    "Area",
+    "ExternalProject",
+    "KnowledgeBase",
+    "Person",
+    "Project"
+   ],
+   "relationships": [],
+   "exclusive": []
+  }
+ },
+ "singletons": {
+  "Archive": {
+   "note": "Archive.md",
+   "type": "archive"
+  }
+ },
+ "link_notes": {
+  "folder": "Links",
+  "id_prefix": "L-",
+  "note_type": "link",
+  "properties": {
+   "rel": "text",
+   "from": "link",
+   "to": "link"
+  }
+ },
+ "properties": {
+  "added": "date",
+  "aliases": "aliases",
+  "archived": "link",
+  "at": "text",
+  "branch": "text",
+  "cancel_reason": "text",
+  "cancelled": "checkbox",
+  "capture": "text",
+  "chain": "link",
+  "continues": "link",
+  "created": "datetime",
+  "date": "date",
+  "done": "checkbox",
+  "done_date": "date",
+  "due": "date",
+  "email": "text",
+  "ended": "date",
+  "every": "text",
+  "fixed": "date",
+  "found": "date",
+  "frequency": "text",
+  "from": "link",
+  "from_email": "link",
+  "in": "link",
+  "inactive": "checkbox",
+  "kind": "text",
+  "last_changed": "date",
+  "last_reviewed": "date",
+  "last_run": "date",
+  "left_off": "text",
+  "left_off_on": "date",
+  "meeting": "link",
+  "next_action": "link",
+  "on_day": "text",
+  "order": "number",
+  "ordered": "checkbox",
+  "org": "text",
+  "owner": "link",
+  "parent": "link",
+  "path": "text",
+  "period": "text",
+  "period_start": "date",
+  "phone": "text",
+  "priority": "text",
+  "rel": "text",
+  "repo": "list",
+  "req_id": "text",
+  "role": "text",
+  "scope": "text",
+  "sent": "datetime",
+  "series": "link",
+  "severity": "text",
+  "since": "date",
+  "started": "date",
+  "starts": "date",
+  "status": "text",
+  "target": "text",
+  "ticket": "text",
+  "time": "text",
+  "title": "text",
+  "to": "link",
+  "type": "text",
+  "until": "date",
+  "url": "text",
+  "version": "number"
+ }
+}

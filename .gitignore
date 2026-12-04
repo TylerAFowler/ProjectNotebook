@@ -1,6 +1,8 @@
 node_modules/
-# Obsidian per-device state
-.obsidian/workspace.json
-.obsidian/workspace-mobile.json
-.obsidian/cache
+# Obsidian per-device state, in any vault
+**/.obsidian/workspace.json
+**/.obsidian/workspace-mobile.json
+**/.obsidian/cache
 .trash/
+# build output of build.mjs (the example vaults carry their own copy)
+/main.js

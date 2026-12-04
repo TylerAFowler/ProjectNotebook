@@ -1,7 +1,0 @@
-{
-  "templates_folder": "_Templates",
-  "user_scripts_folder": "_Scripts",
-  "trigger_on_file_creation": true,
-  "auto_jump_to_cursor": true,
-  "enabled_templates_hotkeys": []
-}
