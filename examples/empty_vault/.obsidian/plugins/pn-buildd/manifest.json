@@ -1,0 +1,9 @@
+{
+  "id": "pn-buildd",
+  "name": "Project Notebook (build D)",
+  "version": "0.4.0",
+  "minAppVersion": "1.13.0",
+  "description": "Prototype D: the object definitions in code (schema, relationship engine, transactions, Undo, rules, pages). Throwaway prototype.",
+  "author": "Project Notebook prototype",
+  "isDesktopOnly": true
+}

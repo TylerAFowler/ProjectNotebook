@@ -1,9 +1,0 @@
-{
-  "enabledCssSnippets": [
-    "hide-done",
-    "tables",
-    "task-status"
-  ],
-  "showRibbon": true,
-  "theme": "obsidian"
-}

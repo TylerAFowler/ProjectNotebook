@@ -1,7 +1,26 @@
-# Changelog
 
-Update with `tools\update.ps1`, then run **Upgrade vault** (Ctrl+P → `Project Notes: Upgrade vault`).
-Anything else you have to do by hand is listed under **Manual steps**.
+## 0.4.0: build D prototype (2026-12-04)
+The repository is now an Obsidian **plugin**, not a vault template. Working prototype: notes made with it may not carry over to later versions.
+
+- New: **Project Notebook (build D)**, one plugin that draws every page itself: Home, Inbox, All projects, Meetings,
+  People, Archive, and a page for every note. Desktop only, Obsidian 1.13.0 or later.
+- New: **types**: areas, projects, tasks (with subtasks, owners and "Notify when done"), meetings with action items,
+  people, knowledge bases, notes, runbooks, write-ups, file paths and web links. Every note's file name is an ID; the
+  title is shown everywhere.
+- New: **Navigator** panel in the left sidebar: + New, Home, pinned notes, the current project, Recent, areas, All
+  projects, Meetings, People, General Knowledge, Inbox, Archive.
+- New: **forms** for creating and editing every type; **Undo / Redo** of every change (Ctrl+Alt+Z / Ctrl+Alt+Shift+Z,
+  and a History command); **rules** that refuse what is never allowed and ask before what is usually wrong, with
+  anything you continue past listed in the **Inbox**.
+- New: a **first-run setup** (your name, your areas).
+- New: `examples/empty` (start here), `examples/demo` (invented data, for showing it), `examples/sample` (test data).
+- Titles: in Reading view the title cannot be typed over; change it with ✎ Edit, the Change title command, or the
+  title in Editing view. Titles of the plugin's own pages (Home, Inbox …) cannot be changed.
+- Link previews close a moment after the mouse leaves them.
+- Removed: the vault template (`vault/`), the showcase vault and tutorials, `tools/update.ps1`, the hotkey preset, the
+  template tests, and the bundled Project Notes, Templater, Tasks and Homepage plugins.
+- Not in this version (yet): recurring meetings, issues and requirements, daily notes and the weekly review, the Git
+  sections, FAQ.
 
 ## 1.1.0 (2026-11-25)
 - New: **Project Notes** plugin (ships with the vault): clean commands (`Project Notes: New meeting`, `… Quick capture`…),
@@ -47,5 +66,3 @@ First published version.
 - 📌 Sticky note for a pop-out window
 - Home: quick-actions box removed (see Knowledge Base → Commands and hotkeys)
 - Showcase vault + demo git history; template tests + GitHub Actions
-
-**Manual steps** (only if you used a pre-release copy): none required. Notes made before 👤/`notify` existed keep working.
