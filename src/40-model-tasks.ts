@@ -3,7 +3,7 @@
 // membership, next action) and every write a task has, each one transaction. Methods are mixed into the plugin.
 // =====================================================================================================
 import { Notice, TFile } from 'obsidian';
-import { PAGES, TYPE_LABEL, today, esc, plural, cap } from './00-head';
+import { PAGES, TYPE_LABEL, today, esc, plural, cap, titleText, textKey, shownValue, LAST } from './00-head';
 import type { Fm } from './00-head';
 import type { Edge } from './10-store';
 import { Refused, Tx, TxRunner } from './20-tx';
@@ -30,12 +30,22 @@ export const TaskModel = {
   idOf(f: TFile | string | null | undefined) { return f instanceof TFile ? f.basename : f || null; },
   fileOf(id: string | null | undefined) { return this.store.file(id); },
   // the title shown everywhere; a note that cannot be found: its title from .trash, else the words of the link
-  titleOf(id: string, text?: string | null): string { if (this.store.exists(id)) { const t = this.store.fm(id)?.title; return t != null && String(t).trim() ? String(t) : id; } return this.trashTitle(id) || text || id; },
+  titleOf(id: string, text?: string | null): string { if (this.store.exists(id)) return titleText(this.store.fm(id)?.title, id); return this.trashTitle(id) || text || id; },
   label(id: string) { return this.isYou(id) ? 'You' : this.titleOf(id); },
+  // ---------- property values (step 4c): typed readers. A value of the wrong type cannot be read: null, like not set ----------
+  // text-like properties (text, date, datetime, link): a string fits, anything else is not set or cannot be read
+  str(id: string | null | undefined, k: string): string | null { const v = this.store.fm(id)?.[k]; return typeof v === 'string' && v !== '' ? v : null; },
+  num(id: string | null | undefined, k: string): number | null { const v = this.store.fm(id)?.[k]; return typeof v === 'number' && Number.isFinite(v) ? v : null; },
+  bad(id: string | null | undefined, k: string) { return this.store.isBad(id, k); },
+  // a value as typed, for showing next to its error
+  shown(id: string | null | undefined, k: string) { return shownValue(this.store.fm(id)?.[k]); },
+  hasError(id: string | null | undefined) { return this.store.hasError(id); },
+  // whether a task is done can be told (its properties can be read and `done` is true or false)
+  doneKnown(id: string) { return !this.store.broken.has(id) && !this.store.isBad(id, 'done'); },
   you(): string | null { const y = this.settings.you; return y && this.store.exists(y) ? y : null; },
   isYou(id: string | null | undefined) { return !!id && id === this.settings.you; },
   isOurs(id: string) { const n = this.store.nameOf(id); return !!n || !!this.pageKeyOf(id); },
-  pageKeyOf(id: string): string | null { const fm = this.store.fm(id); if (!fm) return null; if (fm.type === 'page' && fm.page) return String(fm.page); if (fm.type === 'archive') return 'archive'; return null; },
+  pageKeyOf(id: string): string | null { const fm = this.store.fm(id); if (!fm) return null; if (fm.type === 'page' && typeof fm.page === 'string' && fm.page) return fm.page; if (fm.type === 'archive') return 'archive'; return null; },
   // the plugin's own pages are views, not objects: their titles are fixed; Knowledge is one
   isViewPage(id: string | null | undefined) { return !!id && PAGES.some(p => this.page(p.key) === id); },
   page(key: string): string | null { const p = PAGES.find(x => x.key === key); const f = p && this.app.vault.getAbstractFileByPath(p.file); return f instanceof TFile ? f.basename : null; },
@@ -69,13 +79,13 @@ export const TaskModel = {
   // a task's place in a list: a subtask's `order` is on the task; a top-level task's is on its link to that project
   // or area (one per parent, TaskIn). An action item with no link of its own has no place (it sorts last)
   orderIn(t: string, owner: string | null | undefined): number {
-    if (!owner || this.isTask(owner)) return Number(this.store.fm(t)?.order);
-    const e = this.store.outEdges('TaskIn', t).find(x => x.to === owner); return e ? Number(e.attrs?.order) : NaN;
+    if (!owner || this.isTask(owner)) return this.num(t, 'order') ?? NaN;
+    const e = this.store.outEdges('TaskIn', t).find(x => x.to === owner); return e && typeof e.attrs?.order === 'number' ? e.attrs.order : NaN;
   },
   hasOwnLink(t: string, owner: string | null | undefined) { return !owner || this.isTask(owner) || this.store.outEdges('TaskIn', t).some(x => x.to === owner); },
   setOrderIn(tx: Tx, t: string, owner: string, n: number | undefined) { if (this.isTask(owner)) tx.set(t, 'order', n); else if (tx.linkNotes('TaskIn', t, owner).length) tx.setLinkAttr('TaskIn', t, owner, 'order', n); },
   sortList(ids: string[], ordered: boolean, owner?: string | null) {
-    const c = (id: string) => String(this.store.fm(id)?.created || ''), o = (id: string) => { const n = this.orderIn(id, owner); return Number.isFinite(n) && n > 0 ? n : 1e9; };
+    const c = (id: string) => textKey(this.store.fm(id)?.created) || LAST, o = (id: string) => { const n = this.orderIn(id, owner); return Number.isFinite(n) && n > 0 ? n : 1e9; };
     return [...ids].sort((a, b) => ordered ? (o(a) - o(b) || c(a).localeCompare(c(b))) : c(a).localeCompare(c(b)));
   },
   isOrdered(id: string) { return this.store.fm(id)?.ordered === true; },
@@ -125,7 +135,7 @@ export const TaskModel = {
     });
   },
   // work views count work projects only: a task whose home is a personal project stays on that project's page
-  isWork(id: string) { const hs = this.containersOf(id); return !hs.length || hs.some(h => this.store.fm(h)?.scope !== 'personal'); },
+  isWork(id: string) { const hs = this.containersOf(id); return !hs.length || hs.some(h => this.isWorkProject(h)); },
   inList(id: string, list: string, host: string | null | undefined): boolean {
     const y = this.you();
     switch (list) {
@@ -151,7 +161,8 @@ export const TaskModel = {
     return this.store.memo<{ id: string; picked: boolean } | null>('nextAction', project, () => {
       const picked = this.store.target('NextAction', project);
       if (picked && !this.isDone(picked)) return { id: picked, picked: true };
-      const skip = (t: string) => this.isDone(t) || ['waiting', 'blocked'].includes(String(this.store.fm(t)?.status || '')) || !!this.waitLabel(t);
+      // a task whose done or status cannot be read is skipped: it cannot be judged the next action
+      const skip = (t: string) => this.isDone(t) || !this.doneKnown(t) || this.bad(t, 'status') || ['waiting', 'blocked'].includes(this.str(t, 'status') || '') || !!this.waitLabel(t);
       const pick = (list: string[], seen: Set<string>): string | null => { for (const t of list) { if (seen.has(t) || skip(t)) continue; seen.add(t); return pick(this.children(t), seen) || t; } return null; };
       const id = pick(this.topTasksOf(project), new Set());
       return id ? { id, picked: false } : null;

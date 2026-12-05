@@ -11,7 +11,7 @@ import type { ObjectName } from './schema-types';
 import type ProjectNotebook from './80-plugin';
 import type { Rules } from './30-rules';
 type Expectation = Rules['expectationsList'][number];
-import { moment, norm, VIEW, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, plural, cap, nearView } from './00-head';
+import { moment, norm, VIEW, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, plural, cap, nearView, titleText, LAST } from './00-head';
 import { TextPrompt, LogModal, TaskForm } from './70-forms';
 
 type PN = ProjectNotebook;
@@ -51,7 +51,7 @@ export class TitledView extends MarkdownView {
   }
   async onLoadFile(file: TFile) { await super.onLoadFile(file); this.containerEl.toggleClass('pn-fixed-title', this.P.isViewPage(file.basename)); }
   getViewType() { return VIEW; }
-  getDisplayText() { const t = this.file && this.P.fm(this.file.basename)?.title; return t != null && String(t).trim() ? String(t) : super.getDisplayText(); }
+  getDisplayText() { const id = this.file?.basename; return id && this.P.fm(id)?.title != null ? titleText(this.P.fm(id).title, id) : super.getDisplayText(); }
   async setState(state: unknown, result: ViewStateResult) { const swap = !!(state as { pnSwap?: boolean } | null)?.pnSwap; await super.setState(state, result); if (swap && result) result.history = false; }
 }
 
@@ -62,8 +62,10 @@ function linkTo(P: PN, parent: HTMLElement, id: string | null | undefined, text?
     if (inT) { const b = s.createEl('a', { cls: 'pn-restore', text: ' Restore' }); b.onclick = e => { e.preventDefault(); P.restoreId(id!); }; }
     return s;
   }
-  const a = parent.createEl('a', { cls: 'internal-link ' + cls, text: text ?? P.label(id), attr: { 'data-href': id } });
+  const err = P.hasError(id);
+  const a = parent.createEl('a', { cls: 'internal-link ' + cls + (err ? ' pn-bad' : ''), text: text ?? P.label(id), attr: { 'data-href': id } });
   a.onclick = e => { e.preventDefault(); P.openId(id, e.ctrlKey || e.metaKey); };
+  if (err) parent.createSpan({ cls: 'pn-badval', text: ' ⚠ (property error)' });
   if (DRAW.arch === false && P.nameOf(id) && P.archived(id)) parent.createSpan({ cls: 'pn-sub pn-archlabel', text: ' (archived)' });
   return a;
 }
@@ -71,8 +73,14 @@ function linkTo(P: PN, parent: HTMLElement, id: string | null | undefined, text?
 // labels (the Archive page, and archived pages, where archived is the normal state)
 const DRAW = { arch: null as boolean | null };
 function linksTo(P: PN, parent: HTMLElement, ids: string[], empty = '—') { if (!ids.length) { parent.appendText(empty); return; } ids.forEach((id, i) => { if (i) parent.appendText(', '); linkTo(P, parent, id); }); }
-export const fmtDate = (d: unknown) => d ? moment(String(d)).format('ddd D MMM YYYY') : '';
-export const shortDate = (d: unknown) => d ? moment(String(d)).format('D MMM') : '';
+export const fmtDate = (d: string | null | undefined) => d ? moment(d).format('ddd D MMM YYYY') : '';
+export const shortDate = (d: string | null | undefined) => d ? moment(d).format('D MMM') : '';
+// a value that cannot be read, shown as typed, in red with ⚠ (step 4c)
+function badVal(parent: HTMLElement, shown: string) { return parent.createSpan({ cls: 'pn-badval', text: `⚠ ${shown}` }); }
+// a value for a table cell or a facts bit: its text, or [shown, true] when it cannot be read
+type Val = string | [string, true];
+const valOf = (P: PN, id: string, k: string, fmt: (s: string) => string = s => s): Val => P.bad(id, k) ? [P.shown(id, k), true] : fmt(P.str(id, k) || '');
+function drawVal(parent: HTMLElement, v: Val) { if (Array.isArray(v)) badVal(parent, v[0]); else parent.appendText(v); }
 export function btn(parent: HTMLElement, text: string, fn: (e: MouseEvent) => unknown, cls = '') { const b = parent.createEl('button', { text, cls }); b.onclick = e => { e.preventDefault(); e.stopPropagation(); fn(e); }; return b; }
 
 // =====================================================================================================
@@ -81,7 +89,7 @@ export function btn(parent: HTMLElement, text: string, fn: (e: MouseEvent) => un
 // A Block is a list of parts; each part works out a small spec and is redrawn only when the spec changes. Task lists
 // are TaskList children with their own drill-down.
 // =====================================================================================================
-interface PartOpts { cls?: string; h3?: boolean }
+interface PartOpts { cls?: string; h3?: boolean; always?: boolean }
 // a part's spec is any JSON-able value; it is drawn again only when it changes
 interface Part<S = unknown> { wrap: HTMLDivElement; h: HTMLElement | null; body: HTMLDivElement; spec: () => S | null | undefined; draw(s: S, el: HTMLDivElement, part: Part<S>): void; sig: string | null; shown: Set<string>; opts: PartOpts }
 // the filters of a fixed page (each page uses some)
@@ -121,7 +129,11 @@ export class Block extends MarkdownRenderChild {
     this.dirty = false;
     if (this.mode === 'view' && !this.P.exists(this.id)) return;
     DRAW.arch = this.pageArch() ? null : false;
+    // a note whose properties cannot be read shows only its property error bar (nothing is read from it)
+    const broken = this.mode === 'view' && this.P.store.broken.has(this.id);
+    for (const l of this.lists) l.wrap.toggle(!broken && (!l.opts.hideEmpty || !!l.tl.rowCount || !!l.tl.stack.length));
     for (const p of this.parts) {
+      if (broken && !p.opts.always) { p.wrap.hide(); p.sig = null; continue; }
       let s: unknown; try { s = p.spec(); } catch (e) { console.error(e); s = { err: (e as Error).message }; }
       if (s === null || s === undefined) { p.wrap.hide(); p.sig = null; continue; }
       p.wrap.show();
@@ -137,7 +149,7 @@ export class Block extends MarkdownRenderChild {
 
 // a table of notes: cols = header labels; rows = [{ id, cells: [ {id,text} | string ] }]
 type LinkCell = { id: string; text?: string };
-type Cell = string | undefined | LinkCell | { btn: string; fn: () => unknown };
+type Cell = string | undefined | LinkCell | { btn: string; fn: () => unknown } | [string, true];
 interface Row { id: string; cells: Cell[]; cls?: string }
 function drawTable(P: PN, el: HTMLElement, cols: string[], rows: Row[], part?: { shown: Set<string> }) {
   const tb = el.createEl('table', { cls: 'pn-ntable' });
@@ -148,7 +160,8 @@ function drawTable(P: PN, el: HTMLElement, cols: string[], rows: Row[], part?: {
     if (r.cls) tr.addClass(r.cls);
     for (const c of r.cells) {
       const td = tr.createEl('td');
-      if (c && typeof c === 'object' && 'btn' in c && c.btn) btn(td, c.btn, c.fn, 'pn-tbtn');
+      if (Array.isArray(c)) badVal(td, c[0]);
+      else if (c && typeof c === 'object' && 'btn' in c && c.btn) btn(td, c.btn, c.fn, 'pn-tbtn');
       else if (c && typeof c === 'object') linkTo(P, td, (c as LinkCell).id, (c as LinkCell).text);
       else td.setText((c as string | undefined) ?? '');
     }
@@ -172,6 +185,8 @@ function emptyHint(P: PN, el: HTMLElement, text: string, label?: string, fn?: ()
 function ViewLayouts(B: Block) {
   const P = B.P, id = B.id, name = P.nameOf(id);
   if (!name) { B.root.createDiv({ cls: 'pn-err', text: 'This block belongs on a Project Notebook note.' }); return; }
+  // property errors first (never dismissed)
+  B.part(null, () => { const es = P.propErrors(id); return es.length ? es : null; }, (es, el) => drawPropErrors(P, id, es, el), { cls: 'pn-errbar', always: true });
   // the line under the title: where it is, the facts, the actions (every type)
   B.part(null, () => factsSpec(P, id), (s, el) => drawFacts(P, id, s, el), { cls: 'pn-facts' });
   if (name === 'Task') { B.list('Subtasks', { list: 'subtasks' }); return; }
@@ -204,7 +219,7 @@ function ViewLayouts(B: Block) {
       const row = el.createDiv({ cls: 'pn-btnrow' });
       btn(row, '+ Invite', () => P.pickPerson(`Invite to ${P.titleOf(id)}`, pid => P.setAttendance(id, pid, 'invited')));
       btn(row, '+ Add someone who came (extra)', () => P.pickPerson(`Who came to ${P.titleOf(id)} without an invitation?`, pid => P.setAttendance(id, pid, 'extra')));
-      if (s.locked) row.createSpan({ cls: 'pn-sub', text: ` The record opens on ${fmtDate(P.fm(id).date)}.` });
+      if (s.locked && P.str(id, 'date')) row.createSpan({ cls: 'pn-sub', text: ` The record opens on ${fmtDate(P.str(id, 'date'))}.` });
     });
     B.list('Action items', { list: 'meeting', show: 'all' });
     return;
@@ -212,7 +227,7 @@ function ViewLayouts(B: Block) {
   if (name === 'Person') {
     B.list('Open tasks they own', { list: 'personOwns', show: 'open' });
     B.list('Tasks to tell them about', { list: 'personNotify', show: 'open' }, { hideEmpty: true });
-    B.part('Meetings', () => { const all = P.store.sources('Attendance', id).filter(m => P.attended(m).includes(id)).sort((a, b) => String(P.fm(b).date || '').localeCompare(String(P.fm(a).date || ''))), a = archSplit(B, 'meetings', all), ms = a.ids.slice(0, 20); return all.length ? { a, rows: ms.map(m => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }] })) } : null; }, (s, el, part) => { if (s.rows.length) drawTable(P, el, ['Date', 'Meeting'], s.rows, part); archSwitch(B, 'meetings', el, s.a); });
+    B.part('Meetings', () => { const all = P.byDateDesc(P.store.sources('Attendance', id).filter(m => P.attended(m).includes(id))), a = archSplit(B, 'meetings', all), ms = a.ids.slice(0, 20); return all.length ? { a, rows: ms.map(m => ({ id: m, cells: [valOf(P, m, 'date', fmtDate), { id: m }] })) } : null; }, (s, el, part) => { if (s.rows.length) drawTable(P, el, ['Date', 'Meeting'], s.rows, part); archSwitch(B, 'meetings', el, s.a); });
     B.part('Projects', () => { const inv = P.store.sources('ProjectPerson', id), seen = new Set<string>(); for (const t of P.tasks()) if (!P.isDone(t) && (P.ownersOf(t).includes(id) || P.notifyOf(t).includes(id))) for (const h of P.containersOf(t)) seen.add(h); const all = P.byTitle([...new Set([...inv, ...seen])].filter(h => P.nameOf(h) === 'Project')), a = archSplit(B, 'projects', all); return all.length ? { a, rows: a.ids.map((p): Row => ({ id: p, cells: [{ id: p }, inv.includes(p) ? 'involved' : 'seen through tasks'] })) } : null; }, (s, el, part) => { if (s.rows.length) drawTable(P, el, ['Project', 'How'], s.rows, part); archSwitch(B, 'projects', el, s.a); });
     return;
   }
@@ -220,15 +235,18 @@ function ViewLayouts(B: Block) {
 }
 function meetingsPart(B: Block, host: string) {
   const P = B.P;
-  B.part('Meetings', () => { const a = archSplit(B, 'meetings', P.meetingsOf(host)), ms = a.ids, now = today(); return { a, up: ms.filter(m => String(P.fm(m).date || '') >= now).reverse(), past: ms.filter(m => String(P.fm(m).date || '') < now).slice(0, 10), more: Math.max(0, ms.filter(m => String(P.fm(m).date || '') < now).length - 10) }; }, (s, el, part) => {
-    const row = (m: string): Row => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }, String(P.store.sources('TaskFromMeeting', m).filter(t => !P.isDone(t)).length || '')] });
-    if (!s.up.length && !s.past.length) emptyHint(P, el, 'No meetings yet.', '+ New meeting', () => P.openNewForm('Meeting', { homes: [host] }));
+  B.part('Meetings', () => { const a = archSplit(B, 'meetings', P.meetingsOf(host)), ms = a.ids, now = today(), g = meetingGroups(P, ms, now); return { a, up: g.up, past: g.past.slice(0, 10), more: Math.max(0, g.past.length - 10), bad: g.bad }; }, (s, el, part) => {
+    const row = (m: string): Row => ({ id: m, cells: [valOf(P, m, 'date', fmtDate), { id: m }, String(P.store.sources('TaskFromMeeting', m).filter(t => !P.isDone(t)).length || '')] });
+    if (!s.up.length && !s.past.length && !s.bad.length) emptyHint(P, el, 'No meetings yet.', '+ New meeting', () => P.openNewForm('Meeting', { homes: [host] }));
     if (s.up.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Coming up' }); drawTable(P, el, ['Date', 'Meeting', 'Open action items'], s.up.map(row), part); }
     if (s.past.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Past' }); drawTable(P, el, ['Date', 'Meeting', 'Open action items'], s.past.map(row), part); if (s.more) el.createDiv({ cls: 'pn-sub', text: `and ${s.more} older (Meetings page)` }); }
+    if (s.bad.length) { el.createDiv({ cls: 'pn-ngroup', text: "Date can't be read" }); drawTable(P, el, ['Date', 'Meeting', 'Open action items'], s.bad.map(row), part); }
     archSwitch(B, 'meetings', el, s.a);
-    if (s.up.length || s.past.length) btn(el, '+ New meeting', () => P.openNewForm('Meeting', { homes: [host] }), 'pn-add');
+    if (s.up.length || s.past.length || s.bad.length) btn(el, '+ New meeting', () => P.openNewForm('Meeting', { homes: [host] }), 'pn-add');
   });
 }
+// meetings newest first split by date: coming up (oldest first), past, and a group for dates that cannot be read
+function meetingGroups(P: PN, ms: string[], now: string) { const k = (m: string) => P.dateKey(m); return { up: ms.filter(m => k(m) !== LAST && k(m) >= now).reverse(), past: ms.filter(m => k(m) < now), bad: ms.filter(m => k(m) === LAST) }; }
 function knowledgePart(B: Block, host: string) {
   const P = B.P;
   B.part('Knowledge', () => { const k = P.knowledgeOf(host), a = archSplit(B, 'knowledge', k.items), r = archSplit(B, 'knowledge', k.related); return { a: { hidden: a.hidden + r.hidden, show: a.show }, items: a.ids, rel: r.ids }; }, (s, el, part) => {
@@ -240,29 +258,42 @@ function knowledgePart(B: Block, host: string) {
   });
 }
 function projectRow(P: PN, p: string, area: string | null, related?: boolean): Row {
-  const open = P.tasks().filter(t => P.containersOf(t).includes(p) && !P.isDone(t)), due = open.map(t => String(P.fm(t).due || '')).filter(Boolean).sort()[0], na = P.nextAction(p);
+  const open = P.tasks().filter(t => P.containersOf(t).includes(p) && !P.isDone(t)), due = open.map(t => P.str(t, 'due') || '').filter(Boolean).sort()[0], na = P.nextAction(p);
   const cells: Cell[] = [{ id: p }, P.areasOf(p).filter(a => a !== area).map(a => P.titleOf(a)).join(', '), na ? { id: na.id } : '', String(open.length || ''), due ? shortDate(due) + (due < today() ? ' (overdue)' : '') : ''];
   if (area) cells.splice(1, 0, related ? 'related' : 'in this area');
   return { id: p, cells, cls: P.archived(p) ? 'is-archived' : '' };
 }
-function projectTop(P: PN, id: string) { const na = P.nextAction(id), fm = P.fm(id); return { na: na ? [na.id, P.titleOf(na.id), na.picked] as [string, string, boolean] : null, left: fm.left_off ? String(fm.left_off) : '', leftOn: fm.left_off_on ? String(fm.left_off_on) : '', arch: P.archived(id) }; }
+function projectTop(P: PN, id: string) { const na = P.nextAction(id); return { na: na ? [na.id, P.titleOf(na.id), na.picked] as [string, string, boolean] : null, left: valOf(P, id, 'left_off'), leftOn: valOf(P, id, 'left_off_on', shortDate), arch: P.archived(id) }; }
 function drawProjectTop(P: PN, id: string, s: ReturnType<typeof projectTop>, el: HTMLElement) {
   const a = el.createDiv(); a.createSpan({ cls: 'pn-k', text: 'Next action: ' });
   if (s.na) { linkTo(P, a, s.na[0], s.na[1]); a.createSpan({ cls: 'pn-sub', text: s.na[2] ? '  (picked)' : '  (worked out from the order)' }); } else a.appendText('nothing open');
   btn(a, s.na?.[2] ? 'Change or clear' : 'Pick', () => P.pickNextAction(id), 'pn-tbtn');
   const b = el.createDiv(); b.createSpan({ cls: 'pn-k', text: 'Where I left off: ' });
-  b.appendText(s.left || '—'); if (s.leftOn) b.createSpan({ cls: 'pn-sub', text: `  (${shortDate(s.leftOn)})` });
-  if (!s.arch) btn(b, 'Write', () => new TextPrompt(P, `Where I left off: ${P.titleOf(id)}`, s.left, v => P.writeLeftOff(id, v)).open(), 'pn-tbtn');
+  if (s.left) drawVal(b, s.left); else b.appendText('—'); if (s.leftOn) { const sp = b.createSpan({ cls: 'pn-sub', text: '  (' }); drawVal(sp, s.leftOn); sp.appendText(')'); }
+  if (!s.arch && !Array.isArray(s.left)) btn(b, 'Write', () => new TextPrompt(P, `Where I left off: ${P.titleOf(id)}`, s.left as string, v => P.writeLeftOff(id, v)).open(), 'pn-tbtn');
+}
+// ---------- property errors: the bar on the note (step 4c; never dismissed, no pop-up) ----------
+type PropErr = ReturnType<PN['propErrors']>[number];
+export function drawPropErrors(P: PN, id: string, es: PropErr[], el: HTMLElement) {
+  for (const e of es) {
+    const d = el.createDiv({ cls: 'pn-properr' }); d.createEl('strong', { text: 'Property error: ' }); d.appendText(e.text);
+    propErrorButtons(P, id, e, d.createDiv({ cls: 'pn-btnrow' }));
+  }
+}
+function propErrorButtons(P: PN, id: string, e: PropErr, el: HTMLElement) {
+  btn(el, 'Open at line', () => P.openAtLine(id, e.prop), 'pn-tbtn');
+  btn(el, 'Copy for help', () => P.copyForHelp(id), 'pn-tbtn');
+  if (e.conv && e.prop) { const c = e.conv, k = e.prop; btn(el, c.label, () => P.convertProp(id, k, c.value), 'pn-tbtn mod-cta'); }
 }
 // the facts line for every type, plus the actions
 interface Facts {
   n: ObjectName | null; arch: boolean; own: boolean; holders?: string[]; homes?: string[]; derived?: boolean; anc?: string[]; gone?: [string, string];
   owners?: string[]; notify?: string[]; related?: string[]; meeting?: string | null; count?: string; pos?: string; sb?: string | null; status?: string;
-  due?: string; wait?: [string, string] | null; rel?: [string | null, string][]; areas?: string[]; relAreas?: string[]; scope?: string; started?: string;
-  startedSet?: boolean; date?: string; time?: string; locked?: boolean; you?: boolean; bits?: string[]; for?: string[]; url?: string; path?: string; rev?: string;
+  due?: Val; wait?: [string, string] | null; rel?: [string | null, string][]; areas?: string[]; relAreas?: string[]; scope?: Val; started?: Val;
+  startedSet?: boolean; date?: Val; time?: Val; locked?: boolean; you?: boolean; bits?: Val[]; for?: string[]; url?: Val; path?: Val; rev?: Val;
 }
 function factsSpec(P: PN, id: string) {
-  const n = P.nameOf(id), fm = P.fm(id), s: Facts = { n, arch: P.archived(id), own: P.ownMark(id) };
+  const n = P.nameOf(id), s: Facts = { n, arch: P.archived(id), own: P.ownMark(id) };
   if (s.arch && !s.own) s.holders = P.parentsOf(id);
   if (n === 'Task') {
     const homes = P.containersOf(id), pe = P.store.outEdges('SubtaskOf', id)[0];
@@ -271,12 +302,12 @@ function factsSpec(P: PN, id: string) {
     s.owners = P.ownersOf(id); s.notify = P.notifyOf(id); s.related = P.store.targets('RelatedTo', id);
     s.meeting = P.store.target('TaskFromMeeting', id); const c = P.counts(id); s.count = c.total ? `${c.done}/${c.total} subtasks done` : '';
     const pos = P.positions(id); s.pos = pos.map(x => `step ${x.n} of ${x.of}${pos.length > 1 ? ' in ' + P.titleOf(x.owner) : ''}`).join(' · ');
-    s.sb = P.splitOrBlock(id); s.status = fm.done ? (fm.status === 'cancelled' ? 'cancelled' : 'done') : (fm.status || 'open') as string;
-    s.due = fm.due ? String(fm.due) : ''; s.wait = P.waitLabel(id); s.rel = P.store.outEdges('RelatedTo', id).filter(e => !P.exists(e.to)).map(e => [e.to, e.text]);
-  } else if (n === 'Project') { s.areas = P.areasOf(id); s.relAreas = P.relatedAreasOf(id); s.scope = (fm.scope || 'work') as string; s.started = String(fm.started || String(fm.created || '').slice(0, 10)); s.startedSet = !!fm.started; }
-  else if (n === 'Meeting') { s.date = String(fm.date || ''); s.time = fm.time ? String(fm.time) : ''; s.homes = P.ownParentsOf(id); s.related = P.store.targets('RelatedTo', id); s.locked = P.isMeetingLocked(id); }
-  else if (n === 'Person') { s.you = P.isYou(id); s.bits = ['role', 'org', 'email', 'phone'].map(k => fm[k] ? String(fm[k]) : '').filter(Boolean); }
-  else if ((KNOWLEDGE as readonly unknown[]).includes(n)) { s.homes = P.ownParentsOf(id); s.for = P.store.targets('KnowledgeFor', id); s.url = fm.url ? String(fm.url) : ''; s.path = fm.path ? String(fm.path) : ''; s.rev = fm.last_reviewed ? String(fm.last_reviewed) : ''; }
+    s.sb = P.splitOrBlock(id); s.status = !P.doneKnown(id) ? `⚠ done: ${P.shown(id, 'done')}` : P.bad(id, 'status') ? `⚠ ${P.shown(id, 'status')}` : P.isDone(id) ? (P.str(id, 'status') === 'cancelled' ? 'cancelled' : 'done') : P.str(id, 'status') || 'open';
+    s.due = valOf(P, id, 'due', fmtDate); s.wait = P.waitLabel(id); s.rel = P.store.outEdges('RelatedTo', id).filter(e => !P.exists(e.to)).map(e => [e.to, e.text]);
+  } else if (n === 'Project') { s.areas = P.areasOf(id); s.relAreas = P.relatedAreasOf(id); s.scope = P.bad(id, 'scope') ? [P.shown(id, 'scope'), true] : P.str(id, 'scope') || 'work'; s.startedSet = !!P.str(id, 'started') || P.bad(id, 'started'); s.started = s.startedSet ? valOf(P, id, 'started', fmtDate) : P.bad(id, 'created') ? '' : fmtDate((P.str(id, 'created') || '').slice(0, 10)); }
+  else if (n === 'Meeting') { s.date = valOf(P, id, 'date', fmtDate); s.time = valOf(P, id, 'time'); s.homes = P.ownParentsOf(id); s.related = P.store.targets('RelatedTo', id); s.locked = P.isMeetingLocked(id) && !P.bad(id, 'date'); }
+  else if (n === 'Person') { s.you = P.isYou(id); s.bits = ['role', 'org', 'email', 'phone'].map(k => valOf(P, id, k)).filter(v => v !== ''); }
+  else if ((KNOWLEDGE as readonly unknown[]).includes(n)) { s.homes = P.ownParentsOf(id); s.for = P.store.targets('KnowledgeFor', id); s.url = valOf(P, id, 'url'); s.path = valOf(P, id, 'path'); s.rev = valOf(P, id, 'last_reviewed', fmtDate); }
   return s;
 }
 function drawFacts(P: PN, id: string, s: Facts, box: HTMLElement) {
@@ -293,20 +324,21 @@ function drawFacts(P: PN, id: string, s: Facts, box: HTMLElement) {
     if (s.notify!.length) bit('Notify when done:', sp => linksTo(P, sp, s.notify!));
     if (s.meeting) bit('From:', sp => linkTo(P, sp, s.meeting));
     if (s.related!.length || s.rel!.length) bit('Related to:', sp => { linksTo(P, sp, s.related!, ''); for (const [x, t] of s.rel!) { sp.appendText(' '); linkTo(P, sp, x, t); } });
-    if (s.due) bit('Due:', sp => sp.appendText(fmtDate(s.due)));
+    if (s.due) bit('Due:', sp => drawVal(sp, s.due!));
     if (s.sb) bit(null, sp => sp.appendText(s.sb === 'block' ? 'blocks the parent' : 'split of the work'));
     if (s.wait) bit(null, sp => sp.createSpan({ cls: 'pn-tag ' + (s.wait![0] === 'blocked by' ? 'is-blocked' : 'is-wait'), text: s.wait!.join(' ') }));
     if (s.count) bit(null, sp => sp.appendText(s.count!)); if (s.pos) bit(null, sp => sp.appendText(s.pos!));
   }
-  if (n === 'Project') { bit('Areas:', sp => linksTo(P, sp, s.areas!, 'none')); if (s.relAreas!.length) bit('Related areas:', sp => linksTo(P, sp, s.relAreas!)); bit('Scope:', sp => sp.appendText(s.scope!)); bit('Started:', sp => sp.appendText(fmtDate(s.started) + (s.startedSet ? '' : ' (created)'))); }
-  if (n === 'Meeting') { bit(null, sp => sp.appendText(`${fmtDate(s.date)}${s.time ? ' ' + s.time : ''}`)); bit('In:', sp => linksTo(P, sp, s.homes!, 'no project or area')); if (s.related!.length) bit('Related to:', sp => linksTo(P, sp, s.related!)); bit(null, sp => sp.appendText(s.locked ? 'planned (record opens on the day)' : 'held')); }
-  if (n === 'Person') { if (s.you) bit(null, sp => sp.createSpan({ cls: 'pn-tag', text: 'You' })); if (s.bits!.length) bit(null, sp => sp.appendText(s.bits!.join(' · '))); }
+  if (n === 'Project') { bit('Areas:', sp => linksTo(P, sp, s.areas!, 'none')); if (s.relAreas!.length) bit('Related areas:', sp => linksTo(P, sp, s.relAreas!)); bit('Scope:', sp => drawVal(sp, s.scope!)); bit('Started:', sp => { drawVal(sp, s.started!); if (!s.startedSet) sp.appendText(' (created)'); }); }
+  if (n === 'Meeting') { bit(null, sp => { drawVal(sp, s.date!); if (s.time) { sp.appendText(' '); drawVal(sp, s.time); } }); bit('In:', sp => linksTo(P, sp, s.homes!, 'no project or area')); if (s.related!.length) bit('Related to:', sp => linksTo(P, sp, s.related!)); bit(null, sp => sp.appendText(s.locked ? 'planned (record opens on the day)' : 'held')); }
+  if (n === 'Person') { if (s.you) bit(null, sp => sp.createSpan({ cls: 'pn-tag', text: 'You' })); if (s.bits!.length) bit(null, sp => s.bits!.forEach((b, i) => { if (i) sp.appendText(' · '); drawVal(sp, b); })); }
   if ((KNOWLEDGE as readonly unknown[]).includes(n)) {
     bit('In:', sp => linksTo(P, sp, s.homes!, 'no project or area'));
     if (s.for!.length) bit('Related to:', sp => linksTo(P, sp, s.for!));
-    if (s.url) bit(null, sp => { const a = sp.createEl('a', { cls: 'external-link', text: s.url!, href: s.url! }); a.target = '_blank'; });
-    if (s.path) bit('Path:', sp => { sp.createEl('code', { text: s.path! }); btn(sp, 'Copy', async () => { await navigator.clipboard.writeText(s.path!); new Notice('Path copied'); }, 'pn-tbtn'); });
-    if (s.rev) bit('Last reviewed:', sp => sp.appendText(fmtDate(s.rev)));
+    const url = s.url, path = s.path;
+    if (Array.isArray(url)) bit(null, sp => drawVal(sp, url)); else if (url) bit(null, sp => { const a = sp.createEl('a', { cls: 'external-link', text: url, href: url }); a.target = '_blank'; });
+    if (Array.isArray(path)) bit('Path:', sp => drawVal(sp, path)); else if (path) bit('Path:', sp => { sp.createEl('code', { text: path }); btn(sp, 'Copy', async () => { await navigator.clipboard.writeText(path); new Notice('Path copied'); }, 'pn-tbtn'); });
+    if (s.rev) bit('Last reviewed:', sp => drawVal(sp, s.rev!));
   }
   // archived: read-only for our actions, so no Edit or progress note; Restore instead. Making new things inside it and
   // links stay (links to archived things are free; a new part is archived at once)
@@ -327,16 +359,29 @@ function PageLayouts(B: Block) {
   const P = B.P, key = P.pageKeyOf(B.id);
   if (key === 'home') {
     B.part(null, () => (P.settings.setupDone ? null : { setup: true }), (s, el) => emptyHint(P, el, 'Project Notebook is not set up yet.', 'Set it up', () => P.openSetup()));
-    B.part('Work projects', () => { const ps = P.containers(['Project']).filter(p => P.isWorkProject(p)); return { rows: ps.map((p): Row => { const na = P.nextAction(p), fm = P.fm(p); return { id: p, cells: [{ id: p }, na ? { id: na.id } : '—', fm.left_off ? `${fm.left_off}${fm.left_off_on ? ' (' + shortDate(fm.left_off_on) + ')' : ''}` : ''] }; }) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No projects yet.', '+ New project', () => P.openNewForm('Project', {})); else drawTable(P, el, ['Project', 'Next action', 'Where I left off'], s.rows, part); });
+    B.part('Work projects', () => { const ps = P.containers(['Project']).filter(p => P.isWorkProject(p)); return { rows: ps.map((p): Row => { const na = P.nextAction(p), lo = valOf(P, p, 'left_off'), on = P.str(p, 'left_off_on'); return { id: p, cells: [{ id: p }, na ? { id: na.id } : '—', Array.isArray(lo) ? lo : lo ? `${lo}${on ? ' (' + shortDate(on) + ')' : ''}` : ''] }; }) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No projects yet.', '+ New project', () => P.openNewForm('Project', {})); else drawTable(P, el, ['Project', 'Next action', 'Where I left off'], s.rows, part); });
     B.list('Mine', { list: 'mine', show: 'open', empty: 'Nothing here yet.' });
     B.list('Waiting on others', { list: 'waiting', show: 'open' }, { hideEmpty: true });
     B.list('Others waiting on me', { list: 'waitingOnMe', show: 'open' }, { hideEmpty: true });
-    B.part('Upcoming meetings', () => { const now = today(), work = (m: string) => { const hs = P.ownParentsOf(m); return !hs.length || hs.some(h => P.isWorkProject(h)); }, ms = P.ofName('Meeting').filter(m => String(P.fm(m).date || '') >= now && work(m)).sort((a, b) => String(P.fm(a).date).localeCompare(String(P.fm(b).date))).slice(0, 10); return { rows: ms.map((m): Row => ({ id: m, cells: [fmtDate(P.fm(m).date) + (P.fm(m).time ? ' ' + P.fm(m).time : ''), { id: m }, P.ownParentsOf(m).map(h => P.titleOf(h)).join(', ')] })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No meetings coming up.', '+ New meeting', () => P.openNewForm('Meeting', {})); else drawTable(P, el, ['When', 'Meeting', 'Projects and areas'], s.rows, part); });
+    B.part('Upcoming meetings', () => { const now = today(), work = (m: string) => { const hs = P.ownParentsOf(m); return !hs.length || hs.some(h => P.isWorkProject(h)); }, ms = P.ofName('Meeting').filter(m => (P.str(m, 'date') || '') >= now && work(m)).sort((a, b) => P.str(a, 'date')!.localeCompare(P.str(b, 'date')!)).slice(0, 10); return { rows: ms.map((m): Row => ({ id: m, cells: [fmtDate(P.str(m, 'date')) + (P.str(m, 'time') ? ' ' + P.str(m, 'time') : ''), { id: m }, P.ownParentsOf(m).map(h => P.titleOf(h)).join(', ')] })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No meetings coming up.', '+ New meeting', () => P.openNewForm('Meeting', {})); else drawTable(P, el, ['When', 'Meeting', 'Projects and areas'], s.rows, part); });
     B.part(null, () => ({ n: P.rules.warningsCount() }), (s, el) => { const d = el.createDiv({ cls: 'pn-warnlink' }); const pg = P.page('warnings'); d.appendText('Warnings: '); if (pg) linkTo(P, d, pg, plural(s.n, 'thing') + ' to sort'); else d.appendText(String(s.n)); });
     return;
   }
   if (key === 'warnings') {
     B.part(null, () => ({ n: P.rules.warningsCount(), muted: (P.settings.muted || []).length, hanging: !!P.settings.hangingOff }), (s, el) => { if (!s.n) el.createDiv({ cls: 'pn-empty', text: 'No warnings.' }); if (s.hanging) el.createDiv({ cls: 'pn-sub', text: 'Hanging items are switched off in the settings.' }); if (s.muted) el.createDiv({ cls: 'pn-sub', text: `${plural(s.muted, 'check')} switched off in the settings.` }); });
+    // Errors first: Constraints found broken in the vault, never dismissed (step 4c: property errors)
+    B.part('Property errors', () => { const ids = P.rules.propertyErrors(); return ids.length ? { rows: P.byTitle(ids).map(x => ({ id: x, type: P.isLinkNote(x) ? 'link' : cap(TYPE_LABEL[P.nameOf(x)!] || 'note'), errs: P.propErrors(x) })) } : null; }, (s, el, part) => {
+      el.createDiv({ cls: 'pn-sub', text: 'A value typed in the properties (YAML) was read as a different type than the notebook needs, or the properties could not be read at all. Editing a value in the Properties box saves it correctly. These stay listed until fixed.' });
+      const tb = el.createEl('table', { cls: 'pn-ntable' }), hr = tb.createEl('thead').createEl('tr'); for (const c of ['Item', 'Type', 'Problem', 'Action']) hr.createEl('th', { text: c });
+      const bd = tb.createEl('tbody');
+      for (const r of s.rows) for (const [i, e] of r.errs.entries()) {
+        const tr = bd.createEl('tr'); tr.dataset.id = r.id; part.shown.add(r.id);
+        const td = tr.createEl('td'); if (!i) linkTo(P, td, r.id, P.store.broken.has(r.id) ? r.id : null);
+        tr.createEl('td', { text: i ? '' : r.type });
+        const pd = tr.createEl('td'); pd.createEl('strong', { text: 'Property error: ' }); pd.appendText(e.text);
+        propErrorButtons(P, r.id, e, tr.createEl('td'));
+      }
+    });
     B.list('Tasks with no project or area', { list: 'noHome', show: 'open' }, { hideEmpty: true });
     B.list('Tasks with no owner', { list: 'noOwner', show: 'open' }, { hideEmpty: true });
     for (const rule of ['E-project-in-area', 'E-knowledge-has-home', 'E-meeting-has-home', 'E-series-has-home', 'E-issue-has-home', 'E-requirement-has-home', 'E-unique-title']) {
@@ -353,7 +398,7 @@ function PageLayouts(B: Block) {
     const ar = bar.createEl('select', { cls: 'dropdown' }); const fillAreas = () => { const cur = ar.value; ar.empty(); ar.createEl('option', { text: 'Every area', value: '' }); ar.createEl('option', { text: 'No area', value: '-' }); for (const a of P.containers(['Area'])) ar.createEl('option', { text: P.titleOf(a), value: a }); ar.value = cur; }; fillAreas(); ar.onfocus = fillAreas; ar.onchange = () => { B.state.area = ar.value; B.update(true); };
     const sc = bar.createEl('select', { cls: 'dropdown' }); for (const [v, t] of [['', 'Work and personal'], ['work', 'Work'], ['personal', 'Personal']]) sc.createEl('option', { text: t, value: v }); sc.onchange = () => { B.state.scope = sc.value; B.update(true); };
     includeArchive(B, bar);
-    B.part(null, () => { const st = B.state, q = norm(st.q); const ps = P.containers(['Project'], st.arch).filter(p => (!q || norm(P.titleOf(p)).includes(q)) && (!st.scope || (P.fm(p).scope || 'work') === st.scope) && (!st.area || (st.area === '-' ? !P.areasOf(p).length : P.areasOf(p).includes(st.area)))); return { rows: ps.map(p => { const r = projectRow(P, p, null); r.cells.splice(2, 0, (P.fm(p).scope || 'work') as string); return r; }), any: P.ofName('Project', true).length }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No projects yet.'); else drawTable(P, el, ['Project', 'Areas', 'Scope', 'Next action', 'Open tasks', 'Next due'], s.rows, part); });
+    B.part(null, () => { const st = B.state, q = norm(st.q); const ps = P.containers(['Project'], st.arch).filter(p => (!q || (!P.bad(p, 'title') && norm(P.titleOf(p)).includes(q))) && (!st.scope || (!P.bad(p, 'scope') && (P.str(p, 'scope') || 'work') === st.scope)) && (!st.area || (st.area === '-' ? !P.areasOf(p).length : P.areasOf(p).includes(st.area)))); return { rows: ps.map(p => { const r = projectRow(P, p, null); r.cells.splice(2, 0, P.bad(p, 'scope') ? [P.shown(p, 'scope'), true] : P.str(p, 'scope') || 'work'); return r; }), any: P.ofName('Project', true).length }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No projects yet.'); else drawTable(P, el, ['Project', 'Areas', 'Scope', 'Next action', 'Open tasks', 'Next due'], s.rows, part); });
     return;
   }
   if (key === 'meetings') {
@@ -361,13 +406,13 @@ function PageLayouts(B: Block) {
     const bar = B.root.createDiv({ cls: 'pn-topbar' }); btn(bar, '+ New meeting', () => P.openNewForm('Meeting', { fromAll: true }), 'pn-add');
     const fi = bar.createEl('input', { type: 'text', cls: 'pn-filter', attr: { placeholder: 'Filter meetings' } }); fi.oninput = () => { B.state.q = fi.value; B.update(true); };
     includeArchive(B, bar);
-    B.part(null, () => { const q = norm(B.state.q), now = today(), where = (m: string) => P.ownParentsOf(m).map(h => P.titleOf(h)).join(', '); const ms = P.ofName('Meeting', B.state.arch).filter(m => !q || norm(P.titleOf(m) + ' ' + where(m) + ' ' + (P.fm(m).date || '')).includes(q)).sort((a, b) => String(P.fm(b).date || '').localeCompare(String(P.fm(a).date || ''))); const row = (m: string): Row => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }, where(m), String(P.store.sources('TaskFromMeeting', m).filter(t => !P.isDone(t)).length || '')] }); return { up: ms.filter(m => String(P.fm(m).date || '') >= now).reverse().map(row), past: ms.filter(m => String(P.fm(m).date || '') < now).map(row), any: P.ofName('Meeting', true).length }; }, (s, el, part) => { const cols = ['Date', 'Meeting', 'Projects and areas', 'Open action items']; if (!s.up.length && !s.past.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No meetings yet.'); if (s.up.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Coming up' }); drawTable(P, el, cols, s.up, part); } if (s.past.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Past' }); drawTable(P, el, cols, s.past, part); } });
+    B.part(null, () => { const q = norm(B.state.q), now = today(), where = (m: string) => P.ownParentsOf(m).map(h => P.titleOf(h)).join(', '); const ms = P.byDateDesc(P.ofName('Meeting', B.state.arch).filter(m => !q || norm(P.titleOf(m) + ' ' + where(m) + ' ' + (P.str(m, 'date') || '')).includes(q))); const row = (m: string): Row => ({ id: m, cells: [valOf(P, m, 'date', fmtDate), { id: m }, where(m), String(P.store.sources('TaskFromMeeting', m).filter(t => !P.isDone(t)).length || '')] }); const g = meetingGroups(P, ms, now); return { up: g.up.map(row), past: g.past.map(row), bad: g.bad.map(row), any: P.ofName('Meeting', true).length }; }, (s, el, part) => { const cols = ['Date', 'Meeting', 'Projects and areas', 'Open action items']; if (!s.up.length && !s.past.length && !s.bad.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No meetings yet.'); if (s.up.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Coming up' }); drawTable(P, el, cols, s.up, part); } if (s.past.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Past' }); drawTable(P, el, cols, s.past, part); } if (s.bad.length) { el.createDiv({ cls: 'pn-ngroup', text: "Date can't be read" }); drawTable(P, el, cols, s.bad, part); } });
     return;
   }
   if (key === 'people') {
     B.state = { arch: false };
     const bar = B.root.createDiv({ cls: 'pn-topbar' }); btn(bar, '+ New person', () => P.openNewForm('Person', {}), 'pn-add'); includeArchive(B, bar);
-    B.part(null, () => { const owns = new Map<string, number>(), notif = new Map<string, number>(), inc = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) || 0) + 1); for (const t of P.tasks()) { if (P.isDone(t) || P.archived(t)) continue; for (const p of P.ownersOf(t)) inc(owns, p); for (const p of P.notifyOf(t)) inc(notif, p); } return { rows: P.people(B.state.arch).map((p): Row => ({ id: p, cells: [{ id: p, text: P.isYou(p) ? `${P.titleOf(p)} (You)` : P.titleOf(p) }, [P.fm(p).role, P.fm(p).org].filter(Boolean).join(', '), String(owns.get(p) || ''), String(notif.get(p) || '')], cls: P.archived(p) ? 'is-archived' : '' })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No people yet.', '+ New person', () => P.openNewForm('Person', {})); else drawTable(P, el, ['Person', 'Role', 'Open tasks they own', 'Open tasks to tell them about'], s.rows, part); });
+    B.part(null, () => { const owns = new Map<string, number>(), notif = new Map<string, number>(), inc = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) || 0) + 1); for (const t of P.tasks()) { if (P.isDone(t) || P.archived(t)) continue; for (const p of P.ownersOf(t)) inc(owns, p); for (const p of P.notifyOf(t)) inc(notif, p); } return { rows: P.people(B.state.arch).map((p): Row => ({ id: p, cells: [{ id: p, text: P.isYou(p) ? `${P.titleOf(p)} (You)` : P.titleOf(p) }, [P.str(p, 'role'), P.str(p, 'org')].filter(Boolean).join(', '), String(owns.get(p) || ''), String(notif.get(p) || '')], cls: P.archived(p) ? 'is-archived' : '' })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No people yet.', '+ New person', () => P.openNewForm('Person', {})); else drawTable(P, el, ['Person', 'Role', 'Open tasks they own', 'Open tasks to tell them about'], s.rows, part); });
     return;
   }
   if (key === 'knowledge') {
@@ -401,7 +446,7 @@ interface RowOpts { list: string; host: string | null; drilled: boolean; full: s
 interface RowSpec {
   id: string; title: string; done: boolean; kids: number; step: boolean; arrows: boolean; status: string; num?: number; count?: string; next?: string;
   ctx?: [string, boolean, boolean?]; restore?: string; proj?: string; arch?: boolean; owners?: [string, boolean]; block?: boolean; notify?: string;
-  wait?: string; blocked?: boolean; due?: [string, boolean]; na?: boolean;
+  wait?: string; blocked?: boolean; due?: [string, boolean, true?]; na?: boolean; err?: boolean;
 }
 export class TaskList extends MarkdownRenderChild {
   declare P: PN; declare app: App; declare cfg: ListCfg; declare host: string | null; declare list: string; declare name: string; declare show: string;
@@ -476,7 +521,8 @@ export class TaskList extends MarkdownRenderChild {
     const level = stack.length ? stack[stack.length - 1]! : null;
     const isHomeList = list === 'home' && host, barFor = level || (list === 'subtasks' && host) || (isHomeList ? host : null);
     const finished = barFor ? this.getShowDone(level || '') : null;
-    const showOk = (t: string) => barFor ? (finished || !P.isDone(t)) : (this.show === 'all' || (this.show === 'open' ? !P.isDone(t) : P.isDone(t)));
+    // a task whose done cannot be read is left out where the list filters on done, and shown where it shows everything
+    const showOk = (t: string) => !P.doneKnown(t) ? (barFor ? !!finished : this.show === 'all') : barFor ? (finished || !P.isDone(t)) : (this.show === 'all' || (this.show === 'open' ? !P.isDone(t) : P.isDone(t)));
     const head: Wanted[] = [], tail: Wanted[] = [];
     let rows: string[] | undefined;
     if (stack.length) {
@@ -534,7 +580,8 @@ export class TaskList extends MarkdownRenderChild {
   }
   rowSpec(t: string, o: RowOpts) {
     const P = this.P, fm = P.fm(t), kids = P.children(t), done = kids.filter(k => P.isDone(k)).length;
-    const s: RowSpec = { id: t, title: P.titleOf(t), done: P.isDone(t), kids: kids.length, step: fm.kind === 'step', arrows: !!o.full, status: (fm.status || '') as string };
+    const s: RowSpec = { id: t, title: P.titleOf(t), done: P.isDone(t), kids: kids.length, step: fm.kind === 'step', arrows: !!o.full, status: P.str(t, 'status') || '' };
+    if (P.hasError(t)) s.err = true;
     if (o.full) s.num = o.full.indexOf(t) + 1;
     if (kids.length) s.count = `${done}/${kids.length}`;
     const nx = P.nextStep(t); if (nx && !s.done) s.next = P.titleOf(nx);
@@ -550,7 +597,7 @@ export class TaskList extends MarkdownRenderChild {
     if (P.splitOrBlock(t) === 'block') s.block = true;
     const nt = P.notifyOf(t); if (nt.length) s.notify = '👤 ' + nt.map(x => P.label(x)).join(', ');
     const wl = P.waitLabel(t); if (wl) { s.wait = `${wl[0]} ${wl[1]}`; s.blocked = wl[0] === 'blocked by'; }
-    if (fm.due) s.due = [shortDate(fm.due), String(fm.due) < today() && !s.done];
+    const due = P.str(t, 'due'); if (P.bad(t, 'due')) s.due = [`⚠ ${P.shown(t, 'due')}`, false, true]; else if (due) s.due = [shortDate(due), due < today() && !s.done];
     if (o.host && P.nameOf(o.host) === 'Project' && P.nextAction(o.host)?.id === t) s.na = true;
     return s;
   }
@@ -562,7 +609,8 @@ export class TaskList extends MarkdownRenderChild {
     if (s.num) r.createSpan({ cls: 'pn-ordnum', text: String(s.num) });
     const cb = r.createEl('input', { type: 'checkbox', cls: 'task-list-item-checkbox' }); cb.checked = s.done;
     cb.onclick = ev => { ev.preventDefault(); if (P.exists(id)) P.requestDone(id, !P.isDone(id)); };
-    const a = r.createEl('a', { cls: 'internal-link pn-title', text: s.title, attr: { 'data-href': id } }); a.onclick = ev => { ev.preventDefault(); P.openId(id, ev.ctrlKey || ev.metaKey); };
+    const a = r.createEl('a', { cls: 'internal-link pn-title' + (s.err ? ' pn-bad' : ''), text: s.title, attr: { 'data-href': id } }); a.onclick = ev => { ev.preventDefault(); P.openId(id, ev.ctrlKey || ev.metaKey); };
+    if (s.err) r.createSpan({ cls: 'pn-badval', text: '⚠ (property error)' });
     if (s.na) r.createSpan({ cls: 'pn-tag is-next', text: 'next action' });
     if (s.count) r.createSpan({ cls: 'pn-count', text: s.count });
     if (s.next) r.createSpan({ cls: 'pn-next', text: `next: ${s.next}` });
@@ -573,13 +621,13 @@ export class TaskList extends MarkdownRenderChild {
     if (s.block) r.createSpan({ cls: 'pn-tag is-block', text: 'blocks' });
     if (s.notify) r.createSpan({ cls: 'pn-people', text: s.notify });
     if (s.wait) r.createSpan({ cls: 'pn-tag ' + (s.blocked ? 'is-blocked' : 'is-wait'), text: s.wait });
-    if (s.due) r.createSpan({ cls: 'pn-due' + (s.due[1] ? ' is-overdue' : ''), text: s.due[0] });
+    if (s.due) r.createSpan({ cls: 'pn-due' + (s.due[1] ? ' is-overdue' : '') + (s.due[2] ? ' pn-badval' : ''), text: s.due[0] });
     const sel = r.createEl('select', { cls: 'dropdown pn-status', attr: { 'aria-label': 'Status' } });
     for (const x of ['—', ...P.settings.statuses]) sel.createEl('option', { text: x, value: x });
     sel.value = s.status && P.settings.statuses.includes(s.status) ? s.status : '—';
     sel.onchange = async () => { if (!P.exists(id)) return; await P.setStatus(id, sel.value); const st = P.fm(id)?.status; sel.value = st && P.settings.statuses.includes(st as string) ? st as string : '—'; };
     if (s.arrows) { const up = r.createEl('a', { cls: 'pn-mv', text: '↑' }); up.onclick = () => this.move(id, -1); const dn = r.createEl('a', { cls: 'pn-mv', text: '↓' }); dn.onclick = () => this.move(id, 1); }
-    const ed = r.createEl('a', { cls: 'pn-edit', text: '✎', attr: { 'aria-label': 'Edit task' } }); ed.onclick = () => { if (P.exists(id)) new TaskForm(P, {}, id).open(); };
+    const ed = r.createEl('a', { cls: 'pn-edit', text: '✎', attr: { 'aria-label': 'Edit task' } }); ed.onclick = () => { if (P.exists(id)) P.openEdit(id); };
     const more = r.createEl('a', { cls: 'pn-more', text: '⋯', attr: { 'aria-label': 'More' } }); more.onclick = ev => { if (P.exists(id)) P.objectMenu(id, ev); };
     return r;
   }
@@ -596,13 +644,13 @@ export function headingHideField(P: PN) {
   const build = (state: EditorState) => {
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
     const info = state.field(editorInfoField, false); if (!(info instanceof TitledView)) return Decoration.none;
-    const t = info.file && P.fm(info.file.basename)?.title; if (t == null) return Decoration.none;
+    const t = info.file && P.str(info.file.basename, 'title'); if (t == null) return Decoration.none;
     let inFm = false;
     for (let n = 1; n <= Math.min(state.doc.lines, 120); n++) {
       const l = state.doc.line(n);
       if (n === 1 && l.text === '---') { inFm = true; continue; }
       if (inFm) { if (l.text === '---') inFm = false; continue; }
-      if (l.text.trim() === '# ' + String(t).trim()) return Decoration.set([Decoration.replace({ block: true }).range(l.from, l.to)]);
+      if (l.text.trim() === '# ' + t.trim()) return Decoration.set([Decoration.replace({ block: true }).range(l.from, l.to)]);
       if (/^#{1,6}\s/.test(l.text)) break;
     }
     return Decoration.none;

@@ -14,7 +14,7 @@ import * as nodeCrypto from 'crypto';
 import * as nodePath from 'path';
 import * as nodeOs from 'os';
 import * as nodeFs from 'fs';
-import { moment, nowStamp, sleep, plural, fmPart, entriesOf, STATE_DIR } from './00-head';
+import { moment, nowStamp, sleep, plural, fmPart, entriesOf, titleText, STATE_DIR } from './00-head';
 import type { Host, Fm, Schema } from './00-head';
 import type { Store, Edge, View } from './10-store';
 import type { ObjectName, RelName, RuleId, PropName, Props, PropsOf } from './schema-types';
@@ -35,7 +35,8 @@ interface ChangeBase {
 }
 export interface CreateChange extends ChangeBase { kind: 'create'; fm: Fm; body: string; name?: ObjectName }
 export type Change = CreateChange | (ChangeBase & { kind: 'modify' | 'trash' });
-export interface TxOpts { raw?: boolean; ask?: boolean; kind?: string; undoOf?: string | null }
+// convert: a conversion button on a property error (the one write allowed over a value that cannot be read)
+export interface TxOpts { raw?: boolean; ask?: boolean; kind?: string; undoOf?: string | null; convert?: boolean }
 const blank = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
 
 export class Tx {
@@ -100,7 +101,7 @@ export class Tx {
     this.changes.set(id, { id, path: f.path, kind: 'trash', link: this.S.isLinkNote(id), fmOps: [], bodyOps: [] });
   }
   // the title as this transaction leaves it
-  titleOf(id: string): string { const c = this.changes.get(id); if (c?.kind === 'create') return c.fm.title != null ? String(c.fm.title) : id; const t = c?.newTitle ?? this.S.fm(id)?.title; return t != null && String(t).trim() ? String(t) : id; }
+  titleOf(id: string): string { const c = this.changes.get(id); if (c?.kind === 'create') return titleText(c.fm.title, id); return titleText(c?.newTitle ?? this.S.fm(id)?.title, id); }
   link(id: string) { return `[[${id}]]`; }
   // ---------- relationships ----------
   attach(rel: RelName, from: string, to: string, attrs: Partial<Props> = {}) {
@@ -168,8 +169,9 @@ export class TxView implements View {
   }
   exists(id: string | null | undefined) { return this.tx.exists(id); }
   fm(id: string | null | undefined) { return this.tx.post(id); }
-  nameOf(id: string | null | undefined) { return this.schema.nameOfType(this.fm(id)?.type); }
+  nameOf(id: string | null | undefined) { const fm = this.fm(id); if (fm && typeof fm.type === 'string') return this.schema.nameOfType(fm.type); return id && this.exists(id) && !this.tx.changes.has(id) ? this.S.nameOf(id) : null; }
   title(id: string) { return this.tx.titleOf(id); }
+  hasError(id: string | null | undefined) { return this.S.hasError(id); }
   live(e: Edge) { return !this.tx.changes.has(e.via || e.from); }
   ok(rel: RelName, e: Edge) { return this.schema.relationships[rel].storage.form === 'LinkNote' ? this.exists(e.from) && this.exists(e.via) : this.exists(e.from); }
   out(rel: RelName, id: string) { return [...(this.S.out.get(rel)?.get(id) || []).filter(e => this.live(e)), ...(this.added.get(rel) || []).filter(e => e.from === id)].filter(e => this.ok(rel, e)); }

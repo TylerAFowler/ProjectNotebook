@@ -6,12 +6,12 @@
 import { ItemView, setIcon, Menu } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import type ProjectNotebook from './80-plugin';
-import { PANEL, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, cap, iconOr } from './00-head';
+import { PANEL, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, cap, iconOr, LAST } from './00-head';
 import { shortDate, btn } from './50-views';
 
 // a row of the tree: a note (id), a fixed top entry (top), or a group of rows (group)
 interface NavNode {
-  key: string; id?: string | null; label: string; done?: boolean; sub?: string; group?: string; host?: string; count?: number | null; ids?: string[];
+  key: string; id?: string | null; label: string; done?: boolean; err?: boolean; sub?: string; group?: string; host?: string; count?: number | null; ids?: string[];
   kind?: string; empty?: boolean; top?: string; noKids?: boolean; more?: boolean; icon?: string; pinned?: boolean; alwaysOpen?: boolean; current?: boolean; recentBox?: boolean;
 }
 // what one render knows: the open note, Current, and what opens by itself
@@ -30,7 +30,7 @@ export class NavPanel extends ItemView {
   getIcon() { return iconOr('book-open', 'folder'); }
   async onOpen() { this.P.panels.add(this); this.contentEl.addClass('pn-panel'); this.render(); }
   async onClose() { this.P.panels.delete(this); }
-  node(id: string): NavNode { const P = this.P, n = P.nameOf(id), fm = P.fm(id) || {}; return { key: id, id, label: P.isYou(id) ? `${P.titleOf(id)} (You)` : P.titleOf(id), done: n === 'Task' && P.isDone(id), sub: n === 'Meeting' && fm.date ? shortDate(fm.date) : (KNOWLEDGE as readonly unknown[]).includes(n) ? KNOWLEDGE_LABEL[n!] : '' }; }
+  node(id: string): NavNode { const P = this.P, n = P.nameOf(id); return { key: id, id, label: P.isYou(id) ? `${P.titleOf(id)} (You)` : P.titleOf(id), done: n === 'Task' && P.isDone(id), err: P.hasError(id), sub: n === 'Meeting' && P.str(id, 'date') ? shortDate(P.str(id, 'date')) : (KNOWLEDGE as readonly unknown[]).includes(n) ? KNOWLEDGE_LABEL[n!] : '' }; }
   group(kind: string, host: string, label: string, n: number): NavNode { return { key: `g:${kind}:${host}`, group: kind, host, label, count: n }; }
   // things in the same state as `arch` (archived or not): the tree never mixes the two
   same(ids: string[], arch = false) { return ids.filter(x => this.P.archived(x) === arch); }
@@ -88,8 +88,9 @@ export class NavPanel extends ItemView {
     if (top === 'warnings') { const out: NavNode[] = [], seen = new Set<string>(); for (const s of P.rules.warnings()) { const ids = s.ids.filter(x => !seen.has(x)); ids.forEach(x => seen.add(x)); if (ids.length) out.push({ key: `g:att:${s.rule}`, group: 'warnings', ids: P.byTitle(ids), label: s.label, count: ids.length }); } return out; }
     if (top === 'archive') { const by: Record<string, string[]> = {}; for (const x of P.store.sources('ArchivedIn', 'Archive')) { const n = P.nameOf(x)!; (by[n] = by[n] || []).push(x); } return Object.entries(by).map(([n, ids]) => ({ key: `g:arch:${n}`, group: 'archType', ids: P.byTitle(ids), label: n === 'Person' ? 'People' : cap(TYPE_LABEL[n]!) + 's', count: ids.length })); }
     if (top === 'meetings') {
-      const d = (m: string) => String(P.fm(m)?.date || ''), now = today(), all = P.ofName('Meeting');
-      const list = [...all.filter(m => d(m) >= now).sort((a, b) => d(a).localeCompare(d(b))), ...all.filter(m => d(m) < now).sort((a, b) => d(b).localeCompare(d(a)))];
+      // coming up (soonest first), then past (newest first), then dates that cannot be read
+      const d = (m: string) => P.dateKey(m), now = today(), all = P.ofName('Meeting');
+      const list = [...all.filter(m => d(m) >= now && d(m) !== LAST).sort((a, b) => d(a).localeCompare(d(b))), ...all.filter(m => d(m) < now).sort((a, b) => d(b).localeCompare(d(a))), ...all.filter(m => d(m) === LAST)];
       const shown = list.slice(0, MEETINGS_IN_PANEL).map(fn);
       if (list.length > MEETINGS_IN_PANEL) shown.push({ key: 'g:more', label: `All ${list.length} meetings…`, id: P.page('meetings'), noKids: true, more: true });
       return shown;
@@ -158,7 +159,7 @@ export class NavPanel extends ItemView {
     const curGroup = node.group === 'cur';
     const open = curGroup ? (!!kids.length && (P.nav.groups[node.kind!] === true || (P.nav.groups[node.kind!] !== false && ctx.autoGroups.has(node.kind!)))) : !!kids.length && (node.alwaysOpen || P.expanded.get(key) === true);
     const item = parentEl.createDiv({ cls: 'pn-nav-item' });
-    const r = item.createDiv({ cls: 'pn-nav-row' + (depth === 0 ? ' is-top' : '') + (node.done ? ' is-done' : '') + (node.current ? ' is-current' : '') + (node.more ? ' is-more' : '') + (node.empty ? ' is-empty-group' : '') + (curGroup ? ' is-group' : '') });
+    const r = item.createDiv({ cls: 'pn-nav-row' + (depth === 0 ? ' is-top' : '') + (node.done ? ' is-done' : '') + (node.err ? ' pn-bad' : '') + (node.current ? ' is-current' : '') + (node.more ? ' is-more' : '') + (node.empty ? ' is-empty-group' : '') + (curGroup ? ' is-group' : '') });
     r.style.setProperty('--pn-depth', String(depth)); r.dataset.key = key;
     const target = node.id && P.exists(node.id) ? node.id : null;
     // the page you are on is highlighted wherever it shows: Current, pins and area rows

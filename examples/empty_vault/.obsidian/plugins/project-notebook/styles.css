@@ -178,3 +178,14 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 .pn-archrow.is-fixed { color: var(--text-muted); }
 .pn-archall { margin-top: .4em; border-top: 1px solid var(--background-modifier-border); padding-top: .4em; }
 .pn-field:has(> .pn-formarch) { position: relative; }
+/* property errors (step 4c): a value that cannot be read, a note with errors, the bar on the note */
+.pn-badval { color: var(--text-error); }
+a.internal-link.pn-bad { color: var(--text-error); }
+.pn-errbar { margin: .3em 0 .6em; }
+.pn-properr { border-left: 3px solid var(--text-error); background: rgba(var(--color-red-rgb), .08); padding: .35em .6em; margin: .25em 0; border-radius: 4px; }
+.pn-properr .pn-btnrow { margin-top: .3em; display: flex; gap: .4em; flex-wrap: wrap; }
+.pn-badinput { color: var(--text-error); }
+.pn-badnote { font-size: var(--font-ui-smaller); margin-top: .2em; }
+.pn-nav-row.pn-bad { color: var(--text-error); }
+.pn-row > .pn-badval { font-size: var(--font-ui-smaller); white-space: nowrap; }
+.pn-due.pn-badval { color: var(--text-error); }

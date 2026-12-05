@@ -86,7 +86,9 @@ var esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var arr = (v) => Array.isArray(v) ? v : v === void 0 || v === null || v === "" ? [] : [v];
 var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 var cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
-var norm = (s) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+var norm = (s) => (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+var LAST = "\uFFFF";
+var textKey = (v) => typeof v === "string" ? v : isBlank(v) ? "" : LAST;
 var fmPart = (s) => s.match(/^---\n[\s\S]*?\n---\n?/)?.[0] || "";
 var keysOf = (o) => Object.keys(o);
 var entriesOf = (o) => Object.entries(o);
@@ -233,6 +235,66 @@ var Schema = class {
     return Object.prototype.hasOwnProperty.call(this.singletons, id);
   }
 };
+var isBlank = (v) => v === void 0 || v === null || v === "";
+var isUnquotedLink = (v) => Array.isArray(v) && v.length === 1 && Array.isArray(v[0]) && v[0].length === 1 && typeof v[0][0] === "string";
+function shownValue(v) {
+  if (v === void 0 || v === null) return "";
+  if (Array.isArray(v)) return `[${v.map(shownValue).join(", ")}]`;
+  if (typeof v === "object") return `{${Object.entries(v).map(([k, x]) => `${k}: ${shownValue(x)}`).join(", ")}}`;
+  if (typeof v === "string") return v;
+  return typeof v === "number" || typeof v === "boolean" ? String(v) : "";
+}
+function readAs(v) {
+  if (typeof v === "string") return "text";
+  if (typeof v === "number") return "a number";
+  if (typeof v === "boolean") return "true or false";
+  if (isUnquotedLink(v)) return "a list (a link written without quotes)";
+  if (Array.isArray(v)) return "a list";
+  return "a group of names and values";
+}
+var EXPECTED = { text: "text", checkbox: "true or false", number: "a number", date: "a date written as text", datetime: "a date and time written as text", list: "a list of text", link: "a link written as text", aliases: "a list of text" };
+function typeFits(t, v) {
+  if (isBlank(v)) return true;
+  switch (t) {
+    case "text":
+    case "date":
+    case "datetime":
+    case "link":
+      return typeof v === "string";
+    case "checkbox":
+      return typeof v === "boolean";
+    case "number":
+      return typeof v === "number" && Number.isFinite(v);
+    case "list":
+    case "aliases":
+      return Array.isArray(v) && v.every((x) => typeof x === "string");
+    default:
+      return true;
+  }
+}
+function conversionFor(t, v) {
+  if (typeFits(t, v)) return null;
+  switch (t) {
+    case "link":
+      return isUnquotedLink(v) ? { label: "Convert to link", value: `[[${v[0][0]}]]` } : null;
+    case "text":
+      return { label: "Convert to text", value: shownValue(v) };
+    case "number":
+      return typeof v === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? { label: "Convert to a number", value: Number(v) } : null;
+    case "checkbox":
+      return typeof v === "string" && /^(true|false)$/i.test(v.trim()) ? { label: "Convert to true or false", value: v.trim().toLowerCase() === "true" } : null;
+    case "list":
+    case "aliases":
+      return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? { label: "Convert to a list", value: [String(v)] } : null;
+    default:
+      return null;
+  }
+}
+var titleText = (v, id) => typeof v === "string" ? v.trim() ? v : id : isBlank(v) ? id : shownValue(v) || id;
+function propErrorText(prop, t, v) {
+  const textLike = ["text", "date", "datetime", "link"].includes(t);
+  return `\`${prop}\` was read as ${readAs(v)}, but it must be ${EXPECTED[t] || t}. ${textLike ? `In the YAML, put it in quotes (\`${prop}: "${shownValue(v)}"\`), or edit it in the Properties box, which saves it correctly.` : "Edit it in the Properties box, which saves it correctly, or correct it in the YAML."}`;
+}
 var LINK_RE = /^\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]\s*$/;
 function linkParts(value) {
   if (value === void 0 || value === null || value === "") return null;
@@ -244,7 +306,24 @@ function linkParts(value) {
 
 // src/10-store.ts
 var import_obsidian2 = require("obsidian");
+function brokenReason(text) {
+  const t = text.replace(/^\uFEFF/, "");
+  if (!/^---\r?\n/.test(t)) return { line: 1, message: "The note has no properties: its first line should be ---, then the properties, then another --- line." };
+  const m = t.match(/^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/);
+  if (!m) return { line: 1, message: "The properties are not closed: they should end with a --- line." };
+  try {
+    const v = (0, import_obsidian2.parseYaml)(m[1] ?? "");
+    if (v === null || v === void 0) return { line: 1, message: "The properties are empty." };
+    if (typeof v !== "object" || Array.isArray(v)) return { line: 2, message: "The properties are not written as name: value lines." };
+    return null;
+  } catch (e) {
+    const lp = e.linePos?.[0]?.line;
+    const msg = (e instanceof Error ? e.message : String(e)).split("\n")[0].replace(/ at line \d+, column \d+:?$/, "");
+    return { line: typeof lp === "number" ? lp + 1 : null, message: msg };
+  }
+}
 var Store = class {
+  // ID prefix (without the dash) -> object name
   constructor(P, schema) {
     this.files = /* @__PURE__ */ new Map();
     // id -> TFile (every Markdown file by basename)
@@ -260,6 +339,11 @@ var Store = class {
     this.memoMap = /* @__PURE__ */ new Map();
     this.memoV = -1;
     this.stats = { builds: 0, buildMs: 0, ingests: 0 };
+    this.broken = /* @__PURE__ */ new Map();
+    // id -> why its properties cannot be read
+    this.checking = /* @__PURE__ */ new Set();
+    // ids whose text is being read to tell why they have no properties
+    this.byPrefix = /* @__PURE__ */ new Map();
     this.P = P;
     this.app = P.app;
     this.schema = schema;
@@ -267,6 +351,8 @@ var Store = class {
       this.out.set(rn, /* @__PURE__ */ new Map());
       this.inn.set(rn, /* @__PURE__ */ new Map());
     }
+    for (const n of keysOf(schema.objects)) this.byPrefix.set(schema.objects[n].prefix.replace(/-$/, ""), n);
+    this.byPrefix.set(schema.linkNotes.id_prefix.replace(/-$/, ""), "Link");
     this.classes = buildAccessors(schema);
   }
   // ---------- basics ----------
@@ -280,11 +366,89 @@ var Store = class {
     const f = this.file(id);
     return f ? this.app.metadataCache.getFileCache(f)?.frontmatter : void 0;
   }
+  // a note's type: its `type`; when that cannot be read (broken YAML, `type` not text), the one its ID gives
   nameOf(id) {
-    return this.schema.nameOfType(this.fm(id)?.type);
+    if (!id) return null;
+    const fm = this.fm(id);
+    if (fm && typeof fm.type === "string") return this.schema.nameOfType(fm.type);
+    return (fm || this.broken.has(id)) && this.exists(id) ? this.prefixName(id) : null;
+  }
+  prefixName(id) {
+    if (!this.schema.idRe.test(id)) return null;
+    const n = this.byPrefix.get(id.split("-")[0]);
+    return n && n !== "Link" ? n : null;
   }
   isLinkNote(id) {
-    return this.fm(id)?.type === this.schema.linkNotes.note_type;
+    const t = this.fm(id)?.type;
+    return t === this.schema.linkNotes.note_type || t === void 0 && this.broken.has(id) && this.byPrefix.get(id.split("-")[0]) === "Link";
+  }
+  // ---------- property errors (C-property-type) ----------
+  // the properties the schema defines for a note, with their types: its attributes, title, aliases, created and
+  // type, its pointers and their link attributes; a link note's rel, from, to and its relationship's link attributes
+  propTypes(id) {
+    return this.propTypesFor(this.fm(id), this.nameOf(id));
+  }
+  propTypesFor(fm, n) {
+    const types = this.schema.raw.properties, out = /* @__PURE__ */ new Map();
+    const add = (k, t) => {
+      const tt = t || types[k];
+      if (tt) out.set(k, tt);
+    };
+    if (fm?.type === this.schema.linkNotes.note_type) {
+      for (const [k, t] of Object.entries(this.schema.linkNotes.properties)) add(k, t);
+      add("created");
+      add("type");
+      if (this.schema.isRel(fm.rel)) for (const la of this.schema.relationships[fm.rel].link_attributes) add(la.name, la.type);
+      return out;
+    }
+    if (!n) return out;
+    for (const k of ["type", "title", "aliases", "created"]) add(k);
+    for (const a of this.schema.objects[n].attributes) add(a.name, a.type);
+    for (const r of this.schema.pointersOf.get(n) || []) {
+      add(r.storage.property, "link");
+      for (const la of r.link_attributes) add(la.name, la.type);
+    }
+    return out;
+  }
+  badProps(id) {
+    if (!id || !this.exists(id)) return [];
+    return this.memo("badProps", id, () => {
+      const fm = this.fm(id);
+      if (!fm) return [];
+      const out = [];
+      for (const [k, t] of this.propTypes(id)) if (!typeFits(t, fm[k])) out.push({ prop: k, type: t, value: fm[k] });
+      return out;
+    });
+  }
+  isBad(id, prop) {
+    return this.badProps(id).some((b) => b.prop === prop);
+  }
+  hasError(id) {
+    return !!id && (this.broken.has(id) || this.badProps(id).length > 0);
+  }
+  // a note named by an ID with no properties in Obsidian's index: read its text to tell why (async; redraws when known)
+  checkBroken(f) {
+    const id = f.basename;
+    if (this.checking.has(id)) return;
+    this.checking.add(id);
+    void this.app.vault.cachedRead(f).then((text) => {
+      this.checking.delete(id);
+      if (this.files.get(id) !== f || this.app.metadataCache.getFileCache(f)?.frontmatter) {
+        if (this.broken.delete(id)) {
+          this.v++;
+          this.P.bump();
+        }
+        return;
+      }
+      const b = brokenReason(text), cur = this.broken.get(id);
+      if (JSON.stringify(b) === JSON.stringify(cur ?? null)) return;
+      if (b) this.broken.set(id, b);
+      else this.broken.delete(id);
+      this.v++;
+      this.P.bump();
+    }, () => {
+      this.checking.delete(id);
+    });
   }
   ofName(name) {
     const out = [];
@@ -352,6 +516,7 @@ var Store = class {
     this.files.clear();
     this.dupIds.clear();
     this.contrib.clear();
+    this.broken.clear();
     for (const m of this.out.values()) m.clear();
     for (const m of this.inn.values()) m.clear();
     for (const f of this.app.vault.getMarkdownFiles()) this.addFile(f);
@@ -375,7 +540,10 @@ var Store = class {
     const id = f.basename;
     if (this.files.get(id) !== f) return;
     this.retract(id);
-    const edges = this.edgesOfFm(id, this.app.metadataCache.getFileCache(f)?.frontmatter, f.path);
+    const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+    if (fm) this.broken.delete(id);
+    else if (this.schema.idRe.test(id)) this.checkBroken(f);
+    const edges = this.edgesOfFm(id, fm, f.path);
     if (!edges.length) return;
     this.contrib.set(id, edges);
     for (const e of edges) {
@@ -431,6 +599,7 @@ var Store = class {
     if (this.files.get(id) === f) {
       this.retract(id);
       this.files.delete(id);
+      this.broken.delete(id);
       const d = this.dupIds.get(id);
       if (d) {
         const rest = d.filter((p) => p !== f.path);
@@ -459,6 +628,7 @@ var Store = class {
       if (oldId !== f.basename) {
         this.retract(oldId);
         this.files.delete(oldId);
+        this.broken.delete(oldId);
         this.addFile(f);
         this.ingest(f);
       }
@@ -488,11 +658,11 @@ var Store = class {
     let ids = side === "from" ? this.targets(rel, id) : this.sources(rel, id);
     if (side === "to" && this.schema.relationships[rel].ordering === "on") {
       const onLink = this.schema.relationships[rel].storage.form === "LinkNote", ord = /* @__PURE__ */ new Map();
-      if (onLink) for (const e of this.inEdges(rel, id)) ord.set(e.from, Number(e.attrs?.order));
+      if (onLink) for (const e of this.inEdges(rel, id)) ord.set(e.from, typeof e.attrs?.order === "number" ? e.attrs.order : NaN);
       const o = (x) => {
-        const n = onLink ? ord.get(x) : Number(this.fm(x)?.order);
+        const v = this.fm(x)?.order, n = onLink ? ord.get(x) : typeof v === "number" ? v : NaN;
         return n !== void 0 && Number.isFinite(n) && n > 0 ? n : 1e9;
-      }, c = (x) => String(this.fm(x)?.created || "");
+      }, c = (x) => textKey(this.fm(x)?.created) || LAST;
       ids = [...ids].sort((a, b) => o(a) - o(b) || c(a).localeCompare(c(b)));
     }
     const objs = ids.map((x) => this.obj(x)).filter((o) => o !== null);
@@ -519,8 +689,7 @@ var Obj = class {
     return this.S.nameOf(this.id);
   }
   get title() {
-    const t = this.fm.title;
-    return t != null && String(t).trim() ? String(t) : this.id;
+    return titleText(this.fm.title, this.id);
   }
   toString() {
     return `${this.name}(${this.id})`;
@@ -692,9 +861,8 @@ ${body}`, fmOps: [], bodyOps: [] });
   // the title as this transaction leaves it
   titleOf(id) {
     const c = this.changes.get(id);
-    if (c?.kind === "create") return c.fm.title != null ? String(c.fm.title) : id;
-    const t = c?.newTitle ?? this.S.fm(id)?.title;
-    return t != null && String(t).trim() ? String(t) : id;
+    if (c?.kind === "create") return titleText(c.fm.title, id);
+    return titleText(c?.newTitle ?? this.S.fm(id)?.title, id);
   }
   link(id) {
     return `[[${id}]]`;
@@ -811,10 +979,15 @@ var TxView = class {
     return this.tx.post(id);
   }
   nameOf(id) {
-    return this.schema.nameOfType(this.fm(id)?.type);
+    const fm = this.fm(id);
+    if (fm && typeof fm.type === "string") return this.schema.nameOfType(fm.type);
+    return id && this.exists(id) && !this.tx.changes.has(id) ? this.S.nameOf(id) : null;
   }
   title(id) {
     return this.tx.titleOf(id);
+  }
+  hasError(id) {
+    return this.S.hasError(id);
   }
   live(e) {
     return !this.tx.changes.has(e.via || e.from);
@@ -1295,8 +1468,8 @@ var TitledView = class extends import_obsidian4.MarkdownView {
     return VIEW;
   }
   getDisplayText() {
-    const t = this.file && this.P.fm(this.file.basename)?.title;
-    return t != null && String(t).trim() ? String(t) : super.getDisplayText();
+    const id = this.file?.basename;
+    return id && this.P.fm(id)?.title != null ? titleText(this.P.fm(id).title, id) : super.getDisplayText();
   }
   async setState(state, result) {
     const swap = !!state?.pnSwap;
@@ -1316,11 +1489,13 @@ function linkTo(P, parent, id, text, cls = "") {
     }
     return s;
   }
-  const a = parent.createEl("a", { cls: "internal-link " + cls, text: text ?? P.label(id), attr: { "data-href": id } });
+  const err = P.hasError(id);
+  const a = parent.createEl("a", { cls: "internal-link " + cls + (err ? " pn-bad" : ""), text: text ?? P.label(id), attr: { "data-href": id } });
   a.onclick = (e) => {
     e.preventDefault();
     P.openId(id, e.ctrlKey || e.metaKey);
   };
+  if (err) parent.createSpan({ cls: "pn-badval", text: " \u26A0 (property error)" });
   if (DRAW.arch === false && P.nameOf(id) && P.archived(id)) parent.createSpan({ cls: "pn-sub pn-archlabel", text: " (archived)" });
   return a;
 }
@@ -1335,8 +1510,16 @@ function linksTo(P, parent, ids, empty = "\u2014") {
     linkTo(P, parent, id);
   });
 }
-var fmtDate = (d) => d ? moment(String(d)).format("ddd D MMM YYYY") : "";
-var shortDate = (d) => d ? moment(String(d)).format("D MMM") : "";
+var fmtDate = (d) => d ? moment(d).format("ddd D MMM YYYY") : "";
+var shortDate = (d) => d ? moment(d).format("D MMM") : "";
+function badVal(parent, shown) {
+  return parent.createSpan({ cls: "pn-badval", text: `\u26A0 ${shown}` });
+}
+var valOf = (P, id, k, fmt = (s) => s) => P.bad(id, k) ? [P.shown(id, k), true] : fmt(P.str(id, k) || "");
+function drawVal(parent, v) {
+  if (Array.isArray(v)) badVal(parent, v[0]);
+  else parent.appendText(v);
+}
 function btn(parent, text, fn, cls = "") {
   const b = parent.createEl("button", { text, cls });
   b.onclick = (e) => {
@@ -1412,7 +1595,14 @@ var Block = class extends import_obsidian4.MarkdownRenderChild {
     this.dirty = false;
     if (this.mode === "view" && !this.P.exists(this.id)) return;
     DRAW.arch = this.pageArch() ? null : false;
+    const broken = this.mode === "view" && this.P.store.broken.has(this.id);
+    for (const l of this.lists) l.wrap.toggle(!broken && (!l.opts.hideEmpty || !!l.tl.rowCount || !!l.tl.stack.length));
     for (const p of this.parts) {
+      if (broken && !p.opts.always) {
+        p.wrap.hide();
+        p.sig = null;
+        continue;
+      }
       let s;
       try {
         s = p.spec();
@@ -1462,7 +1652,8 @@ function drawTable(P, el, cols, rows, part) {
     if (r.cls) tr.addClass(r.cls);
     for (const c of r.cells) {
       const td = tr.createEl("td");
-      if (c && typeof c === "object" && "btn" in c && c.btn) btn(td, c.btn, c.fn, "pn-tbtn");
+      if (Array.isArray(c)) badVal(td, c[0]);
+      else if (c && typeof c === "object" && "btn" in c && c.btn) btn(td, c.btn, c.fn, "pn-tbtn");
       else if (c && typeof c === "object") linkTo(P, td, c.id, c.text);
       else td.setText(c ?? "");
     }
@@ -1501,6 +1692,10 @@ function ViewLayouts(B) {
     B.root.createDiv({ cls: "pn-err", text: "This block belongs on a Project Notebook note." });
     return;
   }
+  B.part(null, () => {
+    const es = P.propErrors(id);
+    return es.length ? es : null;
+  }, (es, el) => drawPropErrors(P, id, es, el), { cls: "pn-errbar", always: true });
   B.part(null, () => factsSpec(P, id), (s, el) => drawFacts(P, id, s, el), { cls: "pn-facts" });
   if (name === "Task") {
     B.list("Subtasks", { list: "subtasks" });
@@ -1555,7 +1750,7 @@ function ViewLayouts(B) {
       const row = el.createDiv({ cls: "pn-btnrow" });
       btn(row, "+ Invite", () => P.pickPerson(`Invite to ${P.titleOf(id)}`, (pid) => P.setAttendance(id, pid, "invited")));
       btn(row, "+ Add someone who came (extra)", () => P.pickPerson(`Who came to ${P.titleOf(id)} without an invitation?`, (pid) => P.setAttendance(id, pid, "extra")));
-      if (s.locked) row.createSpan({ cls: "pn-sub", text: ` The record opens on ${fmtDate(P.fm(id).date)}.` });
+      if (s.locked && P.str(id, "date")) row.createSpan({ cls: "pn-sub", text: ` The record opens on ${fmtDate(P.str(id, "date"))}.` });
     });
     B.list("Action items", { list: "meeting", show: "all" });
     return;
@@ -1564,8 +1759,8 @@ function ViewLayouts(B) {
     B.list("Open tasks they own", { list: "personOwns", show: "open" });
     B.list("Tasks to tell them about", { list: "personNotify", show: "open" }, { hideEmpty: true });
     B.part("Meetings", () => {
-      const all = P.store.sources("Attendance", id).filter((m) => P.attended(m).includes(id)).sort((a2, b) => String(P.fm(b).date || "").localeCompare(String(P.fm(a2).date || ""))), a = archSplit(B, "meetings", all), ms = a.ids.slice(0, 20);
-      return all.length ? { a, rows: ms.map((m) => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }] })) } : null;
+      const all = P.byDateDesc(P.store.sources("Attendance", id).filter((m) => P.attended(m).includes(id))), a = archSplit(B, "meetings", all), ms = a.ids.slice(0, 20);
+      return all.length ? { a, rows: ms.map((m) => ({ id: m, cells: [valOf(P, m, "date", fmtDate), { id: m }] })) } : null;
     }, (s, el, part) => {
       if (s.rows.length) drawTable(P, el, ["Date", "Meeting"], s.rows, part);
       archSwitch(B, "meetings", el, s.a);
@@ -1585,11 +1780,11 @@ function ViewLayouts(B) {
 function meetingsPart(B, host) {
   const P = B.P;
   B.part("Meetings", () => {
-    const a = archSplit(B, "meetings", P.meetingsOf(host)), ms = a.ids, now = today();
-    return { a, up: ms.filter((m) => String(P.fm(m).date || "") >= now).reverse(), past: ms.filter((m) => String(P.fm(m).date || "") < now).slice(0, 10), more: Math.max(0, ms.filter((m) => String(P.fm(m).date || "") < now).length - 10) };
+    const a = archSplit(B, "meetings", P.meetingsOf(host)), ms = a.ids, now = today(), g = meetingGroups(P, ms, now);
+    return { a, up: g.up, past: g.past.slice(0, 10), more: Math.max(0, g.past.length - 10), bad: g.bad };
   }, (s, el, part) => {
-    const row = (m) => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }, String(P.store.sources("TaskFromMeeting", m).filter((t) => !P.isDone(t)).length || "")] });
-    if (!s.up.length && !s.past.length) emptyHint(P, el, "No meetings yet.", "+ New meeting", () => P.openNewForm("Meeting", { homes: [host] }));
+    const row = (m) => ({ id: m, cells: [valOf(P, m, "date", fmtDate), { id: m }, String(P.store.sources("TaskFromMeeting", m).filter((t) => !P.isDone(t)).length || "")] });
+    if (!s.up.length && !s.past.length && !s.bad.length) emptyHint(P, el, "No meetings yet.", "+ New meeting", () => P.openNewForm("Meeting", { homes: [host] }));
     if (s.up.length) {
       el.createDiv({ cls: "pn-ngroup", text: "Coming up" });
       drawTable(P, el, ["Date", "Meeting", "Open action items"], s.up.map(row), part);
@@ -1599,9 +1794,17 @@ function meetingsPart(B, host) {
       drawTable(P, el, ["Date", "Meeting", "Open action items"], s.past.map(row), part);
       if (s.more) el.createDiv({ cls: "pn-sub", text: `and ${s.more} older (Meetings page)` });
     }
+    if (s.bad.length) {
+      el.createDiv({ cls: "pn-ngroup", text: "Date can't be read" });
+      drawTable(P, el, ["Date", "Meeting", "Open action items"], s.bad.map(row), part);
+    }
     archSwitch(B, "meetings", el, s.a);
-    if (s.up.length || s.past.length) btn(el, "+ New meeting", () => P.openNewForm("Meeting", { homes: [host] }), "pn-add");
+    if (s.up.length || s.past.length || s.bad.length) btn(el, "+ New meeting", () => P.openNewForm("Meeting", { homes: [host] }), "pn-add");
   });
+}
+function meetingGroups(P, ms, now) {
+  const k = (m) => P.dateKey(m);
+  return { up: ms.filter((m) => k(m) !== LAST && k(m) >= now).reverse(), past: ms.filter((m) => k(m) < now), bad: ms.filter((m) => k(m) === LAST) };
 }
 function knowledgePart(B, host) {
   const P = B.P;
@@ -1634,14 +1837,14 @@ function knowledgePart(B, host) {
   });
 }
 function projectRow(P, p, area, related) {
-  const open = P.tasks().filter((t) => P.containersOf(t).includes(p) && !P.isDone(t)), due = open.map((t) => String(P.fm(t).due || "")).filter(Boolean).sort()[0], na = P.nextAction(p);
+  const open = P.tasks().filter((t) => P.containersOf(t).includes(p) && !P.isDone(t)), due = open.map((t) => P.str(t, "due") || "").filter(Boolean).sort()[0], na = P.nextAction(p);
   const cells = [{ id: p }, P.areasOf(p).filter((a) => a !== area).map((a) => P.titleOf(a)).join(", "), na ? { id: na.id } : "", String(open.length || ""), due ? shortDate(due) + (due < today() ? " (overdue)" : "") : ""];
   if (area) cells.splice(1, 0, related ? "related" : "in this area");
   return { id: p, cells, cls: P.archived(p) ? "is-archived" : "" };
 }
 function projectTop(P, id) {
-  const na = P.nextAction(id), fm = P.fm(id);
-  return { na: na ? [na.id, P.titleOf(na.id), na.picked] : null, left: fm.left_off ? String(fm.left_off) : "", leftOn: fm.left_off_on ? String(fm.left_off_on) : "", arch: P.archived(id) };
+  const na = P.nextAction(id);
+  return { na: na ? [na.id, P.titleOf(na.id), na.picked] : null, left: valOf(P, id, "left_off"), leftOn: valOf(P, id, "left_off_on", shortDate), arch: P.archived(id) };
 }
 function drawProjectTop(P, id, s, el) {
   const a = el.createDiv();
@@ -1653,12 +1856,33 @@ function drawProjectTop(P, id, s, el) {
   btn(a, s.na?.[2] ? "Change or clear" : "Pick", () => P.pickNextAction(id), "pn-tbtn");
   const b = el.createDiv();
   b.createSpan({ cls: "pn-k", text: "Where I left off: " });
-  b.appendText(s.left || "\u2014");
-  if (s.leftOn) b.createSpan({ cls: "pn-sub", text: `  (${shortDate(s.leftOn)})` });
-  if (!s.arch) btn(b, "Write", () => new TextPrompt(P, `Where I left off: ${P.titleOf(id)}`, s.left, (v) => P.writeLeftOff(id, v)).open(), "pn-tbtn");
+  if (s.left) drawVal(b, s.left);
+  else b.appendText("\u2014");
+  if (s.leftOn) {
+    const sp = b.createSpan({ cls: "pn-sub", text: "  (" });
+    drawVal(sp, s.leftOn);
+    sp.appendText(")");
+  }
+  if (!s.arch && !Array.isArray(s.left)) btn(b, "Write", () => new TextPrompt(P, `Where I left off: ${P.titleOf(id)}`, s.left, (v) => P.writeLeftOff(id, v)).open(), "pn-tbtn");
+}
+function drawPropErrors(P, id, es, el) {
+  for (const e of es) {
+    const d = el.createDiv({ cls: "pn-properr" });
+    d.createEl("strong", { text: "Property error: " });
+    d.appendText(e.text);
+    propErrorButtons(P, id, e, d.createDiv({ cls: "pn-btnrow" }));
+  }
+}
+function propErrorButtons(P, id, e, el) {
+  btn(el, "Open at line", () => P.openAtLine(id, e.prop), "pn-tbtn");
+  btn(el, "Copy for help", () => P.copyForHelp(id), "pn-tbtn");
+  if (e.conv && e.prop) {
+    const c = e.conv, k = e.prop;
+    btn(el, c.label, () => P.convertProp(id, k, c.value), "pn-tbtn mod-cta");
+  }
 }
 function factsSpec(P, id) {
-  const n = P.nameOf(id), fm = P.fm(id), s = { n, arch: P.archived(id), own: P.ownMark(id) };
+  const n = P.nameOf(id), s = { n, arch: P.archived(id), own: P.ownMark(id) };
   if (s.arch && !s.own) s.holders = P.parentsOf(id);
   if (n === "Task") {
     const homes = P.containersOf(id), pe = P.store.outEdges("SubtaskOf", id)[0];
@@ -1675,31 +1899,31 @@ function factsSpec(P, id) {
     const pos = P.positions(id);
     s.pos = pos.map((x) => `step ${x.n} of ${x.of}${pos.length > 1 ? " in " + P.titleOf(x.owner) : ""}`).join(" \xB7 ");
     s.sb = P.splitOrBlock(id);
-    s.status = fm.done ? fm.status === "cancelled" ? "cancelled" : "done" : fm.status || "open";
-    s.due = fm.due ? String(fm.due) : "";
+    s.status = !P.doneKnown(id) ? `\u26A0 done: ${P.shown(id, "done")}` : P.bad(id, "status") ? `\u26A0 ${P.shown(id, "status")}` : P.isDone(id) ? P.str(id, "status") === "cancelled" ? "cancelled" : "done" : P.str(id, "status") || "open";
+    s.due = valOf(P, id, "due", fmtDate);
     s.wait = P.waitLabel(id);
     s.rel = P.store.outEdges("RelatedTo", id).filter((e) => !P.exists(e.to)).map((e) => [e.to, e.text]);
   } else if (n === "Project") {
     s.areas = P.areasOf(id);
     s.relAreas = P.relatedAreasOf(id);
-    s.scope = fm.scope || "work";
-    s.started = String(fm.started || String(fm.created || "").slice(0, 10));
-    s.startedSet = !!fm.started;
+    s.scope = P.bad(id, "scope") ? [P.shown(id, "scope"), true] : P.str(id, "scope") || "work";
+    s.startedSet = !!P.str(id, "started") || P.bad(id, "started");
+    s.started = s.startedSet ? valOf(P, id, "started", fmtDate) : P.bad(id, "created") ? "" : fmtDate((P.str(id, "created") || "").slice(0, 10));
   } else if (n === "Meeting") {
-    s.date = String(fm.date || "");
-    s.time = fm.time ? String(fm.time) : "";
+    s.date = valOf(P, id, "date", fmtDate);
+    s.time = valOf(P, id, "time");
     s.homes = P.ownParentsOf(id);
     s.related = P.store.targets("RelatedTo", id);
-    s.locked = P.isMeetingLocked(id);
+    s.locked = P.isMeetingLocked(id) && !P.bad(id, "date");
   } else if (n === "Person") {
     s.you = P.isYou(id);
-    s.bits = ["role", "org", "email", "phone"].map((k) => fm[k] ? String(fm[k]) : "").filter(Boolean);
+    s.bits = ["role", "org", "email", "phone"].map((k) => valOf(P, id, k)).filter((v) => v !== "");
   } else if (KNOWLEDGE.includes(n)) {
     s.homes = P.ownParentsOf(id);
     s.for = P.store.targets("KnowledgeFor", id);
-    s.url = fm.url ? String(fm.url) : "";
-    s.path = fm.path ? String(fm.path) : "";
-    s.rev = fm.last_reviewed ? String(fm.last_reviewed) : "";
+    s.url = valOf(P, id, "url");
+    s.path = valOf(P, id, "path");
+    s.rev = valOf(P, id, "last_reviewed", fmtDate);
   }
   return s;
 }
@@ -1744,7 +1968,7 @@ function drawFacts(P, id, s, box) {
         linkTo(P, sp, x, t);
       }
     });
-    if (s.due) bit("Due:", (sp) => sp.appendText(fmtDate(s.due)));
+    if (s.due) bit("Due:", (sp) => drawVal(sp, s.due));
     if (s.sb) bit(null, (sp) => sp.appendText(s.sb === "block" ? "blocks the parent" : "split of the work"));
     if (s.wait) bit(null, (sp) => sp.createSpan({ cls: "pn-tag " + (s.wait[0] === "blocked by" ? "is-blocked" : "is-wait"), text: s.wait.join(" ") }));
     if (s.count) bit(null, (sp) => sp.appendText(s.count));
@@ -1753,34 +1977,49 @@ function drawFacts(P, id, s, box) {
   if (n === "Project") {
     bit("Areas:", (sp) => linksTo(P, sp, s.areas, "none"));
     if (s.relAreas.length) bit("Related areas:", (sp) => linksTo(P, sp, s.relAreas));
-    bit("Scope:", (sp) => sp.appendText(s.scope));
-    bit("Started:", (sp) => sp.appendText(fmtDate(s.started) + (s.startedSet ? "" : " (created)")));
+    bit("Scope:", (sp) => drawVal(sp, s.scope));
+    bit("Started:", (sp) => {
+      drawVal(sp, s.started);
+      if (!s.startedSet) sp.appendText(" (created)");
+    });
   }
   if (n === "Meeting") {
-    bit(null, (sp) => sp.appendText(`${fmtDate(s.date)}${s.time ? " " + s.time : ""}`));
+    bit(null, (sp) => {
+      drawVal(sp, s.date);
+      if (s.time) {
+        sp.appendText(" ");
+        drawVal(sp, s.time);
+      }
+    });
     bit("In:", (sp) => linksTo(P, sp, s.homes, "no project or area"));
     if (s.related.length) bit("Related to:", (sp) => linksTo(P, sp, s.related));
     bit(null, (sp) => sp.appendText(s.locked ? "planned (record opens on the day)" : "held"));
   }
   if (n === "Person") {
     if (s.you) bit(null, (sp) => sp.createSpan({ cls: "pn-tag", text: "You" }));
-    if (s.bits.length) bit(null, (sp) => sp.appendText(s.bits.join(" \xB7 ")));
+    if (s.bits.length) bit(null, (sp) => s.bits.forEach((b, i) => {
+      if (i) sp.appendText(" \xB7 ");
+      drawVal(sp, b);
+    }));
   }
   if (KNOWLEDGE.includes(n)) {
     bit("In:", (sp) => linksTo(P, sp, s.homes, "no project or area"));
     if (s.for.length) bit("Related to:", (sp) => linksTo(P, sp, s.for));
-    if (s.url) bit(null, (sp) => {
-      const a = sp.createEl("a", { cls: "external-link", text: s.url, href: s.url });
+    const url = s.url, path = s.path;
+    if (Array.isArray(url)) bit(null, (sp) => drawVal(sp, url));
+    else if (url) bit(null, (sp) => {
+      const a = sp.createEl("a", { cls: "external-link", text: url, href: url });
       a.target = "_blank";
     });
-    if (s.path) bit("Path:", (sp) => {
-      sp.createEl("code", { text: s.path });
+    if (Array.isArray(path)) bit("Path:", (sp) => drawVal(sp, path));
+    else if (path) bit("Path:", (sp) => {
+      sp.createEl("code", { text: path });
       btn(sp, "Copy", async () => {
-        await navigator.clipboard.writeText(s.path);
+        await navigator.clipboard.writeText(path);
         new import_obsidian4.Notice("Path copied");
       }, "pn-tbtn");
     });
-    if (s.rev) bit("Last reviewed:", (sp) => sp.appendText(fmtDate(s.rev)));
+    if (s.rev) bit("Last reviewed:", (sp) => drawVal(sp, s.rev));
   }
   const act = box.createDiv({ cls: "pn-pageacts" });
   if (s.arch) btn(act, "Restore\u2026", () => P.restore(id), "mod-cta");
@@ -1817,8 +2056,8 @@ function PageLayouts(B) {
     B.part("Work projects", () => {
       const ps = P.containers(["Project"]).filter((p) => P.isWorkProject(p));
       return { rows: ps.map((p) => {
-        const na = P.nextAction(p), fm = P.fm(p);
-        return { id: p, cells: [{ id: p }, na ? { id: na.id } : "\u2014", fm.left_off ? `${fm.left_off}${fm.left_off_on ? " (" + shortDate(fm.left_off_on) + ")" : ""}` : ""] };
+        const na = P.nextAction(p), lo = valOf(P, p, "left_off"), on = P.str(p, "left_off_on");
+        return { id: p, cells: [{ id: p }, na ? { id: na.id } : "\u2014", Array.isArray(lo) ? lo : lo ? `${lo}${on ? " (" + shortDate(on) + ")" : ""}` : ""] };
       }) };
     }, (s, el, part) => {
       if (!s.rows.length) emptyHint(P, el, "No projects yet.", "+ New project", () => P.openNewForm("Project", {}));
@@ -1831,8 +2070,8 @@ function PageLayouts(B) {
       const now = today(), work = (m) => {
         const hs = P.ownParentsOf(m);
         return !hs.length || hs.some((h) => P.isWorkProject(h));
-      }, ms = P.ofName("Meeting").filter((m) => String(P.fm(m).date || "") >= now && work(m)).sort((a, b) => String(P.fm(a).date).localeCompare(String(P.fm(b).date))).slice(0, 10);
-      return { rows: ms.map((m) => ({ id: m, cells: [fmtDate(P.fm(m).date) + (P.fm(m).time ? " " + P.fm(m).time : ""), { id: m }, P.ownParentsOf(m).map((h) => P.titleOf(h)).join(", ")] })) };
+      }, ms = P.ofName("Meeting").filter((m) => (P.str(m, "date") || "") >= now && work(m)).sort((a, b) => P.str(a, "date").localeCompare(P.str(b, "date"))).slice(0, 10);
+      return { rows: ms.map((m) => ({ id: m, cells: [fmtDate(P.str(m, "date")) + (P.str(m, "time") ? " " + P.str(m, "time") : ""), { id: m }, P.ownParentsOf(m).map((h) => P.titleOf(h)).join(", ")] })) };
     }, (s, el, part) => {
       if (!s.rows.length) emptyHint(P, el, "No meetings coming up.", "+ New meeting", () => P.openNewForm("Meeting", {}));
       else drawTable(P, el, ["When", "Meeting", "Projects and areas"], s.rows, part);
@@ -1851,6 +2090,27 @@ function PageLayouts(B) {
       if (!s.n) el.createDiv({ cls: "pn-empty", text: "No warnings." });
       if (s.hanging) el.createDiv({ cls: "pn-sub", text: "Hanging items are switched off in the settings." });
       if (s.muted) el.createDiv({ cls: "pn-sub", text: `${plural(s.muted, "check")} switched off in the settings.` });
+    });
+    B.part("Property errors", () => {
+      const ids = P.rules.propertyErrors();
+      return ids.length ? { rows: P.byTitle(ids).map((x) => ({ id: x, type: P.isLinkNote(x) ? "link" : cap(TYPE_LABEL[P.nameOf(x)] || "note"), errs: P.propErrors(x) })) } : null;
+    }, (s, el, part) => {
+      el.createDiv({ cls: "pn-sub", text: "A value typed in the properties (YAML) was read as a different type than the notebook needs, or the properties could not be read at all. Editing a value in the Properties box saves it correctly. These stay listed until fixed." });
+      const tb = el.createEl("table", { cls: "pn-ntable" }), hr = tb.createEl("thead").createEl("tr");
+      for (const c of ["Item", "Type", "Problem", "Action"]) hr.createEl("th", { text: c });
+      const bd = tb.createEl("tbody");
+      for (const r of s.rows) for (const [i, e] of r.errs.entries()) {
+        const tr = bd.createEl("tr");
+        tr.dataset.id = r.id;
+        part.shown.add(r.id);
+        const td = tr.createEl("td");
+        if (!i) linkTo(P, td, r.id, P.store.broken.has(r.id) ? r.id : null);
+        tr.createEl("td", { text: i ? "" : r.type });
+        const pd = tr.createEl("td");
+        pd.createEl("strong", { text: "Property error: " });
+        pd.appendText(e.text);
+        propErrorButtons(P, r.id, e, tr.createEl("td"));
+      }
     });
     B.list("Tasks with no project or area", { list: "noHome", show: "open" }, { hideEmpty: true });
     B.list("Tasks with no owner", { list: "noOwner", show: "open" }, { hideEmpty: true });
@@ -1902,10 +2162,10 @@ function PageLayouts(B) {
     includeArchive(B, bar);
     B.part(null, () => {
       const st = B.state, q = norm(st.q);
-      const ps = P.containers(["Project"], st.arch).filter((p) => (!q || norm(P.titleOf(p)).includes(q)) && (!st.scope || (P.fm(p).scope || "work") === st.scope) && (!st.area || (st.area === "-" ? !P.areasOf(p).length : P.areasOf(p).includes(st.area))));
+      const ps = P.containers(["Project"], st.arch).filter((p) => (!q || !P.bad(p, "title") && norm(P.titleOf(p)).includes(q)) && (!st.scope || !P.bad(p, "scope") && (P.str(p, "scope") || "work") === st.scope) && (!st.area || (st.area === "-" ? !P.areasOf(p).length : P.areasOf(p).includes(st.area))));
       return { rows: ps.map((p) => {
         const r = projectRow(P, p, null);
-        r.cells.splice(2, 0, P.fm(p).scope || "work");
+        r.cells.splice(2, 0, P.bad(p, "scope") ? [P.shown(p, "scope"), true] : P.str(p, "scope") || "work");
         return r;
       }), any: P.ofName("Project", true).length };
     }, (s, el, part) => {
@@ -1926,12 +2186,13 @@ function PageLayouts(B) {
     includeArchive(B, bar);
     B.part(null, () => {
       const q = norm(B.state.q), now = today(), where = (m) => P.ownParentsOf(m).map((h) => P.titleOf(h)).join(", ");
-      const ms = P.ofName("Meeting", B.state.arch).filter((m) => !q || norm(P.titleOf(m) + " " + where(m) + " " + (P.fm(m).date || "")).includes(q)).sort((a, b) => String(P.fm(b).date || "").localeCompare(String(P.fm(a).date || "")));
-      const row = (m) => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }, where(m), String(P.store.sources("TaskFromMeeting", m).filter((t) => !P.isDone(t)).length || "")] });
-      return { up: ms.filter((m) => String(P.fm(m).date || "") >= now).reverse().map(row), past: ms.filter((m) => String(P.fm(m).date || "") < now).map(row), any: P.ofName("Meeting", true).length };
+      const ms = P.byDateDesc(P.ofName("Meeting", B.state.arch).filter((m) => !q || norm(P.titleOf(m) + " " + where(m) + " " + (P.str(m, "date") || "")).includes(q)));
+      const row = (m) => ({ id: m, cells: [valOf(P, m, "date", fmtDate), { id: m }, where(m), String(P.store.sources("TaskFromMeeting", m).filter((t) => !P.isDone(t)).length || "")] });
+      const g = meetingGroups(P, ms, now);
+      return { up: g.up.map(row), past: g.past.map(row), bad: g.bad.map(row), any: P.ofName("Meeting", true).length };
     }, (s, el, part) => {
       const cols = ["Date", "Meeting", "Projects and areas", "Open action items"];
-      if (!s.up.length && !s.past.length) emptyHint(P, el, s.any ? "Nothing matches." : "No meetings yet.");
+      if (!s.up.length && !s.past.length && !s.bad.length) emptyHint(P, el, s.any ? "Nothing matches." : "No meetings yet.");
       if (s.up.length) {
         el.createDiv({ cls: "pn-ngroup", text: "Coming up" });
         drawTable(P, el, cols, s.up, part);
@@ -1939,6 +2200,10 @@ function PageLayouts(B) {
       if (s.past.length) {
         el.createDiv({ cls: "pn-ngroup", text: "Past" });
         drawTable(P, el, cols, s.past, part);
+      }
+      if (s.bad.length) {
+        el.createDiv({ cls: "pn-ngroup", text: "Date can't be read" });
+        drawTable(P, el, cols, s.bad, part);
       }
     });
     return;
@@ -1955,7 +2220,7 @@ function PageLayouts(B) {
         for (const p of P.ownersOf(t)) inc(owns, p);
         for (const p of P.notifyOf(t)) inc(notif, p);
       }
-      return { rows: P.people(B.state.arch).map((p) => ({ id: p, cells: [{ id: p, text: P.isYou(p) ? `${P.titleOf(p)} (You)` : P.titleOf(p) }, [P.fm(p).role, P.fm(p).org].filter(Boolean).join(", "), String(owns.get(p) || ""), String(notif.get(p) || "")], cls: P.archived(p) ? "is-archived" : "" })) };
+      return { rows: P.people(B.state.arch).map((p) => ({ id: p, cells: [{ id: p, text: P.isYou(p) ? `${P.titleOf(p)} (You)` : P.titleOf(p) }, [P.str(p, "role"), P.str(p, "org")].filter(Boolean).join(", "), String(owns.get(p) || ""), String(notif.get(p) || "")], cls: P.archived(p) ? "is-archived" : "" })) };
     }, (s, el, part) => {
       if (!s.rows.length) emptyHint(P, el, "No people yet.", "+ New person", () => P.openNewForm("Person", {}));
       else drawTable(P, el, ["Person", "Role", "Open tasks they own", "Open tasks to tell them about"], s.rows, part);
@@ -2193,7 +2458,7 @@ var TaskList = class extends import_obsidian4.MarkdownRenderChild {
     const level = stack.length ? stack[stack.length - 1] : null;
     const isHomeList = list === "home" && host, barFor = level || list === "subtasks" && host || (isHomeList ? host : null);
     const finished = barFor ? this.getShowDone(level || "") : null;
-    const showOk = (t) => barFor ? finished || !P.isDone(t) : this.show === "all" || (this.show === "open" ? !P.isDone(t) : P.isDone(t));
+    const showOk = (t) => !P.doneKnown(t) ? barFor ? !!finished : this.show === "all" : barFor ? finished || !P.isDone(t) : this.show === "all" || (this.show === "open" ? !P.isDone(t) : P.isDone(t));
     const head = [], tail = [];
     let rows;
     if (stack.length) {
@@ -2299,7 +2564,8 @@ var TaskList = class extends import_obsidian4.MarkdownRenderChild {
   }
   rowSpec(t, o) {
     const P = this.P, fm = P.fm(t), kids = P.children(t), done = kids.filter((k) => P.isDone(k)).length;
-    const s = { id: t, title: P.titleOf(t), done: P.isDone(t), kids: kids.length, step: fm.kind === "step", arrows: !!o.full, status: fm.status || "" };
+    const s = { id: t, title: P.titleOf(t), done: P.isDone(t), kids: kids.length, step: fm.kind === "step", arrows: !!o.full, status: P.str(t, "status") || "" };
+    if (P.hasError(t)) s.err = true;
     if (o.full) s.num = o.full.indexOf(t) + 1;
     if (kids.length) s.count = `${done}/${kids.length}`;
     const nx = P.nextStep(t);
@@ -2327,7 +2593,9 @@ var TaskList = class extends import_obsidian4.MarkdownRenderChild {
       s.wait = `${wl[0]} ${wl[1]}`;
       s.blocked = wl[0] === "blocked by";
     }
-    if (fm.due) s.due = [shortDate(fm.due), String(fm.due) < today() && !s.done];
+    const due = P.str(t, "due");
+    if (P.bad(t, "due")) s.due = [`\u26A0 ${P.shown(t, "due")}`, false, true];
+    else if (due) s.due = [shortDate(due), due < today() && !s.done];
     if (o.host && P.nameOf(o.host) === "Project" && P.nextAction(o.host)?.id === t) s.na = true;
     return s;
   }
@@ -2347,11 +2615,12 @@ var TaskList = class extends import_obsidian4.MarkdownRenderChild {
       ev.preventDefault();
       if (P.exists(id)) P.requestDone(id, !P.isDone(id));
     };
-    const a = r.createEl("a", { cls: "internal-link pn-title", text: s.title, attr: { "data-href": id } });
+    const a = r.createEl("a", { cls: "internal-link pn-title" + (s.err ? " pn-bad" : ""), text: s.title, attr: { "data-href": id } });
     a.onclick = (ev) => {
       ev.preventDefault();
       P.openId(id, ev.ctrlKey || ev.metaKey);
     };
+    if (s.err) r.createSpan({ cls: "pn-badval", text: "\u26A0 (property error)" });
     if (s.na) r.createSpan({ cls: "pn-tag is-next", text: "next action" });
     if (s.count) r.createSpan({ cls: "pn-count", text: s.count });
     if (s.next) r.createSpan({ cls: "pn-next", text: `next: ${s.next}` });
@@ -2371,7 +2640,7 @@ var TaskList = class extends import_obsidian4.MarkdownRenderChild {
     if (s.block) r.createSpan({ cls: "pn-tag is-block", text: "blocks" });
     if (s.notify) r.createSpan({ cls: "pn-people", text: s.notify });
     if (s.wait) r.createSpan({ cls: "pn-tag " + (s.blocked ? "is-blocked" : "is-wait"), text: s.wait });
-    if (s.due) r.createSpan({ cls: "pn-due" + (s.due[1] ? " is-overdue" : ""), text: s.due[0] });
+    if (s.due) r.createSpan({ cls: "pn-due" + (s.due[1] ? " is-overdue" : "") + (s.due[2] ? " pn-badval" : ""), text: s.due[0] });
     const sel = r.createEl("select", { cls: "dropdown pn-status", attr: { "aria-label": "Status" } });
     for (const x of ["\u2014", ...P.settings.statuses]) sel.createEl("option", { text: x, value: x });
     sel.value = s.status && P.settings.statuses.includes(s.status) ? s.status : "\u2014";
@@ -2389,7 +2658,7 @@ var TaskList = class extends import_obsidian4.MarkdownRenderChild {
     }
     const ed = r.createEl("a", { cls: "pn-edit", text: "\u270E", attr: { "aria-label": "Edit task" } });
     ed.onclick = () => {
-      if (P.exists(id)) new TaskForm(P, {}, id).open();
+      if (P.exists(id)) P.openEdit(id);
     };
     const more = r.createEl("a", { cls: "pn-more", text: "\u22EF", attr: { "aria-label": "More" } });
     more.onclick = (ev) => {
@@ -2412,7 +2681,7 @@ function headingHideField(P) {
     if (!state.field(import_obsidian4.editorLivePreviewField, false)) return import_view.Decoration.none;
     const info = state.field(import_obsidian4.editorInfoField, false);
     if (!(info instanceof TitledView)) return import_view.Decoration.none;
-    const t = info.file && P.fm(info.file.basename)?.title;
+    const t = info.file && P.str(info.file.basename, "title");
     if (t == null) return import_view.Decoration.none;
     let inFm = false;
     for (let n = 1; n <= Math.min(state.doc.lines, 120); n++) {
@@ -2425,7 +2694,7 @@ function headingHideField(P) {
         if (l.text === "---") inFm = false;
         continue;
       }
-      if (l.text.trim() === "# " + String(t).trim()) return import_view.Decoration.set([import_view.Decoration.replace({ block: true }).range(l.from, l.to)]);
+      if (l.text.trim() === "# " + t.trim()) return import_view.Decoration.set([import_view.Decoration.replace({ block: true }).range(l.from, l.to)]);
       if (/^#{1,6}\s/.test(l.text)) break;
     }
     return import_view.Decoration.none;
@@ -2986,11 +3255,27 @@ var ListSuggest = class extends import_obsidian5.AbstractInputSuggest {
 var FormBase = class extends import_obsidian5.Modal {
   constructor(P) {
     super(P.app);
+    // form fields whose property cannot be read (step 4c): shown as typed and read-only, never written (TODO 69)
+    this.badKeys = /* @__PURE__ */ new Set();
     this.P = P;
     this.sugs = [];
     this.added = [];
     this.confirmed = false;
     this.draws = {};
+  }
+  // the value of a text-like property for a form, as typed when it cannot be read (and the field marked read-only)
+  propText(id, prop, key = prop) {
+    if (this.P.bad(id, prop)) {
+      this.badKeys.add(key);
+      return this.P.shown(id, prop);
+    }
+    return this.P.str(id, prop) || "";
+  }
+  markBad(el, key) {
+    if (!this.badKeys.has(key)) return;
+    el.disabled = true;
+    el.addClass("pn-badinput");
+    el.insertAdjacentElement("afterend", createDiv({ cls: "pn-badval pn-badnote", text: "This value can't be read. Fix it from the note's bar or in the YAML." }));
   }
   key(o) {
     return JSON.stringify(o, (k, x) => x && typeof x === "object" && !Array.isArray(x) && (x.id || x.name) ? x.id ? "i:" + x.id : "n:" + x.name : x);
@@ -3031,6 +3316,7 @@ var FormBase = class extends import_obsidian5.Modal {
     this.draws[key] = () => {
       i.value = this.v[key] ?? "";
     };
+    this.markBad(i, key);
     return i;
   }
   label(r) {
@@ -3176,8 +3462,8 @@ var TaskForm = class extends FormBase {
   initial() {
     const P = this.P, ex = this.existing;
     if (ex) {
-      const fm = P.fm(ex);
-      return { title: P.titleOf(ex), homes: P.store.targets("TaskIn", ex), meeting: P.store.target("TaskFromMeeting", ex), owners: P.ownersOf(ex).map((id) => ({ id })), notify: P.notifyOf(ex).map((id) => ({ id })), related: P.store.targets("RelatedTo", ex), due: fm.due ? String(fm.due) : "", status: fm.done === true ? fm.status === "cancelled" ? "cancelled" : "done" : fm.status || "open", target: fm.target != null ? String(fm.target) : "", priority: fm.priority || "", branch: fm.branch != null ? String(fm.branch) : "", needed: "" };
+      const status = !P.doneKnown(ex) || P.bad(ex, "status") ? (this.badKeys.add("status"), P.bad(ex, "status") ? P.shown(ex, "status") : `done: ${P.shown(ex, "done")}`) : P.isDone(ex) ? P.str(ex, "status") === "cancelled" ? "cancelled" : "done" : P.str(ex, "status") || "open";
+      return { title: this.propText(ex, "title"), homes: P.store.targets("TaskIn", ex), meeting: P.store.target("TaskFromMeeting", ex), owners: P.ownersOf(ex).map((id) => ({ id })), notify: P.notifyOf(ex).map((id) => ({ id })), related: P.store.targets("RelatedTo", ex), due: this.propText(ex, "due"), status, target: this.propText(ex, "target"), priority: this.propText(ex, "priority"), branch: this.propText(ex, "branch"), needed: "" };
     }
     const c = this.ctx, y = P.you();
     const owners = c.owners ? c.owners.map((id) => ({ id })) : !c.parent && y ? [{ id: y }] : [];
@@ -3209,14 +3495,17 @@ var TaskForm = class extends FormBase {
       this.draws.inh();
     }
     const r1 = c.createDiv({ cls: "pn-pair" });
-    this.single(this.field("Meeting", r1), "meeting", () => P.ofName("Meeting", !!this.arch).sort((a, b) => String(P.fm(b).date || "").localeCompare(String(P.fm(a).date || ""))).map((id) => ({ label: `${P.titleOf(id)}`, title: P.titleOf(id), id, sub: fmtDate(P.fm(id).date) })), "None", null, () => this.draws.inh?.());
+    this.single(this.field("Meeting", r1), "meeting", () => P.byDateDesc(P.ofName("Meeting", !!this.arch)).map((id) => ({ label: `${P.titleOf(id)}`, title: P.titleOf(id), id, sub: P.bad(id, "date") ? `\u26A0 ${P.shown(id, "date")}` : fmtDate(P.str(id, "date")) })), "None", null, () => this.draws.inh?.());
     const r2 = c.createDiv({ cls: "pn-pair" });
     const dw = this.field("Due", r2), drow = dw.createDiv({ cls: "pn-daterow" });
     const di = drow.createEl("input", { type: "text", attr: { placeholder: "fri, next week, 12/4, in 3 days" } });
     di.value = v.due;
     const cal = drow.createEl("input", { type: "date", attr: { tabindex: "-1" } });
     const dshown = dw.createDiv({ cls: "pn-date-shown" });
+    this.markBad(di, "due");
+    if (this.badKeys.has("due")) cal.disabled = true;
     const checkDue = () => {
+      if (this.badKeys.has("due")) return true;
       const r = parseDue(di.value);
       if (r.empty) {
         v.due = "";
@@ -3243,10 +3532,12 @@ var TaskForm = class extends FormBase {
     this.checkDue = checkDue;
     const sel = this.field("Status", r2).createEl("select", { cls: "dropdown" });
     for (const s of ["open", ...P.settings.statuses.filter((x) => x !== "cancelled"), "done", "cancelled"]) sel.createEl("option", { text: s, value: s });
+    if (this.badKeys.has("status")) sel.createEl("option", { text: `\u26A0 ${v.status}`, value: v.status });
     sel.value = v.status;
     sel.onchange = () => {
       v.status = sel.value;
     };
+    this.markBad(sel, "status");
     const ow = this.chips(parent ? "Owner" : "Owners", "owners", this.personItems(), { people: true, one: !!parent });
     if (parent && !ex) {
       const po = P.ownersOf(parent);
@@ -3274,10 +3565,12 @@ var TaskForm = class extends FormBase {
     this.text(this.field("Estimated completion", r3), "target", "FY2027 Q3 or a date");
     const prs = this.field("Priority", r3).createEl("select", { cls: "dropdown" });
     for (const x of PRIORITIES) prs.createEl("option", { text: x || "\u2014", value: x });
+    if (this.badKeys.has("priority")) prs.createEl("option", { text: `\u26A0 ${v.priority}`, value: v.priority });
     prs.value = v.priority;
     prs.onchange = () => {
       v.priority = prs.value;
     };
+    this.markBad(prs, "priority");
     this.text(this.field("Git branch", r3), "branch", "");
     let nta = null;
     if (!ex) {
@@ -3365,10 +3658,10 @@ var NoteForm = class extends FormBase {
   initial() {
     const P = this.P, ex = this.existing, c = this.ctx, n = this.name, y = P.you();
     if (ex) {
-      const fm = P.fm(ex), v2 = { title: P.titleOf(ex) };
+      const v2 = { title: this.propText(ex, "title") };
       for (const f of FORM_FIELDS[n]) {
-        if (["role", "org", "email", "phone", "time", "frequency", "url", "path", "scope", "started"].includes(f)) v2[f] = fm[f] != null ? String(fm[f]) : "";
-        if (f === "date") v2.when = fm.date ? String(fm.date) : "";
+        if (["role", "org", "email", "phone", "time", "frequency", "url", "path", "scope", "started"].includes(f)) v2[f] = this.propText(ex, f);
+        if (f === "date") v2.when = this.propText(ex, "date", "when");
         if (f === "areas") v2.areas = P.areasOf(ex);
         if (f === "relatedAreas") v2.relatedAreas = P.relatedAreasOf(ex);
         if (f === "people") v2.people = P.store.targets("ProjectPerson", ex).map((id) => ({ id }));
@@ -3420,10 +3713,12 @@ var NoteForm = class extends FormBase {
       const r = c.createDiv({ cls: "pn-pair" });
       const s = this.field("Scope", r).createEl("select", { cls: "dropdown" });
       for (const x of ["work", "personal"]) s.createEl("option", { text: x, value: x });
+      if (this.badKeys.has("scope")) s.createEl("option", { text: `\u26A0 ${v.scope}`, value: v.scope });
       s.value = v.scope;
       s.onchange = () => {
         v.scope = s.value;
       };
+      this.markBad(s, "scope");
       if (ex) this.text(this.field("Started (date)", r), "started", "YYYY-MM-DD; empty = when it was made");
     }
     if (F.includes("people")) this.chips("Involved people", "people", this.personItems(), { people: true });
@@ -3434,7 +3729,13 @@ var NoteForm = class extends FormBase {
       wi.value = v.when;
       const cal = row.createEl("input", { type: "date", attr: { tabindex: "-1" } });
       const shown = ww.createDiv({ cls: "pn-date-shown" });
+      this.markBad(wi, "when");
+      if (this.badKeys.has("when")) cal.disabled = true;
       this.drawWhen = () => {
+        if (this.badKeys.has("when")) {
+          shown.setText("");
+          return null;
+        }
         const r = parseWhen(wi.value);
         if (r.bad) {
           shown.setText(`"${wi.value}" is not a date I know`);
@@ -3494,14 +3795,14 @@ var NoteForm = class extends FormBase {
       return;
     }
     let date = null;
-    if (FORM_FIELDS[n].includes("date")) {
+    if (FORM_FIELDS[n].includes("date") && !this.badKeys.has("when")) {
       date = this.drawWhen();
       if (!date) {
         this.err.setText("The date is not a date I know.");
         return;
       }
     }
-    if (v.started && !moment(v.started, "YYYY-MM-DD", true).isValid()) {
+    if (v.started && !this.badKeys.has("started") && !moment(v.started, "YYYY-MM-DD", true).isValid()) {
       this.err.setText("Started: write the date as YYYY-MM-DD.");
       return;
     }
@@ -3510,6 +3811,9 @@ var NoteForm = class extends FormBase {
       const vals = { ...v, title: v.title.trim() };
       if (date) {
         vals.date = date.format("YYYY-MM-DD");
+        delete vals.when;
+      } else if ("when" in vals) {
+        vals.date = vals.when;
         delete vals.when;
       }
       if (this.existing) {
@@ -3881,8 +4185,10 @@ var StoreView = class {
     return this.S.nameOf(id);
   }
   title(id) {
-    const t = this.S.fm(id)?.title;
-    return t != null && String(t).trim() ? String(t) : id;
+    return titleText(this.S.fm(id)?.title, id);
+  }
+  hasError(id) {
+    return this.S.hasError(id);
   }
   out(rel, id) {
     return this.S.outEdges(rel, id);
@@ -3957,7 +4263,7 @@ var Constraint = class extends Rule {
 var CONSTRAINTS = {
   "C-has-title": class extends Constraint {
     check(v, tx, ctx) {
-      return ctx.objects.filter((id) => v.exists(id) && v.nameOf(id) && !String(v.fm(id)?.title ?? "").trim()).map((id) => ({ id, message: `A title is needed (${TYPE_LABEL[v.nameOf(id) ?? ""] || "note"} ${id}).` }));
+      return ctx.objects.filter((id) => v.exists(id) && v.nameOf(id) && !tx.S.broken.has(id) && !(typeof v.fm(id)?.title === "string" ? v.fm(id).title.trim() : !isBlank(v.fm(id)?.title))).map((id) => ({ id, message: `A title is needed (${TYPE_LABEL[v.nameOf(id) ?? ""] || "note"} ${id}).` }));
     }
   },
   "C-unique-id": class extends Constraint {
@@ -4093,11 +4399,12 @@ var CONSTRAINTS = {
   },
   "C-meeting-record-locked": class extends Constraint {
     check(v, tx, ctx) {
-      const out = [], locked = (m) => {
+      const out = [], bad = (m) => tx.S.broken.has(m) || !typeFits("date", v.fm(m)?.date), locked = (m) => {
+        if (bad(m)) return true;
         const d = v.fm(m)?.date;
-        return !!d && String(d) > today();
+        return typeof d === "string" && d > today();
       };
-      const msg = (m) => `${v.title(m)} is on ${moment(String(v.fm(m)?.date)).format("ddd D MMM YYYY")}: its record opens on the day. Held early? Change its date.`;
+      const msg = (m) => bad(m) ? `${v.title(m)} has a property error in its date, so whether its record is open cannot be told. Fix the date first (Warnings, Property errors).` : `${v.title(m)} is on ${moment(String(v.fm(m)?.date)).format("ddd D MMM YYYY")}: its record opens on the day. Held early? Change its date.`;
       for (const e of ctx.newEdges) {
         if (e.rel === "TaskFromMeeting" && e.to && locked(e.to)) out.push({ id: e.to, message: msg(e.to) });
         if (e.rel === "Attendance" && locked(e.from) && ["absent", "extra"].includes(String(e.attrs?.status))) out.push({ id: e.from, message: msg(e.from) });
@@ -4107,6 +4414,33 @@ var CONSTRAINTS = {
         if (fm?.rel === "Attendance" && ["absent", "extra"].includes(String(fm.status))) {
           const m = tx.S.resolve(fm.from)?.to;
           if (m && locked(m)) out.push({ id: m, message: msg(m) });
+        }
+      }
+      return out;
+    }
+  },
+  // a property holds its schema type (step 4c). Our own actions are checked on what they write; a note whose
+  // properties cannot be read is never changed, and a value that cannot be read is never written over, except by a
+  // conversion button (opts.convert). Notes edited outside the plugin are shown live (Rules.propertyErrors)
+  "C-property-type": class extends Constraint {
+    check(v, tx) {
+      const out = [], S = tx.S, said = (k, val, t) => `\`${k}\` would be written as ${readAs(val)}, but it must be ${EXPECTED[t] || t}.`;
+      for (const c of tx.changes.values()) {
+        if (c.kind === "create") {
+          for (const [k, t] of S.propTypesFor(c.fm, S.schema.nameOfType(c.fm.type))) if (!typeFits(t, c.fm[k])) out.push({ id: c.id, message: `${v.title(c.id)}: ${said(k, c.fm[k], t)}` });
+          continue;
+        }
+        if (S.broken.has(c.id)) {
+          const b = S.broken.get(c.id);
+          out.push({ id: c.id, message: `${v.title(c.id)} has a property error: its properties can't be read${b.line ? ` (line ${b.line})` : ""}, so it can't be changed. Fix it first (Warnings, Property errors).` });
+          continue;
+        }
+        if (c.kind !== "modify") continue;
+        const pre = S.fm(c.id) || {}, post = tx.post(c.id) || {};
+        for (const [k, t] of S.propTypes(c.id)) {
+          if (JSON.stringify(pre[k]) === JSON.stringify(post[k])) continue;
+          if (!typeFits(t, pre[k]) && !tx.opts.convert) out.push({ id: c.id, message: `${v.title(c.id)} has a property error: \`${k}\` was read as ${readAs(pre[k])} (${shownValue(pre[k])}), so it is not changed. Fix it first (Warnings, Property errors).` });
+          else if (!typeFits(t, post[k])) out.push({ id: c.id, message: `${v.title(c.id)}: ${said(k, post[k], t)}` });
         }
       }
       return out;
@@ -4191,7 +4525,8 @@ var EXPECTATIONS = {
       return !!n && (this.def.objects || []).includes(n);
     }
     fails(v, id) {
-      return (this.P.titleGroups().get(`${v.nameOf(id)}|${norm(v.fm(id)?.title)}`) || []).length > 1;
+      const t = v.fm(id)?.title;
+      return typeof t === "string" && (this.P.titleGroups().get(`${v.nameOf(id)}|${norm(t)}`) || []).length > 1;
     }
     aboutToBreak() {
       return "";
@@ -4266,7 +4601,7 @@ var Rules = class {
     for (const [rule, ids] of Object.entries(this.exceptions)) {
       const r = this.byId(rule);
       if (!r || !(r instanceof Expectation)) continue;
-      const keep = ids.filter((id) => !v.exists(id) || r.applies(v, id) && r.fails(v, id));
+      const keep = ids.filter((id) => !v.exists(id) || v.hasError(id) || r.applies(v, id) && r.fails(v, id));
       if (keep.length !== ids.length) {
         changed = true;
         if (keep.length) this.exceptions[rule] = keep;
@@ -4332,7 +4667,7 @@ var Rules = class {
       if (this.muted(r.id) || r.askInForms) continue;
       const handled = tx.handled.get(r.id) || /* @__PURE__ */ new Set();
       const hits = ctx.objects.filter((id) => {
-        if (!v.exists(id) || handled.has(id) || this.isException(r.id, id) || !r.applies(v, id) || !r.fails(v, id)) return false;
+        if (!v.exists(id) || v.hasError(id) || handled.has(id) || this.isException(r.id, id) || !r.applies(v, id) || !r.fails(v, id)) return false;
         const created = tx.changes.get(id)?.kind === "create";
         if (created && r.askOnCreate === false) return false;
         return created || !(base.exists(id) && r.applies(base, id) && r.fails(base, id));
@@ -4354,14 +4689,22 @@ var Rules = class {
       for (const r of this.expectationsList) {
         if (this.muted(r.id)) continue;
         const ids = [];
-        for (const [id] of this.P.store.files) if (r.applies(v, id) && r.fails(v, id) && !this.isException(r.id, id) && !D.archived(v, id)) ids.push(id);
+        for (const [id] of this.P.store.files) if (!v.hasError(id) && r.applies(v, id) && r.fails(v, id) && !this.isException(r.id, id) && !D.archived(v, id)) ids.push(id);
         out.push({ rule: r.id, label: r.label, ids });
       }
       return out;
     });
   }
   warningsCount() {
-    return this.warnings().reduce((a, s) => a + s.ids.length, 0);
+    return this.warnings().reduce((a, s) => a + s.ids.length, 0) + this.propertyErrors().length;
+  }
+  // ---------- Errors: Constraints found broken in the vault, shown live, never dismissed (step 4c: property errors) ----------
+  propertyErrors() {
+    return this.P.store.memo("propertyErrors", "", () => {
+      const out = [];
+      for (const [id] of this.P.store.files) if (this.P.store.hasError(id)) out.push(id);
+      return out;
+    });
   }
 };
 
@@ -4475,9 +4818,9 @@ var ObjectModel = {
     return this.store.memo("titleGroups", "", () => {
       const r = this.rules.byId("E-unique-title"), names = new Set(r?.def.objects || []), m = /* @__PURE__ */ new Map();
       for (const [id] of this.store.files) {
-        const n = this.store.nameOf(id);
-        if (!names.has(n) || this.archived(id)) continue;
-        const k = `${n}|${norm(this.store.fm(id)?.title)}`;
+        const n = this.store.nameOf(id), t = this.str(id, "title");
+        if (!names.has(n) || this.archived(id) || this.bad(id, "title") || this.store.broken.has(id)) continue;
+        const k = `${n}|${norm(t)}`;
         if (!m.has(k)) m.set(k, []);
         m.get(k).push(id);
       }
@@ -4488,8 +4831,10 @@ var ObjectModel = {
   ofName(name, includeArchived = false) {
     return this.store.memo("of", name + "|" + includeArchived, () => this.store.ofName(name).filter((id) => includeArchived || !this.archived(id))).slice();
   },
+  // by title; a title that cannot be read (a property error) last
   byTitle(ids) {
-    return [...ids].sort((a, b) => this.titleOf(a).localeCompare(this.titleOf(b), void 0, { sensitivity: "base" }));
+    const bad = (x) => this.store.broken.has(x) || this.bad(x, "title") ? 1 : 0;
+    return [...ids].sort((a, b) => bad(a) - bad(b) || this.titleOf(a).localeCompare(this.titleOf(b), void 0, { sensitivity: "base" }));
   },
   containers(names, includeArchived = false) {
     return this.byTitle(names.flatMap((n) => this.ofName(n, includeArchived)));
@@ -4499,8 +4844,9 @@ var ObjectModel = {
     const y = this.you();
     return [...y ? [y] : [], ...this.byTitle(this.ofName("Person", includeArchived).filter((p) => p !== y))];
   },
+  // a scope that cannot be read is neither work nor personal: left out of the work views (a filter)
   isWorkProject(id) {
-    return this.store.fm(id)?.scope !== "personal";
+    return !this.store.broken.has(id) && !this.bad(id, "scope") && this.str(id, "scope") !== "personal";
   },
   areasOf(project) {
     return this.store.targets("ProjectInArea", project);
@@ -4514,8 +4860,17 @@ var ObjectModel = {
   relatedProjectsIn(area) {
     return this.byTitle(this.store.sources("ProjectRelatedTo", area));
   },
+  // newest first; a date that cannot be read last
   meetingsOf(host) {
-    return this.store.memo("meetingsOf", host, () => this.store.sources("MeetingIn", host).sort((a, b) => String(this.store.fm(b)?.date || "").localeCompare(String(this.store.fm(a)?.date || "")))).slice();
+    return this.store.memo("meetingsOf", host, () => this.byDateDesc(this.store.sources("MeetingIn", host))).slice();
+  },
+  byDateDesc(ids) {
+    const d = (x) => this.dateKey(x);
+    return [...ids].sort((a, b) => (d(a) === LAST ? 1 : 0) - (d(b) === LAST ? 1 : 0) || d(b).localeCompare(d(a)));
+  },
+  // a meeting's date as a sort key: '' when not set, LAST when it cannot be read
+  dateKey(m) {
+    return this.store.broken.has(m) ? LAST : textKey(this.store.fm(m)?.date);
   },
   // knowledge of a project or area: the items it is a parent of, and the items related to it (KnowledgeFor)
   knowledgeOf(host) {
@@ -4525,7 +4880,10 @@ var ObjectModel = {
     return this.byTitle(KNOWLEDGE.flatMap((n) => this.ofName(n, includeArchived)));
   },
   attendance(meeting) {
-    return this.store.outEdges("Attendance", meeting).filter((e) => this.store.exists(e.to)).map((e) => ({ person: e.to, status: String(e.attrs?.status || "invited"), via: e.via }));
+    return this.store.outEdges("Attendance", meeting).filter((e) => this.store.exists(e.to)).map((e) => {
+      const s = e.attrs?.status;
+      return { person: e.to, status: typeof s === "string" && s ? s : isBlank(s) ? "invited" : shownValue(s), via: e.via };
+    });
   },
   attended(meeting) {
     return this.attendance(meeting).filter((a) => a.status !== "absent").map((a) => a.person);
@@ -4541,8 +4899,8 @@ var ObjectModel = {
     return this.people(true).filter((p) => out.has(p) && !inv.has(p));
   },
   isMeetingLocked(m) {
-    const d = this.store.fm(m)?.date;
-    return !!d && String(d) > today();
+    const d = this.dateKey(m);
+    return !!d && d > today();
   },
   // ---------- create (forms) ----------
   // v: { title, about, areas[], relatedAreas[], scope, date, time, homes[], related[], attendees[], people[], url, path }
@@ -4593,7 +4951,7 @@ var ObjectModel = {
   },
   pickNextAction(project) {
     const open = this.tasks().filter((t) => this.containersOf(t).includes(project) && !this.isDone(t));
-    const items = [{ label: "(none: worked out from the order)", id: null }, ...this.sortList(open, true).map((t) => ({ label: this.titleOf(t), sub: [this.parentOf(t) ? "\u2191 " + this.titleOf(this.parentOf(t)) : "", this.store.fm(t)?.status || ""].filter(Boolean).join(" \xB7 "), id: t }))];
+    const items = [{ label: "(none: worked out from the order)", id: null }, ...this.sortList(open, true).map((t) => ({ label: this.titleOf(t), sub: [this.parentOf(t) ? "\u2191 " + this.titleOf(this.parentOf(t)) : "", this.str(t, "status") || ""].filter(Boolean).join(" \xB7 "), id: t }))];
     new PickModal(this, items, `Next action of ${this.titleOf(project)}`, (it) => this.setNextAction(project, it.id)).open();
   },
   async writeLeftOff(project, text) {
@@ -4842,6 +5200,58 @@ var ObjectModel = {
       await this.runOrShow(tx);
     }).open();
   },
+  // ---------- property errors (step 4c): what is wrong, and the fixes (Open at line, Copy for help, conversions) ----------
+  // one entry per error: the text after "Property error:", the property (none for broken YAML), its conversion
+  propErrors(id) {
+    const b = this.store.broken.get(id);
+    if (b) return [{ text: `the properties can't be read.${b.line ? ` Line ${b.line}:` : ""} ${b.message}`, prop: null, line: b.line, conv: null }];
+    return this.store.badProps(id).map((x) => ({ text: propErrorText(x.prop, x.type, x.value), prop: x.prop, line: null, conv: conversionFor(x.type, x.value) }));
+  },
+  // the line a property is on (the opening --- is line 1), from the note's text
+  async propLine(id, prop) {
+    const b = this.store.broken.get(id);
+    if (b?.line) return b.line;
+    const f = this.fileOf(id);
+    if (!f || !prop) return 1;
+    const lines = fmPart(await this.app.vault.cachedRead(f)).split("\n"), i = lines.findIndex((l, n) => n > 0 && new RegExp(`^${esc(prop)}\\s*:`).test(l));
+    return i >= 0 ? i + 1 : 1;
+  },
+  // the note in Editing view with the cursor on the line (public: the view's mode in its state, the editor's cursor)
+  async openAtLine(id, prop = null) {
+    const f = this.fileOf(id);
+    if (!f) return;
+    const line = await this.propLine(id, prop), leaf = this.app.workspace.getLeaf(false);
+    await leaf.openFile(f, { state: { mode: "source" }, active: true });
+    const v = leaf.view;
+    if (!(v instanceof import_obsidian6.MarkdownView)) return;
+    const pos = { line: Math.max(0, line - 1), ch: 0 };
+    v.editor.setCursor(pos);
+    v.editor.scrollIntoView({ from: pos, to: pos }, true);
+    v.editor.focus();
+    this.note("open-at-line", { id, prop, line });
+  },
+  // the property block and the errors, for asking someone for help
+  async copyForHelp(id) {
+    const f = this.fileOf(id);
+    if (!f) return;
+    const text = await this.app.vault.cachedRead(f), errs = this.propErrors(id).map((e) => `- Property error: ${e.text}`).join("\n");
+    const block = fmPart(text) || text.split("\n").slice(0, 15).join("\n");
+    await navigator.clipboard.writeText(`Project Notebook: property error in ${f.path}
+${errs}
+
+The properties as written:
+${block}`);
+    new import_obsidian6.Notice("Copied the properties and the error.");
+  },
+  // a conversion button: the one write allowed over a value that cannot be read, because the person clicked it
+  async convertProp(id, prop, value) {
+    const tx = new Tx(this, `Convert ${prop}: ${this.titleOf(id)}`, { convert: true });
+    tx.setProp(id, prop, value);
+    const r = await this.runOrShow(tx);
+    if (!r?.ok) return false;
+    if (prop === "title") await this.refreshViews(id, typeof value === "string" ? value : null);
+    return true;
+  },
   // ---------- Undo / Redo (step 4) ----------
   async undoLast() {
     const e = TxRunner.lastUndoable(this);
@@ -4895,14 +5305,35 @@ var TaskModel = {
   },
   // the title shown everywhere; a note that cannot be found: its title from .trash, else the words of the link
   titleOf(id, text) {
-    if (this.store.exists(id)) {
-      const t = this.store.fm(id)?.title;
-      return t != null && String(t).trim() ? String(t) : id;
-    }
+    if (this.store.exists(id)) return titleText(this.store.fm(id)?.title, id);
     return this.trashTitle(id) || text || id;
   },
   label(id) {
     return this.isYou(id) ? "You" : this.titleOf(id);
+  },
+  // ---------- property values (step 4c): typed readers. A value of the wrong type cannot be read: null, like not set ----------
+  // text-like properties (text, date, datetime, link): a string fits, anything else is not set or cannot be read
+  str(id, k) {
+    const v = this.store.fm(id)?.[k];
+    return typeof v === "string" && v !== "" ? v : null;
+  },
+  num(id, k) {
+    const v = this.store.fm(id)?.[k];
+    return typeof v === "number" && Number.isFinite(v) ? v : null;
+  },
+  bad(id, k) {
+    return this.store.isBad(id, k);
+  },
+  // a value as typed, for showing next to its error
+  shown(id, k) {
+    return shownValue(this.store.fm(id)?.[k]);
+  },
+  hasError(id) {
+    return this.store.hasError(id);
+  },
+  // whether a task is done can be told (its properties can be read and `done` is true or false)
+  doneKnown(id) {
+    return !this.store.broken.has(id) && !this.store.isBad(id, "done");
   },
   you() {
     const y = this.settings.you;
@@ -4918,7 +5349,7 @@ var TaskModel = {
   pageKeyOf(id) {
     const fm = this.store.fm(id);
     if (!fm) return null;
-    if (fm.type === "page" && fm.page) return String(fm.page);
+    if (fm.type === "page" && typeof fm.page === "string" && fm.page) return fm.page;
     if (fm.type === "archive") return "archive";
     return null;
   },
@@ -5013,9 +5444,9 @@ var TaskModel = {
   // a task's place in a list: a subtask's `order` is on the task; a top-level task's is on its link to that project
   // or area (one per parent, TaskIn). An action item with no link of its own has no place (it sorts last)
   orderIn(t, owner) {
-    if (!owner || this.isTask(owner)) return Number(this.store.fm(t)?.order);
+    if (!owner || this.isTask(owner)) return this.num(t, "order") ?? NaN;
     const e = this.store.outEdges("TaskIn", t).find((x) => x.to === owner);
-    return e ? Number(e.attrs?.order) : NaN;
+    return e && typeof e.attrs?.order === "number" ? e.attrs.order : NaN;
   },
   hasOwnLink(t, owner) {
     return !owner || this.isTask(owner) || this.store.outEdges("TaskIn", t).some((x) => x.to === owner);
@@ -5025,7 +5456,7 @@ var TaskModel = {
     else if (tx.linkNotes("TaskIn", t, owner).length) tx.setLinkAttr("TaskIn", t, owner, "order", n);
   },
   sortList(ids, ordered, owner) {
-    const c = (id) => String(this.store.fm(id)?.created || ""), o = (id) => {
+    const c = (id) => textKey(this.store.fm(id)?.created) || LAST, o = (id) => {
       const n = this.orderIn(id, owner);
       return Number.isFinite(n) && n > 0 ? n : 1e9;
     };
@@ -5139,7 +5570,7 @@ var TaskModel = {
   // work views count work projects only: a task whose home is a personal project stays on that project's page
   isWork(id) {
     const hs = this.containersOf(id);
-    return !hs.length || hs.some((h) => this.store.fm(h)?.scope !== "personal");
+    return !hs.length || hs.some((h) => this.isWorkProject(h));
   },
   inList(id, list, host) {
     const y = this.you();
@@ -5179,7 +5610,7 @@ var TaskModel = {
     return this.store.memo("nextAction", project, () => {
       const picked = this.store.target("NextAction", project);
       if (picked && !this.isDone(picked)) return { id: picked, picked: true };
-      const skip = (t) => this.isDone(t) || ["waiting", "blocked"].includes(String(this.store.fm(t)?.status || "")) || !!this.waitLabel(t);
+      const skip = (t) => this.isDone(t) || !this.doneKnown(t) || this.bad(t, "status") || ["waiting", "blocked"].includes(this.str(t, "status") || "") || !!this.waitLabel(t);
       const pick = (list, seen) => {
         for (const t of list) {
           if (seen.has(t) || skip(t)) continue;
@@ -5577,8 +6008,8 @@ var NavPanel = class extends import_obsidian8.ItemView {
     this.P.panels.delete(this);
   }
   node(id) {
-    const P = this.P, n = P.nameOf(id), fm = P.fm(id) || {};
-    return { key: id, id, label: P.isYou(id) ? `${P.titleOf(id)} (You)` : P.titleOf(id), done: n === "Task" && P.isDone(id), sub: n === "Meeting" && fm.date ? shortDate(fm.date) : KNOWLEDGE.includes(n) ? KNOWLEDGE_LABEL[n] : "" };
+    const P = this.P, n = P.nameOf(id);
+    return { key: id, id, label: P.isYou(id) ? `${P.titleOf(id)} (You)` : P.titleOf(id), done: n === "Task" && P.isDone(id), err: P.hasError(id), sub: n === "Meeting" && P.str(id, "date") ? shortDate(P.str(id, "date")) : KNOWLEDGE.includes(n) ? KNOWLEDGE_LABEL[n] : "" };
   }
   group(kind, host, label, n) {
     return { key: `g:${kind}:${host}`, group: kind, host, label, count: n };
@@ -5673,8 +6104,8 @@ var NavPanel = class extends import_obsidian8.ItemView {
       return Object.entries(by).map(([n, ids]) => ({ key: `g:arch:${n}`, group: "archType", ids: P.byTitle(ids), label: n === "Person" ? "People" : cap(TYPE_LABEL[n]) + "s", count: ids.length }));
     }
     if (top === "meetings") {
-      const d = (m) => String(P.fm(m)?.date || ""), now = today(), all = P.ofName("Meeting");
-      const list = [...all.filter((m) => d(m) >= now).sort((a, b) => d(a).localeCompare(d(b))), ...all.filter((m) => d(m) < now).sort((a, b) => d(b).localeCompare(d(a)))];
+      const d = (m) => P.dateKey(m), now = today(), all = P.ofName("Meeting");
+      const list = [...all.filter((m) => d(m) >= now && d(m) !== LAST).sort((a, b) => d(a).localeCompare(d(b))), ...all.filter((m) => d(m) < now).sort((a, b) => d(b).localeCompare(d(a))), ...all.filter((m) => d(m) === LAST)];
       const shown = list.slice(0, MEETINGS_IN_PANEL).map(fn);
       if (list.length > MEETINGS_IN_PANEL) shown.push({ key: "g:more", label: `All ${list.length} meetings\u2026`, id: P.page("meetings"), noKids: true, more: true });
       return shown;
@@ -5763,7 +6194,7 @@ var NavPanel = class extends import_obsidian8.ItemView {
     const curGroup = node.group === "cur";
     const open = curGroup ? !!kids.length && (P.nav.groups[node.kind] === true || P.nav.groups[node.kind] !== false && ctx.autoGroups.has(node.kind)) : !!kids.length && (node.alwaysOpen || P.expanded.get(key) === true);
     const item = parentEl.createDiv({ cls: "pn-nav-item" });
-    const r = item.createDiv({ cls: "pn-nav-row" + (depth === 0 ? " is-top" : "") + (node.done ? " is-done" : "") + (node.current ? " is-current" : "") + (node.more ? " is-more" : "") + (node.empty ? " is-empty-group" : "") + (curGroup ? " is-group" : "") });
+    const r = item.createDiv({ cls: "pn-nav-row" + (depth === 0 ? " is-top" : "") + (node.done ? " is-done" : "") + (node.err ? " pn-bad" : "") + (node.current ? " is-current" : "") + (node.more ? " is-more" : "") + (node.empty ? " is-empty-group" : "") + (curGroup ? " is-group" : "") });
     r.style.setProperty("--pn-depth", String(depth));
     r.dataset.key = key;
     const target = node.id && P.exists(node.id) ? node.id : null;
@@ -5934,7 +6365,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     this.store.build();
     for (const [id] of this.store.files) {
       const t = this.store.fm(id)?.title;
-      if (t != null) this.titles.set(id, String(t));
+      if (typeof t === "string") this.titles.set(id, t);
     }
     this.registerEvent(this.app.metadataCache.on("changed", (f) => this.onChanged(f)));
     this.registerEvent(this.app.vault.on("create", (f) => {
@@ -6050,7 +6481,13 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     if (f) return this.app.workspace.getLeaf(newTab ? "tab" : false).openFile(f);
     return void 0;
   }
+  // a note whose properties cannot be read is not edited (step 4c, rule a): nothing could be shown or saved
   openEdit(id) {
+    const b = this.store.broken.get(id);
+    if (b) {
+      this.choiceNotice(`Can't edit ${this.titleOf(id)}: its properties can't be read${b.line ? ` (line ${b.line})` : ""}. ${b.message}`, [["Open at line", () => this.openAtLine(id)]]);
+      return;
+    }
     const n = this.nameOf(id);
     if (n === "Task") new TaskForm(this, {}, id).open();
     else if (n) new NoteForm(this, n, {}, id).open();
@@ -6203,15 +6640,15 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     this.bump();
     const id = f.basename, fm = this.store.fm(id);
     if (!fm || !this.nameOf(id)) return;
-    if (fm.title != null) {
-      const t = String(fm.title), old = this.titles.get(id);
+    if (typeof fm.title === "string" && !this.bad(id, "aliases")) {
+      const t = fm.title, old = this.titles.get(id);
       this.titles.set(id, t);
       if (old !== void 0 && old !== t && t.trim()) {
         if (this.ownWrite(f.path)) this.refreshViews(id, t);
         else await this.afterOutsideTitle(id, old, t);
       }
-    }
-    if (fm.type === "task" && !this.ownWrite(f.path) && this.isLocal(f.path)) {
+    } else if (this.bad(id, "title")) void this.refreshViews(id, null);
+    if (fm.type === "task" && !this.ownWrite(f.path) && this.isLocal(f.path) && this.doneKnown(id) && !this.bad(id, "done_date") && !this.bad(id, "status")) {
       const done = fm.done === true, needs = done ? !fm.done_date : !!fm.done_date || fm.status === "cancelled";
       if (needs) {
         const tx = new Tx(this, `Done: ${this.titleOf(id)}`, { raw: true });
@@ -6326,7 +6763,7 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
     this.note("setup", { first, pages: tx.changes.size, areas: made.length });
     await this.ensurePanel(true);
     await this.openId(this.page("home"));
-    const what = [...tx.changes.values()].map((c) => c.kind === "create" ? c.fm?.title || c.id : null).filter(Boolean);
+    const what = [...tx.changes.values()].map((c) => c.kind === "create" ? typeof c.fm.title === "string" ? c.fm.title : c.id : null).filter(Boolean);
     new import_obsidian9.Notice(first ? `Set up. You = ${name}. Start with \u201C+ New\u201D in the Navigator.` : what.length ? `Made: ${what.join(", ")}.` : "Everything was already there.", 8e3);
     return true;
   }
@@ -6690,9 +7127,9 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
   // ---------- Reading view: bare links show the title; the heading that repeats the title hidden; "+ Add progress note" under Log ----------
   postProcess(el, ctx) {
     for (const a of el.querySelectorAll("a.internal-link[data-href]")) this.titleLink(a);
-    const id = ctx.sourcePath.split("/").pop().replace(/\.md$/, ""), t = this.fm(id)?.title;
+    const id = ctx.sourcePath.split("/").pop().replace(/\.md$/, ""), t = this.str(id, "title");
     if (t != null) {
-      for (const h of el.querySelectorAll("h1")) if (h.textContent.trim() === String(t).trim()) h.addClass("pn-title-h1");
+      for (const h of el.querySelectorAll("h1")) if (h.textContent.trim() === t.trim()) h.addClass("pn-title-h1");
     }
     if (!this.isTask(id)) return;
     const lh = [...el.querySelectorAll("h2")].find((h) => h.textContent.trim() === "Log");
@@ -6728,9 +7165,9 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
           for (const m of line.text.matchAll(/\[\[([^\]|#\n]+)(#[^\]|\n]*)?\|([^\]\n]+)\]\]/g)) {
             const s0 = line.from + m.index, e0 = s0 + m[0].length;
             if (e0 < fb || s0 > tb) continue;
-            const id = m[1].split("/").pop(), fm = this.fm(id);
-            if (!fm || fm.title == null) continue;
-            const title = String(fm.title), words = m[3], al = arr(fm.aliases).map(String);
+            const id = m[1].split("/").pop(), fm = this.fm(id), title = this.str(id, "title");
+            if (title == null || this.bad(id, "aliases")) continue;
+            const words = m[3], al = arr(fm.aliases).map(String);
             if (words === title || !al.includes(words) || title.includes("]]")) continue;
             const ws = s0 + m[0].lastIndexOf("|" + words + "]]") + 1;
             fixes.push({ from: ws, to: ws + words.length, insert: title });

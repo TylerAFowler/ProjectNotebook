@@ -257,7 +257,16 @@ abstract class FormBase extends Modal {
   P: PN; sugs: ListSuggest[]; added: string[]; confirmed: boolean; draws: Record<string, () => void>;
   declare v: FormV; declare start: FormV; declare asking: boolean; declare titleInput: HTMLInputElement;
   declare err: HTMLElement; declare addedEl: HTMLElement; declare arch: boolean; declare busy: boolean; declare reset: () => void;
+  // form fields whose property cannot be read (step 4c): shown as typed and read-only, never written (TODO 69)
+  badKeys = new Set<string>();
   constructor(P: PN) { super(P.app); this.P = P; this.sugs = []; this.added = []; this.confirmed = false; this.draws = {}; }
+  // the value of a text-like property for a form, as typed when it cannot be read (and the field marked read-only)
+  propText(id: string, prop: string, key: string = prop): string { if (this.P.bad(id, prop)) { this.badKeys.add(key); return this.P.shown(id, prop); } return this.P.str(id, prop) || ''; }
+  markBad(el: HTMLInputElement | HTMLSelectElement, key: string) {
+    if (!this.badKeys.has(key)) return;
+    el.disabled = true; el.addClass('pn-badinput');
+    el.insertAdjacentElement('afterend', createDiv({ cls: 'pn-badval pn-badnote', text: "This value can't be read. Fix it from the note's bar or in the YAML." }));
+  }
   abstract submit(another: boolean): Promise<void>;
   key(o: FormV) { return JSON.stringify(o, (k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) && ((x as PersonRef).id || (x as PersonRef).name)) ? ((x as PersonRef).id ? 'i:' + (x as PersonRef).id : 'n:' + (x as PersonRef).name) : x); }
   dirty() { return this.key(this.v) !== this.key(this.start); }
@@ -269,7 +278,7 @@ abstract class FormBase extends Modal {
     ask(this.P, 'Discard what you typed?', null, [['discard', 'Discard', { warning: true }], ['keep', 'Keep editing', { cancel: true }]]).then(a => { this.asking = false; if (a === 'discard') { this.confirmed = true; super.close(); } else setTimeout(() => this.titleInput?.focus(), 0); });
   }
   field(label: string, parentEl = this.contentEl) { const w = parentEl.createDiv({ cls: 'pn-field' }); w.createEl('label', { text: label }); return w; }
-  text(wrap: HTMLElement, key: TextKey, placeholder: string) { const i = wrap.createEl('input', { type: 'text', attr: { placeholder: placeholder || '' } }); i.value = this.v[key] ?? ''; i.oninput = () => { this.v[key] = i.value; this.err?.setText(''); }; this.draws[key] = () => { i.value = this.v[key] ?? ''; }; return i; }
+  text(wrap: HTMLElement, key: TextKey, placeholder: string) { const i = wrap.createEl('input', { type: 'text', attr: { placeholder: placeholder || '' } }); i.value = this.v[key] ?? ''; i.oninput = () => { this.v[key] = i.value; this.err?.setText(''); }; this.draws[key] = () => { i.value = this.v[key] ?? ''; }; this.markBad(i, key); return i; }
   label(r: PersonRef) { const P = this.P; return r.id ? (P.isYou(r.id) ? 'You' : P.titleOf(r.id)) : r.name ? `${r.name} (new)` : '?'; }
   // one-link field; `inherited` = what an empty field takes from elsewhere, shown as "X (from …)"
   single(wrap: HTMLElement, key: 'meeting', itemsFn: () => PickItem[], placeholder: string, inherited: (() => string) | null, onSet?: () => void) {
@@ -336,8 +345,8 @@ export class TaskForm extends FormBase {
   initial(): FormV {
     const P = this.P, ex = this.existing;
     if (ex) {
-      const fm = P.fm(ex);
-      return { title: P.titleOf(ex), homes: P.store.targets('TaskIn', ex), meeting: P.store.target('TaskFromMeeting', ex), owners: P.ownersOf(ex).map(id => ({ id })), notify: P.notifyOf(ex).map(id => ({ id })), related: P.store.targets('RelatedTo', ex), due: fm.due ? String(fm.due) : '', status: fm.done === true ? (fm.status === 'cancelled' ? 'cancelled' : 'done') : (fm.status || 'open') as string, target: fm.target != null ? String(fm.target) : '', priority: (fm.priority || '') as string, branch: fm.branch != null ? String(fm.branch) : '', needed: '' };
+      const status = !P.doneKnown(ex) || P.bad(ex, 'status') ? (this.badKeys.add('status'), P.bad(ex, 'status') ? P.shown(ex, 'status') : `done: ${P.shown(ex, 'done')}`) : P.isDone(ex) ? (P.str(ex, 'status') === 'cancelled' ? 'cancelled' : 'done') : P.str(ex, 'status') || 'open';
+      return { title: this.propText(ex, 'title'), homes: P.store.targets('TaskIn', ex), meeting: P.store.target('TaskFromMeeting', ex), owners: P.ownersOf(ex).map(id => ({ id })), notify: P.notifyOf(ex).map(id => ({ id })), related: P.store.targets('RelatedTo', ex), due: this.propText(ex, 'due'), status, target: this.propText(ex, 'target'), priority: this.propText(ex, 'priority'), branch: this.propText(ex, 'branch'), needed: '' };
     }
     const c = this.ctx, y = P.you();
     // a subtask starts with no owner (its parent's owners are offered as chips); a top-level task with You
@@ -360,16 +369,18 @@ export class TaskForm extends FormBase {
       const inh = hw.createDiv({ cls: 'pn-sub' }); this.draws.inh = () => { const mh = !v.homes!.length && v.meeting ? P.ownParentsOf(v.meeting) : []; inh.setText(mh.length ? `Uses the meeting's: ${mh.map(h => P.titleOf(h)).join(', ')}` : !v.homes!.length ? 'None: listed in Warnings' : ''); }; this.draws.inh();
     }
     const r1 = c.createDiv({ cls: 'pn-pair' });
-    this.single(this.field('Meeting', r1), 'meeting', () => P.ofName('Meeting', !!this.arch).sort((a, b) => String(P.fm(b).date || '').localeCompare(String(P.fm(a).date || ''))).map(id => ({ label: `${P.titleOf(id)}`, title: P.titleOf(id), id, sub: fmtDate(P.fm(id).date) })), 'None', null, () => this.draws.inh?.());
+    this.single(this.field('Meeting', r1), 'meeting', () => P.byDateDesc(P.ofName('Meeting', !!this.arch)).map(id => ({ label: `${P.titleOf(id)}`, title: P.titleOf(id), id, sub: P.bad(id, 'date') ? `⚠ ${P.shown(id, 'date')}` : fmtDate(P.str(id, 'date')) })), 'None', null, () => this.draws.inh?.());
     const r2 = c.createDiv({ cls: 'pn-pair' });
     const dw = this.field('Due', r2), drow = dw.createDiv({ cls: 'pn-daterow' });
     const di = drow.createEl('input', { type: 'text', attr: { placeholder: 'fri, next week, 12/4, in 3 days' } }); di.value = v.due!;
     const cal = drow.createEl('input', { type: 'date', attr: { tabindex: '-1' } }); const dshown = dw.createDiv({ cls: 'pn-date-shown' });
-    const checkDue = () => { const r = parseDue(di.value); if (r.empty) { v.due = ''; dshown.setText(''); return true; } if (r.bad) { dshown.setText(`"${di.value}" is not a date I know`); dshown.addClass('is-bad'); return false; } dshown.removeClass('is-bad'); v.due = r.d.format('YYYY-MM-DD'); dshown.setText('→ ' + r.d.format('ddd D MMM YYYY') + (r.d.isBefore(moment(), 'day') ? ' (in the past)' : '')); return true; };
+    this.markBad(di, 'due'); if (this.badKeys.has('due')) cal.disabled = true;
+    const checkDue = () => { if (this.badKeys.has('due')) return true; const r = parseDue(di.value); if (r.empty) { v.due = ''; dshown.setText(''); return true; } if (r.bad) { dshown.setText(`"${di.value}" is not a date I know`); dshown.addClass('is-bad'); return false; } dshown.removeClass('is-bad'); v.due = r.d.format('YYYY-MM-DD'); dshown.setText('→ ' + r.d.format('ddd D MMM YYYY') + (r.d.isBefore(moment(), 'day') ? ' (in the past)' : '')); return true; };
     di.oninput = checkDue; cal.onchange = () => { di.value = cal.value; checkDue(); }; checkDue(); this.start.due = v.due; this.checkDue = checkDue;
     const sel = this.field('Status', r2).createEl('select', { cls: 'dropdown' });
     for (const s of ['open', ...P.settings.statuses.filter(x => x !== 'cancelled'), 'done', 'cancelled']) sel.createEl('option', { text: s, value: s });
-    sel.value = v.status!; sel.onchange = () => { v.status = sel.value; };
+    if (this.badKeys.has('status')) sel.createEl('option', { text: `⚠ ${v.status!}`, value: v.status! });
+    sel.value = v.status!; sel.onchange = () => { v.status = sel.value; }; this.markBad(sel, 'status');
     // a subtask has at most one owner; its parent's owners are offered as chips to pick from
     const ow = this.chips(parent ? 'Owner' : 'Owners', 'owners', this.personItems(), { people: true, one: !!parent });
     if (parent && !ex) {
@@ -383,7 +394,7 @@ export class TaskForm extends FormBase {
     if (!parent) this.chips('Related to (other projects and areas)', 'related', this.containerItems(['Project', 'Area']), { placeholder: 'Type a project or area' });
     const r3 = c.createDiv({ cls: 'pn-pair' });
     this.text(this.field('Estimated completion', r3), 'target', 'FY2027 Q3 or a date');
-    const prs = this.field('Priority', r3).createEl('select', { cls: 'dropdown' }); for (const x of PRIORITIES) prs.createEl('option', { text: x || '—', value: x }); prs.value = v.priority!; prs.onchange = () => { v.priority = prs.value; };
+    const prs = this.field('Priority', r3).createEl('select', { cls: 'dropdown' }); for (const x of PRIORITIES) prs.createEl('option', { text: x || '—', value: x }); if (this.badKeys.has('priority')) prs.createEl('option', { text: `⚠ ${v.priority!}`, value: v.priority! }); prs.value = v.priority!; prs.onchange = () => { v.priority = prs.value; }; this.markBad(prs, 'priority');
     this.text(this.field('Git branch', r3), 'branch', '');
     let nta: HTMLTextAreaElement | null = null; if (!ex) { nta = this.field("What's needed").createEl('textarea', { attr: { rows: 2, placeholder: 'Optional. Enter for a new line.' } }); nta.oninput = () => { v.needed = nta!.value; }; }
     this.footer(!ex);
@@ -422,10 +433,10 @@ export class NoteForm extends FormBase {
   initial() {
     const P = this.P, ex = this.existing, c = this.ctx, n = this.name, y = P.you();
     if (ex) {
-      const fm = P.fm(ex), v: FormV = { title: P.titleOf(ex) };
+      const v: FormV = { title: this.propText(ex, 'title') };
       for (const f of FORM_FIELDS[n]) {
-        if (['role', 'org', 'email', 'phone', 'time', 'frequency', 'url', 'path', 'scope', 'started'].includes(f)) v[f as TextKey | 'scope'] = fm[f] != null ? String(fm[f]) : '';
-        if (f === 'date') v.when = fm.date ? String(fm.date) : '';
+        if (['role', 'org', 'email', 'phone', 'time', 'frequency', 'url', 'path', 'scope', 'started'].includes(f)) v[f as TextKey | 'scope'] = this.propText(ex, f);
+        if (f === 'date') v.when = this.propText(ex, 'date', 'when');
         if (f === 'areas') v.areas = P.areasOf(ex); if (f === 'relatedAreas') v.relatedAreas = P.relatedAreasOf(ex); if (f === 'people') v.people = P.store.targets('ProjectPerson', ex).map(id => ({ id }));
         if (f === 'homes') v.homes = P.ownParentsOf(ex); if (f === 'attendees') v.attendees = P.attendance(ex).map(a => ({ id: a.person }));
         if (f === 'related') v.related = P.store.targets(n === 'Meeting' ? 'RelatedTo' : 'KnowledgeFor', ex);
@@ -454,14 +465,15 @@ export class NoteForm extends FormBase {
     if (F.includes('path')) this.text(this.field('File or folder path'), 'path', 'C:\\… or \\\\server\\share\\…');
     if (F.includes('areas')) this.chips('Areas', 'areas', this.containerItems(['Area']), { placeholder: 'Type an area', archBox: true });
     if (F.includes('relatedAreas')) this.chips('Related areas', 'relatedAreas', this.containerItems(['Area']), { placeholder: 'Type an area' });
-    if (F.includes('scope')) { const r = c.createDiv({ cls: 'pn-pair' }); const s = this.field('Scope', r).createEl('select', { cls: 'dropdown' }); for (const x of ['work', 'personal']) s.createEl('option', { text: x, value: x }); s.value = v.scope!; s.onchange = () => { v.scope = s.value; }; if (ex) this.text(this.field('Started (date)', r), 'started', 'YYYY-MM-DD; empty = when it was made'); }
+    if (F.includes('scope')) { const r = c.createDiv({ cls: 'pn-pair' }); const s = this.field('Scope', r).createEl('select', { cls: 'dropdown' }); for (const x of ['work', 'personal']) s.createEl('option', { text: x, value: x }); if (this.badKeys.has('scope')) s.createEl('option', { text: `⚠ ${v.scope!}`, value: v.scope! }); s.value = v.scope!; s.onchange = () => { v.scope = s.value; }; this.markBad(s, 'scope'); if (ex) this.text(this.field('Started (date)', r), 'started', 'YYYY-MM-DD; empty = when it was made'); }
     if (F.includes('people')) this.chips('Involved people', 'people', this.personItems(), { people: true });
     if (F.includes('date')) {
       const r1 = c.createDiv({ cls: 'pn-pair' });
       const ww = this.field('Date', r1), row = ww.createDiv({ cls: 'pn-daterow' });
       const wi = row.createEl('input', { type: 'text', attr: { placeholder: 'today, fri, next week, 12/4, yesterday' } }); wi.value = v.when!;
       const cal = row.createEl('input', { type: 'date', attr: { tabindex: '-1' } }); const shown = ww.createDiv({ cls: 'pn-date-shown' });
-      this.drawWhen = () => { const r = parseWhen(wi.value); if (r.bad) { shown.setText(`"${wi.value}" is not a date I know`); shown.addClass('is-bad'); return null; } shown.removeClass('is-bad'); shown.setText('→ ' + r.d!.format('ddd D MMM YYYY')); return r.d!; };
+      this.markBad(wi, 'when'); if (this.badKeys.has('when')) cal.disabled = true;
+      this.drawWhen = () => { if (this.badKeys.has('when')) { shown.setText(''); return null; } const r = parseWhen(wi.value); if (r.bad) { shown.setText(`"${wi.value}" is not a date I know`); shown.addClass('is-bad'); return null; } shown.removeClass('is-bad'); shown.setText('→ ' + r.d!.format('ddd D MMM YYYY')); return r.d!; };
       wi.oninput = () => { v.when = wi.value; this.drawWhen(); }; cal.onchange = () => { wi.value = cal.value; v.when = cal.value; this.drawWhen(); }; this.drawWhen();
       this.text(this.field('Time', r1), 'time', '10:00 (optional)');
     }
@@ -479,11 +491,12 @@ export class NoteForm extends FormBase {
     if (this.busy) return;
     const P = this.P, v = this.v, n = this.name;
     if (!v.title.trim()) { this.err.setText(n === 'Person' || n === 'Area' ? 'A name is needed.' : 'A title is needed.'); this.titleInput.focus(); return; }
-    let date = null; if ((FORM_FIELDS[n] as readonly string[]).includes('date')) { date = this.drawWhen(); if (!date) { this.err.setText('The date is not a date I know.'); return; } }
-    if (v.started && !moment(v.started, 'YYYY-MM-DD', true).isValid()) { this.err.setText('Started: write the date as YYYY-MM-DD.'); return; }
+    let date = null; if ((FORM_FIELDS[n] as readonly string[]).includes('date') && !this.badKeys.has('when')) { date = this.drawWhen(); if (!date) { this.err.setText('The date is not a date I know.'); return; } }
+    if (v.started && !this.badKeys.has('started') && !moment(v.started, 'YYYY-MM-DD', true).isValid()) { this.err.setText('Started: write the date as YYYY-MM-DD.'); return; }
     this.busy = true;
     try {
-      const vals = { ...v, title: v.title.trim() }; if (date) { vals.date = date.format('YYYY-MM-DD'); delete vals.when; }
+      // a date that cannot be read stays as it is (read-only field): compared unchanged, never written
+      const vals = { ...v, title: v.title.trim() }; if (date) { vals.date = date.format('YYYY-MM-DD'); delete vals.when; } else if ('when' in vals) { vals.date = vals.when; delete vals.when; }
       if (this.existing) {
         const start = { ...this.start }; if ('when' in start) { start.date = start.when; delete start.when; }
         const ok = n === 'Project' ? await P.saveProjectEdit(this.existing, vals, start) : await P.saveSimpleEdit(this.existing, vals, start);

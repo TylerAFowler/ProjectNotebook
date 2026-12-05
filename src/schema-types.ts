@@ -27,15 +27,16 @@ export type LinkNoteRelName =
 export type RuleId =
   | 'C-archived-read-only' | 'C-area-top-level' | 'C-composition-one-whole' | 'C-has-title'
   | 'C-how-many' | 'C-link-ends-exist' | 'C-meeting-record-locked' | 'C-next-action-in-project'
-  | 'C-no-cycles' | 'C-one-type-per-property' | 'C-project-not-in-project' | 'C-subtask-no-home'
-  | 'C-subtask-one-owner' | 'C-target-type' | 'C-unique-id' | 'C-you-not-deleted' | 'E-issue-has-home'
-  | 'E-knowledge-has-home' | 'E-meeting-has-home' | 'E-project-in-area' | 'E-requirement-has-home'
-  | 'E-series-has-home' | 'E-task-has-home' | 'E-task-has-owner' | 'E-unique-title';
+  | 'C-no-cycles' | 'C-one-type-per-property' | 'C-project-not-in-project' | 'C-property-type'
+  | 'C-subtask-no-home' | 'C-subtask-one-owner' | 'C-target-type' | 'C-unique-id' | 'C-you-not-deleted'
+  | 'E-issue-has-home' | 'E-knowledge-has-home' | 'E-meeting-has-home' | 'E-project-in-area'
+  | 'E-requirement-has-home' | 'E-series-has-home' | 'E-task-has-home' | 'E-task-has-owner'
+  | 'E-unique-title';
 export type ConstraintId =
   | 'C-archived-read-only' | 'C-area-top-level' | 'C-composition-one-whole' | 'C-has-title'
   | 'C-how-many' | 'C-link-ends-exist' | 'C-meeting-record-locked' | 'C-next-action-in-project'
-  | 'C-no-cycles' | 'C-one-type-per-property' | 'C-project-not-in-project' | 'C-subtask-no-home'
-  | 'C-subtask-one-owner' | 'C-target-type' | 'C-unique-id' | 'C-you-not-deleted';
+  | 'C-no-cycles' | 'C-one-type-per-property' | 'C-project-not-in-project' | 'C-property-type'
+  | 'C-subtask-no-home' | 'C-subtask-one-owner' | 'C-target-type' | 'C-unique-id' | 'C-you-not-deleted';
 export type ExpectationId =
   | 'E-issue-has-home' | 'E-knowledge-has-home' | 'E-meeting-has-home' | 'E-project-in-area'
   | 'E-requirement-has-home' | 'E-series-has-home' | 'E-task-has-home' | 'E-task-has-owner'

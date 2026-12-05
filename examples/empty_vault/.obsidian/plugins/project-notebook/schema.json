@@ -1760,6 +1760,30 @@
    "relationships": [],
    "exclusive": []
   },
+  "C-property-type": {
+   "type": "Constraint",
+   "objects": [
+    "Area",
+    "Email",
+    "EmailChain",
+    "ExternalProject",
+    "FilePath",
+    "Issue",
+    "Meeting",
+    "Note",
+    "Person",
+    "Project",
+    "RecurringMeeting",
+    "Requirement",
+    "Runbook",
+    "Snapshot",
+    "Task",
+    "WebLink",
+    "WriteUp"
+   ],
+   "relationships": [],
+   "exclusive": []
+  },
   "C-subtask-no-home": {
    "type": "Constraint",
    "objects": [],

@@ -100,7 +100,7 @@ class ProjectNotebook extends Plugin implements Host {
   async start() {
     const t0 = performance.now();
     this.store.build();
-    for (const [id] of this.store.files) { const t = this.store.fm(id)?.title; if (t != null) this.titles.set(id, String(t)); }
+    for (const [id] of this.store.files) { const t = this.store.fm(id)?.title; if (typeof t === 'string') this.titles.set(id, t); }
     // listen before the first await: Obsidian may still be re-reading notes changed while it was closed, and the
     // store was just built from its saved index
     this.registerEvent(this.app.metadataCache.on('changed', f => this.onChanged(f)));
@@ -162,7 +162,11 @@ class ProjectNotebook extends Plugin implements Host {
   ownWrite(path: string) { const own = this.ownWrites.get(path); return !!own && Date.now() - own < 4000; }
   mainFile() { return (this.app.workspace.getMostRecentLeaf()?.view as MaybeFileView | undefined)?.file || null; }
   openId(id: string | null | undefined, newTab = false) { const f = this.fileOf(id); if (f) return this.app.workspace.getLeaf(newTab ? 'tab' : false).openFile(f); return undefined; }
-  openEdit(id: string) { const n = this.nameOf(id); if (n === 'Task') new TaskForm(this, {}, id).open(); else if (n) new NoteForm(this, n as FormName, {}, id).open(); }
+  // a note whose properties cannot be read is not edited (step 4c, rule a): nothing could be shown or saved
+  openEdit(id: string) {
+    const b = this.store.broken.get(id); if (b) { this.choiceNotice(`Can't edit ${this.titleOf(id)}: its properties can't be read${b.line ? ` (line ${b.line})` : ''}. ${b.message}`, [['Open at line', () => this.openAtLine(id)]]); return; }
+    const n = this.nameOf(id); if (n === 'Task') new TaskForm(this, {}, id).open(); else if (n) new NoteForm(this, n as FormName, {}, id).open();
+  }
   openNewForm(name: string, ctx: NewContext = {}) { if (name === 'Task') new TaskForm(this, ctx).open(); else new NoteForm(this, name as FormName, ctx).open(); }
   openSetup() { new SetupModal(this).open(); }
   awaitIndexed(path: string) { return new Promise<boolean>(res => { const l = this.waiters.get(path) || []; l.push(res); this.waiters.set(path, l); }); }
@@ -236,13 +240,14 @@ class ProjectNotebook extends Plugin implements Host {
     this.bump();
     const id = f.basename, fm = this.store.fm(id);
     if (!fm || !this.nameOf(id)) return;
-    // a title changed: by us (the tab follows) or outside our forms (aliases and heading follow)
-    if (fm.title != null) {
-      const t = String(fm.title), old = this.titles.get(id); this.titles.set(id, t);
+    // a title changed: by us (the tab follows) or outside our forms (aliases and heading follow). A title or aliases
+    // that cannot be read are not acted on: the last readable title is kept, so fixing them carries the change through
+    if (typeof fm.title === 'string' && !this.bad(id, 'aliases')) {
+      const t = fm.title, old = this.titles.get(id); this.titles.set(id, t);
       if (old !== undefined && old !== t && t.trim()) { if (this.ownWrite(f.path)) this.refreshViews(id, t); else await this.afterOutsideTitle(id, old, t); }
-    }
-    // done ticked outside our controls (the properties pane): the date follows
-    if (fm.type === 'task' && !this.ownWrite(f.path) && this.isLocal(f.path)) {
+    } else if (this.bad(id, 'title')) void this.refreshViews(id, null);
+    // done ticked outside our controls (the properties pane): the date follows, unless a value it needs cannot be read
+    if (fm.type === 'task' && !this.ownWrite(f.path) && this.isLocal(f.path) && this.doneKnown(id) && !this.bad(id, 'done_date') && !this.bad(id, 'status')) {
       const done = fm.done === true, needs = done ? !fm.done_date : !!fm.done_date || fm.status === 'cancelled';
       if (needs) { const tx = new Tx(this, `Done: ${this.titleOf(id)}`, { raw: true }); this.stampDone(tx, id, done, false); await this.runOrShow(tx); }
     }
@@ -291,7 +296,7 @@ class ProjectNotebook extends Plugin implements Host {
     this.note('setup', { first, pages: tx.changes.size, areas: made.length });
     await this.ensurePanel(true);
     await this.openId(this.page('home'));
-    const what = [...tx.changes.values()].map(c => c.kind === 'create' ? (c.fm?.title || c.id) : null).filter(Boolean);
+    const what = [...tx.changes.values()].map(c => c.kind === 'create' ? (typeof c.fm.title === 'string' ? c.fm.title : c.id) : null).filter(Boolean);
     new Notice(first ? `Set up. You = ${name}. Start with “+ New” in the Navigator.` : (what.length ? `Made: ${what.join(', ')}.` : 'Everything was already there.'), 8000);
     return true;
   }
@@ -457,8 +462,8 @@ class ProjectNotebook extends Plugin implements Host {
   // ---------- Reading view: bare links show the title; the heading that repeats the title hidden; "+ Add progress note" under Log ----------
   postProcess(el: HTMLElement, ctx: MarkdownPostProcessorContext) {
     for (const a of el.querySelectorAll<HTMLElement>('a.internal-link[data-href]')) this.titleLink(a);
-    const id = ctx.sourcePath.split('/').pop()!.replace(/\.md$/, ''), t = this.fm(id)?.title;
-    if (t != null) for (const h of el.querySelectorAll('h1')) if (h.textContent!.trim() === String(t).trim()) h.addClass('pn-title-h1');
+    const id = ctx.sourcePath.split('/').pop()!.replace(/\.md$/, ''), t = this.str(id, 'title');
+    if (t != null) for (const h of el.querySelectorAll('h1')) if (h.textContent!.trim() === t.trim()) h.addClass('pn-title-h1');
     if (!this.isTask(id)) return;
     const lh = [...el.querySelectorAll('h2')].find(h => h.textContent!.trim() === 'Log');
     if (lh && !el.querySelector('.pn-addlog')) { const b = createEl('button', { cls: 'pn-addlog', text: '+ Add progress note' }); b.onclick = e => { e.preventDefault(); new LogModal(this, id).open(); }; lh.insertAdjacentElement('afterend', b); }
@@ -484,8 +489,8 @@ class ProjectNotebook extends Plugin implements Host {
           const line = u.state.doc.lineAt(Math.min(fb, u.state.doc.length));
           for (const m of line.text.matchAll(/\[\[([^\]|#\n]+)(#[^\]|\n]*)?\|([^\]\n]+)\]\]/g)) {
             const s0 = line.from + m.index, e0 = s0 + m[0].length; if (e0 < fb || s0 > tb) continue;
-            const id = m[1]!.split('/').pop()!, fm = this.fm(id); if (!fm || fm.title == null) continue;
-            const title = String(fm.title), words = m[3]!, al = arr(fm.aliases).map(String);
+            const id = m[1]!.split('/').pop()!, fm = this.fm(id), title = this.str(id, 'title'); if (title == null || this.bad(id, 'aliases')) continue;
+            const words = m[3]!, al = arr(fm.aliases).map(String);
             if (words === title || !al.includes(words) || title.includes(']]')) continue;
             const ws = s0 + m[0].lastIndexOf('|' + words + ']]') + 1; fixes.push({ from: ws, to: ws + words.length, insert: title });
           }

@@ -3,8 +3,8 @@
 // knowledge, related work. Each action is one transaction; questions are asked before it runs and gathered (merged by
 // count) when one action touches many objects. Methods are mixed into the plugin.
 // =====================================================================================================
-import { Notice, TFile } from 'obsidian';
-import { arr, norm, HANGING, KNOWLEDGE, TYPE_LABEL, today, esc, plural } from './00-head';
+import { Notice, TFile, MarkdownView } from 'obsidian';
+import { arr, norm, HANGING, KNOWLEDGE, TYPE_LABEL, today, esc, plural, textKey, isBlank, shownValue, LAST, fmPart, conversionFor, propErrorText } from './00-head';
 import { Tx, TxRunner } from './20-tx';
 import { ask, ArchiveDialog, PickModal, MultiPickModal } from './70-forms';
 import type { FormV, PersonRef } from './70-forms';
@@ -70,26 +70,32 @@ export const ObjectModel = {
   titleGroups(): Map<string, string[]> {
     return this.store.memo('titleGroups', '', () => {
       const r = this.rules.byId('E-unique-title'), names = new Set(r?.def.objects || []), m = new Map<string, string[]>();
-      for (const [id] of this.store.files) { const n = this.store.nameOf(id); if (!names.has(n as string) || this.archived(id)) continue; const k = `${n}|${norm(this.store.fm(id)?.title)}`; if (!m.has(k)) m.set(k, []); m.get(k)!.push(id); }
+      for (const [id] of this.store.files) { const n = this.store.nameOf(id), t = this.str(id, 'title'); if (!names.has(n as string) || this.archived(id) || this.bad(id, 'title') || this.store.broken.has(id)) continue; const k = `${n}|${norm(t)}`; if (!m.has(k)) m.set(k, []); m.get(k)!.push(id); }
       return m;
     });
   },
   // ---------- lists of objects ----------
   ofName(name: string, includeArchived = false): string[] { return this.store.memo('of', name + '|' + includeArchived, () => this.store.ofName(name).filter(id => includeArchived || !this.archived(id))).slice(); },
-  byTitle(ids: Iterable<string>) { return [...ids].sort((a, b) => this.titleOf(a).localeCompare(this.titleOf(b), undefined, { sensitivity: 'base' })); },
+  // by title; a title that cannot be read (a property error) last
+  byTitle(ids: Iterable<string>) { const bad = (x: string) => this.store.broken.has(x) || this.bad(x, 'title') ? 1 : 0; return [...ids].sort((a, b) => bad(a) - bad(b) || this.titleOf(a).localeCompare(this.titleOf(b), undefined, { sensitivity: 'base' })); },
   containers(names: string[], includeArchived = false) { return this.byTitle(names.flatMap(n => this.ofName(n, includeArchived))); },
   // You first; archived people (archived replaces inactive) only when asked
   people(includeArchived = false): string[] { const y = this.you(); return [...(y ? [y] : []), ...this.byTitle(this.ofName('Person', includeArchived).filter(p => p !== y))]; },
-  isWorkProject(id: string) { return this.store.fm(id)?.scope !== 'personal'; },
+  // a scope that cannot be read is neither work nor personal: left out of the work views (a filter)
+  isWorkProject(id: string) { return !this.store.broken.has(id) && !this.bad(id, 'scope') && this.str(id, 'scope') !== 'personal'; },
   areasOf(project: string) { return this.store.targets('ProjectInArea', project); },
   relatedAreasOf(project: string) { return this.store.targets('ProjectRelatedTo', project); },
   projectsIn(area: string, includeArchived = false) { return this.byTitle(this.store.sources('ProjectInArea', area).filter(p => includeArchived || !this.archived(p))); },
   relatedProjectsIn(area: string) { return this.byTitle(this.store.sources('ProjectRelatedTo', area)); },
-  meetingsOf(host: string): string[] { return this.store.memo('meetingsOf', host, () => this.store.sources('MeetingIn', host).sort((a, b) => String(this.store.fm(b)?.date || '').localeCompare(String(this.store.fm(a)?.date || '')))).slice(); },
+  // newest first; a date that cannot be read last
+  meetingsOf(host: string): string[] { return this.store.memo('meetingsOf', host, () => this.byDateDesc(this.store.sources('MeetingIn', host))).slice(); },
+  byDateDesc(ids: string[]) { const d = (x: string) => this.dateKey(x); return [...ids].sort((a, b) => (d(a) === LAST ? 1 : 0) - (d(b) === LAST ? 1 : 0) || d(b).localeCompare(d(a))); },
+  // a meeting's date as a sort key: '' when not set, LAST when it cannot be read
+  dateKey(m: string) { return this.store.broken.has(m) ? LAST : textKey(this.store.fm(m)?.date); },
   // knowledge of a project or area: the items it is a parent of, and the items related to it (KnowledgeFor)
   knowledgeOf(host: string) { return { items: this.byTitle(this.store.sources('KnowledgeIn', host)), related: this.byTitle(this.store.sources('KnowledgeFor', host)) }; },
   knowledgeAll(includeArchived = false) { return this.byTitle(KNOWLEDGE.flatMap(n => this.ofName(n, includeArchived))); },
-  attendance(meeting: string) { return this.store.outEdges('Attendance', meeting).filter(e => this.store.exists(e.to)).map(e => ({ person: e.to!, status: String(e.attrs?.status || 'invited'), via: e.via })); },
+  attendance(meeting: string) { return this.store.outEdges('Attendance', meeting).filter(e => this.store.exists(e.to)).map(e => { const s = e.attrs?.status; return { person: e.to!, status: typeof s === 'string' && s ? s : isBlank(s) ? 'invited' : shownValue(s), via: e.via }; }); },
   attended(meeting: string) { return this.attendance(meeting).filter(a => a.status !== 'absent').map(a => a.person); },
   // Related People: owners and Notify-when-done people of its tasks and attendees of its meetings, not Involved
   relatedPeople(project: string) {
@@ -98,7 +104,7 @@ export const ObjectModel = {
     for (const m of this.meetingsOf(project)) for (const p of this.attended(m)) out.add(p);
     return this.people(true).filter(p => out.has(p) && !inv.has(p));
   },
-  isMeetingLocked(m: string) { const d = this.store.fm(m)?.date; return !!d && String(d) > today(); },
+  isMeetingLocked(m: string) { const d = this.dateKey(m); return !!d && d > today(); },
   // ---------- create (forms) ----------
   // v: { title, about, areas[], relatedAreas[], scope, date, time, homes[], related[], attendees[], people[], url, path }
   // opts.fromAll: made from the view listing every item of its type, so it starts as an exception to its "…-has-home"
@@ -137,7 +143,7 @@ export const ObjectModel = {
   },
   pickNextAction(project: string) {
     const open = this.tasks().filter(t => this.containersOf(t).includes(project) && !this.isDone(t));
-    const items = [{ label: '(none: worked out from the order)', id: null }, ...this.sortList(open, true).map(t => ({ label: this.titleOf(t), sub: [this.parentOf(t) ? '↑ ' + this.titleOf(this.parentOf(t)!) : '', this.store.fm(t)?.status || ''].filter(Boolean).join(' · '), id: t }))];
+    const items = [{ label: '(none: worked out from the order)', id: null }, ...this.sortList(open, true).map(t => ({ label: this.titleOf(t), sub: [this.parentOf(t) ? '↑ ' + this.titleOf(this.parentOf(t)!) : '', this.str(t, 'status') || ''].filter(Boolean).join(' · '), id: t }))];
     new PickModal(this, items, `Next action of ${this.titleOf(project)}`, it => this.setNextAction(project, it.id)).open();
   },
   async writeLeftOff(project: string, text: string) {
@@ -311,6 +317,45 @@ export const ObjectModel = {
       for (const h of picked) if (!cur.has(h)) tx.attach('KnowledgeFor', id, h);
       await this.runOrShow(tx);
     }).open();
+  },
+  // ---------- property errors (step 4c): what is wrong, and the fixes (Open at line, Copy for help, conversions) ----------
+  // one entry per error: the text after "Property error:", the property (none for broken YAML), its conversion
+  propErrors(id: string): { text: string; prop: string | null; line: number | null; conv: { label: string; value: unknown } | null }[] {
+    const b = this.store.broken.get(id);
+    if (b) return [{ text: `the properties can't be read.${b.line ? ` Line ${b.line}:` : ''} ${b.message}`, prop: null, line: b.line, conv: null }];
+    return this.store.badProps(id).map(x => ({ text: propErrorText(x.prop, x.type, x.value), prop: x.prop, line: null, conv: conversionFor(x.type, x.value) }));
+  },
+  // the line a property is on (the opening --- is line 1), from the note's text
+  async propLine(id: string, prop: string | null): Promise<number> {
+    const b = this.store.broken.get(id); if (b?.line) return b.line;
+    const f = this.fileOf(id); if (!f || !prop) return 1;
+    const lines = fmPart(await this.app.vault.cachedRead(f)).split('\n'), i = lines.findIndex((l, n) => n > 0 && new RegExp(`^${esc(prop)}\\s*:`).test(l));
+    return i >= 0 ? i + 1 : 1;
+  },
+  // the note in Editing view with the cursor on the line (public: the view's mode in its state, the editor's cursor)
+  async openAtLine(id: string, prop: string | null = null) {
+    const f = this.fileOf(id); if (!f) return;
+    const line = await this.propLine(id, prop), leaf = this.app.workspace.getLeaf(false);
+    await leaf.openFile(f, { state: { mode: 'source' }, active: true });
+    const v = leaf.view; if (!(v instanceof MarkdownView)) return;
+    const pos = { line: Math.max(0, line - 1), ch: 0 }; v.editor.setCursor(pos); v.editor.scrollIntoView({ from: pos, to: pos }, true); v.editor.focus();
+    this.note('open-at-line', { id, prop, line });
+  },
+  // the property block and the errors, for asking someone for help
+  async copyForHelp(id: string) {
+    const f = this.fileOf(id); if (!f) return;
+    const text = await this.app.vault.cachedRead(f), errs = this.propErrors(id).map(e => `- Property error: ${e.text}`).join('\n');
+    const block = fmPart(text) || text.split('\n').slice(0, 15).join('\n');
+    await navigator.clipboard.writeText(`Project Notebook: property error in ${f.path}\n${errs}\n\nThe properties as written:\n${block}`);
+    new Notice('Copied the properties and the error.');
+  },
+  // a conversion button: the one write allowed over a value that cannot be read, because the person clicked it
+  async convertProp(id: string, prop: string, value: unknown) {
+    const tx = new Tx(this, `Convert ${prop}: ${this.titleOf(id)}`, { convert: true });
+    tx.setProp(id, prop, value);
+    const r = await this.runOrShow(tx); if (!r?.ok) return false;
+    if (prop === 'title') await this.refreshViews(id, typeof value === 'string' ? value : null);
+    return true;
   },
   // ---------- Undo / Redo (step 4) ----------
   async undoLast(): Promise<boolean> { const e = TxRunner.lastUndoable(this); if (!e) { new Notice('Nothing to undo.'); return false; } const ok = await TxRunner.undoEntry(this, e, 'undo'); if (ok) new Notice(`Undone: ${e.title}`); return ok; },

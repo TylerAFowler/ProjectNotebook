@@ -6,7 +6,9 @@
 // .project-notebook/exceptions.json (one list for the vault) and clear by themselves when the check passes again.
 // Generic code never names a type except through the schema's relationship ends and interfaces.
 // =====================================================================================================
-import { moment, norm, STATE_DIR, HANGING, BUILT, TYPE_LABEL, today, keysOf, entriesOf } from './00-head';
+import { moment, norm, STATE_DIR, HANGING, BUILT, TYPE_LABEL, today, keysOf, entriesOf, titleText, typeFits, shownValue, EXPECTED, readAs } from './00-head';
+import { isBlank } from './00-head';
+import type { PropType } from './00-head';
 import type { Host, Schema, RuleDef } from './00-head';
 import type { Store, Edge, View } from './10-store';
 import type { Tx, TxView, Problem } from './20-tx';
@@ -21,7 +23,8 @@ export class StoreView implements View {
   exists(id: string | null | undefined) { return this.S.exists(id); }
   fm(id: string | null | undefined) { return this.S.fm(id); }
   nameOf(id: string | null | undefined) { return this.S.nameOf(id); }
-  title(id: string) { const t = this.S.fm(id)?.title; return t != null && String(t).trim() ? String(t) : id; }
+  title(id: string) { return titleText(this.S.fm(id)?.title, id); }
+  hasError(id: string | null | undefined) { return this.S.hasError(id); }
   out(rel: Edge['rel'], id: string) { return this.S.outEdges(rel, id); }
   inn(rel: Edge['rel'], id: string) { return this.S.inEdges(rel, id); }
   target(rel: Edge['rel'], id: string) { return this.S.target(rel, id); }
@@ -81,7 +84,7 @@ class Constraint extends Rule {
   check(v: TxView, tx: Tx, ctx: Ctx): Found[] { return []; }
 }
 const CONSTRAINTS: Partial<Record<RuleId, new (id: RuleId, def: RuleDef) => Constraint>> = {
-  'C-has-title': class extends Constraint { check(v: TxView, tx: Tx, ctx: Ctx) { return ctx.objects.filter(id => v.exists(id) && v.nameOf(id) && !String(v.fm(id)?.title ?? '').trim()).map(id => ({ id, message: `A title is needed (${TYPE_LABEL[v.nameOf(id) ?? ''] || 'note'} ${id}).` })); } },
+  'C-has-title': class extends Constraint { check(v: TxView, tx: Tx, ctx: Ctx) { return ctx.objects.filter(id => v.exists(id) && v.nameOf(id) && !tx.S.broken.has(id) && !(typeof v.fm(id)?.title === 'string' ? (v.fm(id)!.title as string).trim() : !isBlank(v.fm(id)?.title))).map(id => ({ id, message: `A title is needed (${TYPE_LABEL[v.nameOf(id) ?? ''] || 'note'} ${id}).` })); } },
   'C-unique-id': class extends Constraint { check(v: TxView, tx: Tx) { return [...tx.changes.values()].filter(c => c.kind === 'create' && (tx.S.exists(c.id) || tx.S.dupIds.has(c.id))).map(c => ({ id: c.id, message: `Two notes have the ID ${c.id}.` })); } },
   'C-target-type': class extends Constraint {
     check(v: TxView, tx: Tx, ctx: Ctx) {
@@ -162,13 +165,34 @@ const CONSTRAINTS: Partial<Record<RuleId, new (id: RuleId, def: RuleDef) => Cons
   },
   'C-meeting-record-locked': class extends Constraint {
     check(v: TxView, tx: Tx, ctx: Ctx) {
-      const out: Found[] = [], locked = (m: string) => { const d = v.fm(m)?.date; return !!d && String(d) > today(); };
-      const msg = (m: string) => `${v.title(m)} is on ${moment(String(v.fm(m)?.date)).format('ddd D MMM YYYY')}: its record opens on the day. Held early? Change its date.`;
+      // a date that cannot be read: whether the record is open cannot be told, so it is refused like a locked one
+      const out: Found[] = [], bad = (m: string) => tx.S.broken.has(m) || !typeFits('date', v.fm(m)?.date), locked = (m: string) => { if (bad(m)) return true; const d = v.fm(m)?.date; return typeof d === 'string' && d > today(); };
+      const msg = (m: string) => bad(m) ? `${v.title(m)} has a property error in its date, so whether its record is open cannot be told. Fix the date first (Warnings, Property errors).` : `${v.title(m)} is on ${moment(String(v.fm(m)?.date)).format('ddd D MMM YYYY')}: its record opens on the day. Held early? Change its date.`;
       for (const e of ctx.newEdges) {
         if (e.rel === 'TaskFromMeeting' && e.to && locked(e.to)) out.push({ id: e.to, message: msg(e.to) });
         if (e.rel === 'Attendance' && locked(e.from) && ['absent', 'extra'].includes(String(e.attrs?.status))) out.push({ id: e.from, message: msg(e.from) });
       }
       for (const c of tx.changes.values()) if (c.link && c.kind === 'modify') { const fm = v.fm(c.id); if (fm?.rel === 'Attendance' && ['absent', 'extra'].includes(String(fm.status))) { const m = tx.S.resolve(fm.from)?.to; if (m && locked(m)) out.push({ id: m, message: msg(m) }); } }
+      return out;
+    }
+  },
+  // a property holds its schema type (step 4c). Our own actions are checked on what they write; a note whose
+  // properties cannot be read is never changed, and a value that cannot be read is never written over, except by a
+  // conversion button (opts.convert). Notes edited outside the plugin are shown live (Rules.propertyErrors)
+  'C-property-type': class extends Constraint {
+    check(v: TxView, tx: Tx) {
+      const out: Found[] = [], S = tx.S, said = (k: string, val: unknown, t: string) => `\`${k}\` would be written as ${readAs(val)}, but it must be ${EXPECTED[t as PropType] || t}.`;
+      for (const c of tx.changes.values()) {
+        if (c.kind === 'create') { for (const [k, t] of S.propTypesFor(c.fm, S.schema.nameOfType(c.fm.type))) if (!typeFits(t, c.fm[k])) out.push({ id: c.id, message: `${v.title(c.id)}: ${said(k, c.fm[k], t)}` }); continue; }
+        if (S.broken.has(c.id)) { const b = S.broken.get(c.id)!; out.push({ id: c.id, message: `${v.title(c.id)} has a property error: its properties can't be read${b.line ? ` (line ${b.line})` : ''}, so it can't be changed. Fix it first (Warnings, Property errors).` }); continue; }
+        if (c.kind !== 'modify') continue;
+        const pre = S.fm(c.id) || {}, post = tx.post(c.id) || {};
+        for (const [k, t] of S.propTypes(c.id)) {
+          if (JSON.stringify(pre[k]) === JSON.stringify(post[k])) continue;
+          if (!typeFits(t, pre[k]) && !tx.opts.convert) out.push({ id: c.id, message: `${v.title(c.id)} has a property error: \`${k}\` was read as ${readAs(pre[k])} (${shownValue(pre[k])}), so it is not changed. Fix it first (Warnings, Property errors).` });
+          else if (!typeFits(t, post[k])) out.push({ id: c.id, message: `${v.title(c.id)}: ${said(k, post[k], t)}` });
+        }
+      }
       return out;
     }
   },
@@ -214,7 +238,7 @@ const EXPECTATIONS: Partial<Record<RuleId, new (id: RuleId, def: RuleDef) => Exp
   'E-unique-title': class extends Expectation {
     label = 'Repeated titles';
     applies(v: View, id: string) { const n = v.nameOf(id); return !!n && (this.def.objects || []).includes(n); }
-    fails(v: View, id: string) { return (this.P.titleGroups().get(`${v.nameOf(id)}|${norm(v.fm(id)?.title)}`) || []).length > 1; }
+    fails(v: View, id: string) { const t = v.fm(id)?.title; return typeof t === 'string' && (this.P.titleGroups().get(`${v.nameOf(id)}|${norm(t)}`) || []).length > 1; }
     aboutToBreak() { return ''; } // the forms' "same title" warning is this event; saving = Continue
     askInForms = true;
   },
@@ -247,7 +271,8 @@ export class Rules {
     const v = new StoreView(this.P.store); let changed = false;
     for (const [rule, ids] of Object.entries(this.exceptions)) {
       const r = this.byId(rule); if (!r || !(r instanceof Expectation)) continue;
-      const keep = ids.filter(id => !v.exists(id) || (r.applies(v, id) && r.fails(v, id)));
+      // a note with a property error keeps its exception: whether the check passes cannot be told
+      const keep = ids.filter(id => !v.exists(id) || v.hasError(id) || (r.applies(v, id) && r.fails(v, id)));
       if (keep.length !== ids.length) { changed = true; if (keep.length) this.exceptions[rule] = keep; else delete this.exceptions[rule]; this.P.note('exception-cleared', { rule, n: ids.length - keep.length }); }
     }
     if (changed) this.saveExceptions();
@@ -288,7 +313,7 @@ export class Rules {
       if (this.muted(r.id) || r.askInForms) continue;
       const handled = tx.handled.get(r.id) || new Set<string>();
       const hits = ctx.objects.filter(id => {
-        if (!v.exists(id) || handled.has(id) || this.isException(r.id, id) || !r.applies(v, id) || !r.fails(v, id)) return false;
+        if (!v.exists(id) || v.hasError(id) || handled.has(id) || this.isException(r.id, id) || !r.applies(v, id) || !r.fails(v, id)) return false;
         const created = tx.changes.get(id)?.kind === 'create';
         if (created && r.askOnCreate === false) return false;
         return created || !(base.exists(id) && r.applies(base, id) && r.fails(base, id));
@@ -308,11 +333,16 @@ export class Rules {
       for (const r of this.expectationsList) {
         if (this.muted(r.id)) continue;
         const ids: string[] = [];
-        for (const [id] of this.P.store.files) if (r.applies(v, id) && r.fails(v, id) && !this.isException(r.id, id) && !D.archived(v, id)) ids.push(id);
+        // a note with a property error is listed under Property errors instead: logic never acts on a value it cannot read
+        for (const [id] of this.P.store.files) if (!v.hasError(id) && r.applies(v, id) && r.fails(v, id) && !this.isException(r.id, id) && !D.archived(v, id)) ids.push(id);
         out.push({ rule: r.id, label: r.label, ids });
       }
       return out;
     });
   }
-  warningsCount() { return this.warnings().reduce((a, s) => a + s.ids.length, 0); }
+  warningsCount() { return this.warnings().reduce((a, s) => a + s.ids.length, 0) + this.propertyErrors().length; }
+  // ---------- Errors: Constraints found broken in the vault, shown live, never dismissed (step 4c: property errors) ----------
+  propertyErrors(): string[] {
+    return this.P.store.memo('propertyErrors', '', () => { const out: string[] = []; for (const [id] of this.P.store.files) if (this.P.store.hasError(id)) out.push(id); return out; });
+  }
 }

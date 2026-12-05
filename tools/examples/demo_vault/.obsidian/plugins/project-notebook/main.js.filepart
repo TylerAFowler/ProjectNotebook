@@ -1,0 +1,763 @@
+/* Project Notebook: bundled by esbuild from the TypeScript source in src/ (see the repository). */
+"use strict";
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// src/80-plugin.ts
+var plugin_exports = {};
+__export(plugin_exports, {
+  default: () => plugin_default
+});
+module.exports = __toCommonJS(plugin_exports);
+var import_obsidian9 = require("obsidian");
+var import_state2 = require("@codemirror/state");
+var import_view2 = require("@codemirror/view");
+
+// src/00-head.ts
+var import_obsidian = require("obsidian");
+var moment = import_obsidian.moment;
+var undocumented = (row, o) => o;
+var SCHEMA_VERSION = 1;
+var DEFAULTS = {
+  you: "",
+  setupDone: false,
+  undoHistory: 100,
+  muted: [],
+  hangingOff: false,
+  restoreOnBack: true,
+  restoreMode: "back",
+  statuses: ["in progress", "waiting", "blocked", "cancelled"],
+  ownView: true,
+  brokenLinkCreates: false,
+  aliasPickObsidian: false,
+  homeAtStart: true
+};
+var VIEW = "project-notebook-note";
+var PANEL = "project-notebook-panel";
+var PREVIEW_CLOSE_MS = 100;
+var STATE_DIR = ".project-notebook";
+var HANGING = { "E-task-has-home": "Task", "E-project-in-area": "Project", "E-knowledge-has-home": "Note", "E-meeting-has-home": "Meeting", "E-series-has-home": "RecurringMeeting", "E-issue-has-home": "Issue", "E-requirement-has-home": "Requirement" };
+var HANGING_LABEL = { "E-task-has-home": "Tasks", "E-project-in-area": "Projects", "E-knowledge-has-home": "Knowledge", "E-meeting-has-home": "Meetings", "E-series-has-home": "Series", "E-issue-has-home": "Issues", "E-requirement-has-home": "Requirements" };
+var LOG_TYPES = ["work", "issue", "discussion", "decision", "next", "delay"];
+var PRIORITIES = ["", "high", "medium", "low"];
+var PAGES = [
+  { key: "home", file: "Home.md", title: "Home", type: "page" },
+  { key: "warnings", file: "Warnings.md", title: "Warnings", type: "page" },
+  { key: "projects", file: "Projects.md", title: "Projects", type: "page" },
+  { key: "meetings", file: "Meetings.md", title: "Meetings", type: "page" },
+  { key: "people", file: "People.md", title: "People", type: "page" },
+  { key: "knowledge", file: "Knowledge.md", title: "Knowledge", type: "page" },
+  { key: "archive", file: "Archive.md", title: "Archive", type: "archive" }
+];
+var BUILT = ["Task", "Project", "Area", "Meeting", "Person", "Note", "Runbook", "WriteUp", "FilePath", "WebLink"];
+var KNOWLEDGE = ["Note", "Runbook", "WriteUp", "FilePath", "WebLink"];
+var KNOWLEDGE_LABEL = { Note: "Note", Runbook: "Runbook", WriteUp: "Write-up", FilePath: "File path", WebLink: "Web link" };
+var TYPE_LABEL = { Task: "task", Project: "project", Area: "area", Meeting: "meeting", Person: "person", ...Object.fromEntries(KNOWLEDGE.map((k) => [k, KNOWLEDGE_LABEL[k].toLowerCase()])) };
+var REL_LABEL = { Attendance: "attendance at", KnowledgeFor: "knowledge related to", KnowledgeIn: "knowledge of", ProjectRelatedTo: "related area of", MeetingIn: "meeting of", NextAction: "next action of", NotifyWhenDone: "tell them about", ProjectInArea: "area of", ProjectPerson: "involved in", RelatedTo: "related to", SubtaskOf: "subtask of", TaskFromMeeting: "action item from", TaskIn: "task in", TaskOwner: "owner of" };
+var today = () => moment().format("YYYY-MM-DD");
+var nowStamp = () => moment().format("YYYY-MM-DDTHH:mm:ss");
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var arr = (v) => Array.isArray(v) ? v : v === void 0 || v === null || v === "" ? [] : [v];
+var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+var cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+var norm = (s) => (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+var LAST = "\uFFFF";
+var textKey = (v) => typeof v === "string" ? v : isBlank(v) ? "" : LAST;
+var fmPart = (s) => s.match(/^---\n[\s\S]*?\n---\n?/)?.[0] || "";
+var keysOf = (o) => Object.keys(o);
+var entriesOf = (o) => Object.entries(o);
+function nearView(el) {
+  if (!el.isConnected) return false;
+  const r = el.getBoundingClientRect(), h = el.ownerDocument.defaultView?.innerHeight || 0;
+  return r.height > 0 && r.bottom > -400 && r.top < h + 400;
+}
+function iconOr(...names) {
+  try {
+    const ids = new Set((0, import_obsidian.getIconIds)());
+    return names.find((n) => ids.has(n) || ids.has("lucide-" + n)) || names[names.length - 1];
+  } catch {
+    return names[0];
+  }
+}
+function parsePast(s) {
+  s = (s || "").trim().toLowerCase();
+  const now = moment().startOf("day");
+  let m;
+  if (!s || s === "today") return now;
+  if (s === "yesterday") return now.clone().subtract(1, "day");
+  if (s === "tomorrow") return now.clone().add(1, "day");
+  if (m = s.match(/^(\d+)\s*days?\s*ago$/)) return now.clone().subtract(Number(m[1]), "days");
+  const wd = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  if ((m = s.match(/^(?:last\s+)?([a-z]{3})[a-z]*$/)) && wd.includes(m[1])) {
+    const d2 = now.clone();
+    while (d2.day() !== wd.indexOf(m[1])) d2.subtract(1, "day");
+    return d2;
+  }
+  const d = moment(s, ["YYYY-MM-DD", "M/D/YYYY", "M/D", "D MMM", "D MMM YYYY", "MMM D", "MMM D YYYY"], true);
+  return d.isValid() ? d : null;
+}
+function parseDue(s) {
+  s = (s || "").trim().toLowerCase();
+  if (!s) return { empty: true };
+  const now = moment().startOf("day");
+  let m;
+  if (s === "today" || s === "t") return { d: now };
+  if (s === "tomorrow" || s === "tm") return { d: now.clone().add(1, "day") };
+  if (s === "next week") return { d: now.clone().add(1, "week").startOf("isoWeek") };
+  if (m = s.match(/^(?:in\s+)?(\d+)\s*(d|days?|w|weeks?)$/)) return { d: now.clone().add(Number(m[1]), m[2][0] === "w" ? "weeks" : "days") };
+  const wd = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  if ((m = s.match(/^(next\s+)?([a-z]{3})[a-z]*$/)) && wd.includes(m[2])) {
+    const d2 = now.clone().add(1, "day");
+    while (d2.day() !== wd.indexOf(m[2])) d2.add(1, "day");
+    if (m[1]) d2.add(1, "week");
+    return { d: d2 };
+  }
+  let d = moment(s, ["YYYY-MM-DD", "M/D/YYYY", "D MMM YYYY", "MMM D YYYY"], true);
+  if (!d.isValid()) {
+    d = moment(s, ["M/D", "D MMM", "MMM D"], true);
+    if (d.isValid() && d.isBefore(now)) d.add(1, "year");
+  }
+  return d.isValid() ? { d } : { bad: true };
+}
+function parseWhen(s) {
+  const t = (s || "").trim().toLowerCase();
+  if (!t) return { d: moment().startOf("day") };
+  if (t === "yesterday" || /\bago$/.test(t)) {
+    const d = parsePast(t);
+    return d ? { d } : { bad: true };
+  }
+  return parseDue(t);
+}
+var isRecord = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var Schema = class {
+  constructor(raw) {
+    this.byType = /* @__PURE__ */ new Map();
+    this.pointersOf = /* @__PURE__ */ new Map();
+    // object name -> its pointer relationships
+    this.linkRels = /* @__PURE__ */ new Map();
+    this.raw = raw;
+    this.objects = raw.objects;
+    this.relationships = raw.relationships;
+    this.rules = raw.rules;
+    for (const [n, o] of entriesOf(this.objects)) this.byType.set(o.type, n);
+    this.prefixes = Object.values(this.objects).map((o) => o.prefix).concat([raw.link_notes.id_prefix]);
+    const alt = [...new Set(this.prefixes.map((p) => p.replace(/-$/, "")))].sort((a, b) => b.length - a.length).join("|");
+    this.idRe = new RegExp(`^(${alt})-\\d{8}-\\d{6}-[a-z0-9]{3}$`);
+    for (const [rn, r] of entriesOf(this.relationships)) {
+      r.name = rn;
+      if (r.storage.form === "Pointer") for (const t of r.from.types) {
+        const l = this.pointersOf.get(t) || [];
+        l.push(r);
+        this.pointersOf.set(t, l);
+      }
+      if (r.storage.form === "LinkNote") this.linkRels.set(rn, r);
+    }
+    this.linkNotes = raw.link_notes;
+    this.singletons = raw.singletons;
+  }
+  static check(raw) {
+    const bad = [];
+    if (!isRecord(raw)) return ["not a JSON object"];
+    if (raw.schema_version !== SCHEMA_VERSION) bad.push(`schema_version is ${String(raw.schema_version)}, this plugin reads ${SCHEMA_VERSION}`);
+    for (const k of ["objects", "relationships", "rules", "link_notes", "singletons", "properties"]) if (!isRecord(raw[k])) bad.push(`"${k}" is missing`);
+    if (bad.length) return bad;
+    const objects = raw.objects, rels = raw.relationships, rules = raw.rules;
+    const names = /* @__PURE__ */ new Set([...Object.keys(objects), ...Object.keys(raw.singletons)]);
+    for (const [n, o] of Object.entries(objects)) {
+      if (!isRecord(o) || !o.type || !o.prefix || !o.folder) bad.push(`object ${n} lacks type, prefix or folder`);
+      if (!isRecord(o) || !Array.isArray(o.attributes)) bad.push(`object ${n} has no attribute list`);
+    }
+    for (const b of BUILT) if (!objects[b]) bad.push(`object ${b} (built here) is missing`);
+    for (const [n, r] of Object.entries(rels)) {
+      if (!isRecord(r)) {
+        bad.push(`relationship ${n} is not an object`);
+        continue;
+      }
+      for (const side of ["from", "to"]) {
+        const e = r[side];
+        if (!isRecord(e) || !e.name || !Array.isArray(e.types)) {
+          bad.push(`relationship ${n}: "${side}" end is incomplete`);
+          continue;
+        }
+        for (const t of e.types) if (!names.has(t)) bad.push(`relationship ${n}: unknown type ${String(t)}`);
+      }
+      if (!["OneToOne", "OneToMany", "ManyToMany"].includes(String(r.how_many))) bad.push(`relationship ${n}: how_many "${String(r.how_many)}"`);
+      if (!["Composition", "Aggregation", "Association"].includes(String(r.kind))) bad.push(`relationship ${n}: kind "${String(r.kind)}"`);
+      if (!isRecord(r.storage) || !["Pointer", "LinkNote", "ObsidianIndex"].includes(String(r.storage.form))) bad.push(`relationship ${n}: storage`);
+      else if (r.storage.form === "Pointer" && !r.storage.property) bad.push(`relationship ${n}: a pointer needs a property`);
+      if (!Array.isArray(r.link_attributes)) bad.push(`relationship ${n}: no link attribute list`);
+    }
+    for (const need of ["TaskOwner", "SubtaskOf", "TaskIn", "ProjectInArea", "ProjectRelatedTo", "KnowledgeIn", "ArchivedIn", "Attendance", "NotifyWhenDone", "RelatedTo", "KnowledgeFor", "ProjectPerson", "MeetingIn", "TaskFromMeeting", "NextAction"])
+      if (!rels[need]) bad.push(`relationship ${need} (built here) is missing`);
+    for (const [n, r] of Object.entries(rules)) if (!isRecord(r) || !["Constraint", "Expectation"].includes(String(r.type))) bad.push(`rule ${n}: type "${isRecord(r) ? String(r.type) : ""}"`);
+    return bad;
+  }
+  // the object name of a `type:` value (read from a note, so anything)
+  nameOfType(type) {
+    return typeof type === "string" ? this.byType.get(type) || null : null;
+  }
+  implements(name, iface) {
+    return !!name && (name === iface || !!this.objects[name]?.implements.includes(iface));
+  }
+  isRel(n) {
+    return typeof n === "string" && Object.prototype.hasOwnProperty.call(this.relationships, n);
+  }
+  rel(n) {
+    return this.relationships[n];
+  }
+  isSingleton(id) {
+    return Object.prototype.hasOwnProperty.call(this.singletons, id);
+  }
+};
+var isBlank = (v) => v === void 0 || v === null || v === "";
+var isUnquotedLink = (v) => Array.isArray(v) && v.length === 1 && Array.isArray(v[0]) && v[0].length === 1 && typeof v[0][0] === "string";
+function shownValue(v) {
+  if (v === void 0 || v === null) return "";
+  if (Array.isArray(v)) return `[${v.map(shownValue).join(", ")}]`;
+  if (typeof v === "object") return `{${Object.entries(v).map(([k, x]) => `${k}: ${shownValue(x)}`).join(", ")}}`;
+  if (typeof v === "string") return v;
+  return typeof v === "number" || typeof v === "boolean" ? String(v) : "";
+}
+function readAs(v) {
+  if (typeof v === "string") return "text";
+  if (typeof v === "number") return "a number";
+  if (typeof v === "boolean") return "true or false";
+  if (isUnquotedLink(v)) return "a list (a link written without quotes)";
+  if (Array.isArray(v)) return "a list";
+  return "a group of names and values";
+}
+var EXPECTED = { text: "text", checkbox: "true or false", number: "a number", date: "a date written as text", datetime: "a date and time written as text", list: "a list of text", link: "a link written as text", aliases: "a list of text" };
+function typeFits(t, v) {
+  if (isBlank(v)) return true;
+  switch (t) {
+    case "text":
+    case "date":
+    case "datetime":
+    case "link":
+      return typeof v === "string";
+    case "checkbox":
+      return typeof v === "boolean";
+    case "number":
+      return typeof v === "number" && Number.isFinite(v);
+    case "list":
+    case "aliases":
+      return Array.isArray(v) && v.every((x) => typeof x === "string");
+    default:
+      return true;
+  }
+}
+function conversionFor(t, v) {
+  if (typeFits(t, v)) return null;
+  switch (t) {
+    case "link":
+      return isUnquotedLink(v) ? { label: "Convert to link", value: `[[${v[0][0]}]]` } : null;
+    case "text":
+      return { label: "Convert to text", value: shownValue(v) };
+    case "number":
+      return typeof v === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? { label: "Convert to a number", value: Number(v) } : null;
+    case "checkbox":
+      return typeof v === "string" && /^(true|false)$/i.test(v.trim()) ? { label: "Convert to true or false", value: v.trim().toLowerCase() === "true" } : null;
+    case "list":
+    case "aliases":
+      return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? { label: "Convert to a list", value: [String(v)] } : null;
+    default:
+      return null;
+  }
+}
+var titleText = (v, id) => typeof v === "string" ? v.trim() ? v : id : isBlank(v) ? id : shownValue(v) || id;
+function propErrorText(prop, t, v) {
+  const textLike = ["text", "date", "datetime", "link"].includes(t);
+  return `\`${prop}\` was read as ${readAs(v)}, but it must be ${EXPECTED[t] || t}. ${textLike ? `In the YAML, put it in quotes (\`${prop}: "${shownValue(v)}"\`), or edit it in the Properties box, which saves it correctly.` : "Edit it in the Properties box, which saves it correctly, or correct it in the YAML."}`;
+}
+var LINK_RE = /^\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]\s*$/;
+function linkParts(value) {
+  if (value === void 0 || value === null || value === "") return null;
+  if (typeof value !== "string") return { bad: true, text: JSON.stringify(value) };
+  const m = value.match(LINK_RE);
+  const target = (m ? m[1] : value).trim();
+  return { target, text: m && m[2] ? m[2] : target, raw: value, isLink: !!m };
+}
+
+// src/10-store.ts
+var import_obsidian2 = require("obsidian");
+function brokenReason(text) {
+  const t = text.replace(/^\uFEFF/, "");
+  if (!/^---\r?\n/.test(t)) return { line: 1, message: "The note has no properties: its first line should be ---, then the properties, then another --- line." };
+  const m = t.match(/^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/);
+  if (!m) return { line: 1, message: "The properties are not closed: they should end with a --- line." };
+  try {
+    const v = (0, import_obsidian2.parseYaml)(m[1] ?? "");
+    if (v === null || v === void 0) return { line: 1, message: "The properties are empty." };
+    if (typeof v !== "object" || Array.isArray(v)) return { line: 2, message: "The properties are not written as name: value lines." };
+    return null;
+  } catch (e) {
+    const lp = e.linePos?.[0]?.line;
+    const msg = (e instanceof Error ? e.message : String(e)).split("\n")[0].replace(/ at line \d+, column \d+:?$/, "");
+    return { line: typeof lp === "number" ? lp + 1 : null, message: msg };
+  }
+}
+var Store = class {
+  // ID prefix (without the dash) -> object name
+  constructor(P, schema) {
+    this.files = /* @__PURE__ */ new Map();
+    // id -> TFile (every Markdown file by basename)
+    this.dupIds = /* @__PURE__ */ new Map();
+    // id -> [paths] when two files share a basename (C-unique-id)
+    this.out = /* @__PURE__ */ new Map();
+    this.inn = /* @__PURE__ */ new Map();
+    // rel -> Map(id -> Edge[])
+    this.contrib = /* @__PURE__ */ new Map();
+    // contributor id (the note holding the pointer, or the link note) -> Edge[]
+    this.v = 0;
+    // bumped on every change; derived values are memoised per version
+    this.memoMap = /* @__PURE__ */ new Map();
+    this.memoV = -1;
+    this.stats = { builds: 0, buildMs: 0, ingests: 0 };
+    this.broken = /* @__PURE__ */ new Map();
+    // id -> why its properties cannot be read
+    this.checking = /* @__PURE__ */ new Set();
+    // ids whose text is being read to tell why they have no properties
+    this.byPrefix = /* @__PURE__ */ new Map();
+    this.P = P;
+    this.app = P.app;
+    this.schema = schema;
+    for (const rn of keysOf(schema.relationships)) {
+      this.out.set(rn, /* @__PURE__ */ new Map());
+      this.inn.set(rn, /* @__PURE__ */ new Map());
+    }
+    for (const n of keysOf(schema.objects)) this.byPrefix.set(schema.objects[n].prefix.replace(/-$/, ""), n);
+    this.byPrefix.set(schema.linkNotes.id_prefix.replace(/-$/, ""), "Link");
+    this.classes = buildAccessors(schema);
+  }
+  // ---------- basics ----------
+  file(id) {
+    return id ? this.files.get(id) || null : null;
+  }
+  exists(id) {
+    return !!id && this.files.has(id);
+  }
+  fm(id) {
+    const f = this.file(id);
+    return f ? this.app.metadataCache.getFileCache(f)?.frontmatter : void 0;
+  }
+  // a note's type: its `type`; when that cannot be read (broken YAML, `type` not text), the one its ID gives
+  nameOf(id) {
+    if (!id) return null;
+    const fm = this.fm(id);
+    if (fm && typeof fm.type === "string") return this.schema.nameOfType(fm.type);
+    return (fm || this.broken.has(id)) && this.exists(id) ? this.prefixName(id) : null;
+  }
+  prefixName(id) {
+    if (!this.schema.idRe.test(id)) return null;
+    const n = this.byPrefix.get(id.split("-")[0]);
+    return n && n !== "Link" ? n : null;
+  }
+  isLinkNote(id) {
+    const t = this.fm(id)?.type;
+    return t === this.schema.linkNotes.note_type || t === void 0 && this.broken.has(id) && this.byPrefix.get(id.split("-")[0]) === "Link";
+  }
+  // ---------- property errors (C-property-type) ----------
+  // the properties the schema defines for a note, with their types: its attributes, title, aliases, created and
+  // type, its pointers and their link attributes; a link note's rel, from, to and its relationship's link attributes
+  propTypes(id) {
+    return this.propTypesFor(this.fm(id), this.nameOf(id));
+  }
+  propTypesFor(fm, n) {
+    const types = this.schema.raw.properties, out = /* @__PURE__ */ new Map();
+    const add = (k, t) => {
+      const tt = t || types[k];
+      if (tt) out.set(k, tt);
+    };
+    if (fm?.type === this.schema.linkNotes.note_type) {
+      for (const [k, t] of Object.entries(this.schema.linkNotes.properties)) add(k, t);
+      add("created");
+      add("type");
+      if (this.schema.isRel(fm.rel)) for (const la of this.schema.relationships[fm.rel].link_attributes) add(la.name, la.type);
+      return out;
+    }
+    if (!n) return out;
+    for (const k of ["type", "title", "aliases", "created"]) add(k);
+    for (const a of this.schema.objects[n].attributes) add(a.name, a.type);
+    for (const r of this.schema.pointersOf.get(n) || []) {
+      add(r.storage.property, "link");
+      for (const la of r.link_attributes) add(la.name, la.type);
+    }
+    return out;
+  }
+  badProps(id) {
+    if (!id || !this.exists(id)) return [];
+    return this.memo("badProps", id, () => {
+      const fm = this.fm(id);
+      if (!fm) return [];
+      const out = [];
+      for (const [k, t] of this.propTypes(id)) if (!typeFits(t, fm[k])) out.push({ prop: k, type: t, value: fm[k] });
+      return out;
+    });
+  }
+  isBad(id, prop) {
+    return this.badProps(id).some((b) => b.prop === prop);
+  }
+  hasError(id) {
+    return !!id && (this.broken.has(id) || this.badProps(id).length > 0);
+  }
+  // a note named by an ID with no properties in Obsidian's index: read its text to tell why (async; redraws when known)
+  checkBroken(f) {
+    const id = f.basename;
+    if (this.checking.has(id)) return;
+    this.checking.add(id);
+    void this.app.vault.cachedRead(f).then((text) => {
+      this.checking.delete(id);
+      if (this.files.get(id) !== f || this.app.metadataCache.getFileCache(f)?.frontmatter) {
+        if (this.broken.delete(id)) {
+          this.v++;
+          this.P.bump();
+        }
+        return;
+      }
+      const b = brokenReason(text), cur = this.broken.get(id);
+      if (JSON.stringify(b) === JSON.stringify(cur ?? null)) return;
+      if (b) this.broken.set(id, b);
+      else this.broken.delete(id);
+      this.v++;
+      this.P.bump();
+    }, () => {
+      this.checking.delete(id);
+    });
+  }
+  ofName(name) {
+    const out = [];
+    for (const [id] of this.files) if (this.nameOf(id) === name) out.push(id);
+    return out;
+  }
+  obj(id) {
+    const n = this.nameOf(id);
+    if (!n || !this.exists(id)) return null;
+    return new (this.classes[n] || Obj)(this, id);
+  }
+  memo(name, key, fn) {
+    if (this.memoV !== this.v) {
+      this.memoMap = /* @__PURE__ */ new Map();
+      this.memoV = this.v;
+    }
+    const k = name + "|" + key;
+    if (this.memoMap.has(k)) return this.memoMap.get(k);
+    const val = fn();
+    this.memoMap.set(k, val);
+    return val;
+  }
+  // a link value -> { to: id | null, text } (an ID-shaped target is taken as is; a typed title is resolved by Obsidian)
+  resolve(value, sourcePath) {
+    const p = linkParts(value);
+    if (!p) return null;
+    if (p.bad) return { to: null, text: p.text, bad: true };
+    const base = p.target.split("/").pop().replace(/\.md$/, "");
+    if (this.schema.idRe.test(base)) return { to: base, text: p.text };
+    const f = this.app.metadataCache.getFirstLinkpathDest(p.target, sourcePath || "");
+    return { to: f ? f.basename : null, text: p.text, typed: true };
+  }
+  // ---------- what a note contributes, worked out from its properties (used by the index AND by the overlay view of a
+  // transaction, so both read the same way) ----------
+  edgesOfFm(id, fm, sourcePath) {
+    if (!fm) return [];
+    const S = this.schema, out = [];
+    if (fm.type === S.linkNotes.note_type) {
+      if (!S.isRel(fm.rel)) return [];
+      const r = S.relationships[fm.rel];
+      if (r.storage.form !== "LinkNote") return [];
+      const a = this.resolve(fm.from, sourcePath), b = this.resolve(fm.to, sourcePath);
+      if (!a || !a.to) return [];
+      const attrs = {};
+      for (const la of r.link_attributes) if (fm[la.name] !== void 0) attrs[la.name] = fm[la.name];
+      out.push({ rel: fm.rel, from: a.to, to: b?.to || null, text: b?.text || "", via: id, attrs });
+      return out;
+    }
+    const name = S.nameOfType(fm.type);
+    if (!name) return [];
+    for (const r of S.pointersOf.get(name) || []) {
+      const v = fm[r.storage.property];
+      if (v === void 0 || v === null || v === "") continue;
+      const t = this.resolve(v, sourcePath);
+      if (!t) continue;
+      const attrs = {};
+      for (const la of r.link_attributes) if (fm[la.name] !== void 0) attrs[la.name] = fm[la.name];
+      out.push({ rel: r.name, from: id, to: t.to, text: t.text, via: null, attrs, bad: !!t.bad });
+    }
+    return out;
+  }
+  // ---------- building and keeping up to date ----------
+  build() {
+    const t0 = performance.now();
+    this.files.clear();
+    this.dupIds.clear();
+    this.contrib.clear();
+    this.broken.clear();
+    for (const m of this.out.values()) m.clear();
+    for (const m of this.inn.values()) m.clear();
+    for (const f of this.app.vault.getMarkdownFiles()) this.addFile(f);
+    for (const f of this.app.vault.getMarkdownFiles()) this.ingest(f);
+    this.v++;
+    this.stats.builds++;
+    this.stats.buildMs = Math.round(performance.now() - t0);
+  }
+  addFile(f) {
+    const id = f.basename, cur = this.files.get(id);
+    if (cur && cur.path !== f.path) {
+      const d = this.dupIds.get(id) || [cur.path];
+      if (!d.includes(f.path)) d.push(f.path);
+      this.dupIds.set(id, d);
+      return;
+    }
+    this.files.set(id, f);
+  }
+  ingest(f) {
+    if (!(f instanceof import_obsidian2.TFile) || f.extension !== "md") return;
+    const id = f.basename;
+    if (this.files.get(id) !== f) return;
+    this.retract(id);
+    const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+    if (fm) this.broken.delete(id);
+    else if (this.schema.idRe.test(id)) this.checkBroken(f);
+    const edges = this.edgesOfFm(id, fm, f.path);
+    if (!edges.length) return;
+    this.contrib.set(id, edges);
+    for (const e of edges) {
+      const o = this.out.get(e.rel), i = this.inn.get(e.rel);
+      if (!o) continue;
+      const ol = o.get(e.from) || [];
+      ol.push(e);
+      o.set(e.from, ol);
+      if (e.to && i) {
+        const il = i.get(e.to) || [];
+        il.push(e);
+        i.set(e.to, il);
+      }
+    }
+    this.stats.ingests++;
+  }
+  retract(id) {
+    const old = this.contrib.get(id);
+    if (!old) return;
+    for (const e of old) {
+      const o = this.out.get(e.rel)?.get(e.from);
+      if (o) {
+        const k = o.indexOf(e);
+        if (k >= 0) o.splice(k, 1);
+        if (!o.length) this.out.get(e.rel)?.delete(e.from);
+      }
+      if (e.to) {
+        const i = this.inn.get(e.rel)?.get(e.to);
+        if (i) {
+          const k = i.indexOf(e);
+          if (k >= 0) i.splice(k, 1);
+          if (!i.length) this.inn.get(e.rel)?.delete(e.to);
+        }
+      }
+    }
+    this.contrib.delete(id);
+  }
+  onChanged(f) {
+    if (!(f instanceof import_obsidian2.TFile) || f.extension !== "md") return;
+    if (!this.files.has(f.basename)) this.addFile(f);
+    this.ingest(f);
+    this.v++;
+  }
+  onCreate(f) {
+    if (!(f instanceof import_obsidian2.TFile) || f.extension !== "md") return;
+    this.addFile(f);
+    this.ingest(f);
+    this.v++;
+  }
+  onDelete(f) {
+    if (!(f instanceof import_obsidian2.TFile) || f.extension !== "md") return;
+    const id = f.basename;
+    if (this.files.get(id) === f) {
+      this.retract(id);
+      this.files.delete(id);
+      this.broken.delete(id);
+      const d = this.dupIds.get(id);
+      if (d) {
+        const rest = d.filter((p) => p !== f.path);
+        this.dupIds.delete(id);
+        for (const p of rest) {
+          const g = this.app.vault.getAbstractFileByPath(p);
+          if (g instanceof import_obsidian2.TFile) {
+            this.addFile(g);
+            this.ingest(g);
+          }
+        }
+      }
+    } else {
+      const d = this.dupIds.get(id);
+      if (d) {
+        const rest = d.filter((p) => p !== f.path);
+        if (rest.length > 1) this.dupIds.set(id, rest);
+        else this.dupIds.delete(id);
+      }
+    }
+    this.v++;
+  }
+  onRename(f, oldPath) {
+    const oldId = oldPath.split("/").pop().replace(/\.md$/, "");
+    if (f instanceof import_obsidian2.TFile && (this.files.get(oldId)?.path === f.path || this.files.get(oldId) === f)) {
+      if (oldId !== f.basename) {
+        this.retract(oldId);
+        this.files.delete(oldId);
+        this.broken.delete(oldId);
+        this.addFile(f);
+        this.ingest(f);
+      }
+    } else this.onCreate(f);
+    this.v++;
+  }
+  // ---------- reading (readers ignore link notes whose main note, the From end, is missing) ----------
+  outEdges(rel, id) {
+    const r = this.schema.relationships[rel], list = this.out.get(rel)?.get(id) || [];
+    return r.storage.form === "LinkNote" ? this.exists(id) ? list : [] : list;
+  }
+  inEdges(rel, id) {
+    const r = this.schema.relationships[rel], list = this.inn.get(rel)?.get(id) || [];
+    return r.storage.form === "LinkNote" ? list.filter((e) => this.exists(e.from) && this.exists(e.via)) : list.filter((e) => this.exists(e.from));
+  }
+  target(rel, id) {
+    const e = this.outEdges(rel, id)[0];
+    return e && this.exists(e.to) ? e.to : null;
+  }
+  targets(rel, id) {
+    return this.outEdges(rel, id).map((e) => e.to).filter((t) => this.exists(t));
+  }
+  sources(rel, id) {
+    return [...new Set(this.inEdges(rel, id).map((e) => e.from))];
+  }
+  nav(rel, side, id, many) {
+    let ids = side === "from" ? this.targets(rel, id) : this.sources(rel, id);
+    if (side === "to" && this.schema.relationships[rel].ordering === "on") {
+      const onLink = this.schema.relationships[rel].storage.form === "LinkNote", ord = /* @__PURE__ */ new Map();
+      if (onLink) for (const e of this.inEdges(rel, id)) ord.set(e.from, typeof e.attrs?.order === "number" ? e.attrs.order : NaN);
+      const o = (x) => {
+        const v = this.fm(x)?.order, n = onLink ? ord.get(x) : typeof v === "number" ? v : NaN;
+        return n !== void 0 && Number.isFinite(n) && n > 0 ? n : 1e9;
+      }, c = (x) => textKey(this.fm(x)?.created) || LAST;
+      ids = [...ids].sort((a, b) => o(a) - o(b) || c(a).localeCompare(c(b)));
+    }
+    const objs = ids.map((x) => this.obj(x)).filter((o) => o !== null);
+    return many === "0..n" ? objs : objs[0] || null;
+  }
+  allEdges(rel) {
+    const out = [];
+    for (const l of this.out.get(rel)?.values() || []) out.push(...l);
+    return out;
+  }
+};
+var Obj = class {
+  constructor(S, id) {
+    this.S = S;
+    this.id = id;
+  }
+  get file() {
+    return this.S.file(this.id);
+  }
+  get fm() {
+    return this.S.fm(this.id) || {};
+  }
+  get name() {
+    return this.S.nameOf(this.id);
+  }
+  get title() {
+    return titleText(this.fm.title, this.id);
+  }
+  toString() {
+    return `${this.name}(${this.id})`;
+  }
+};
+function buildAccessors(schema) {
+  const classes = {};
+  const camel = (s) => s.replace(/_([a-z])/g, (a, c) => c.toUpperCase());
+  for (const name of keysOf(schema.objects)) {
+    const o = schema.objects[name];
+    const cls = class extends Obj {
+    };
+    Object.defineProperty(cls, "name", { value: name });
+    const def = (prop, get) => {
+      if (!Object.getOwnPropertyDescriptor(cls.prototype, prop)) Object.defineProperty(cls.prototype, prop, { get, configurable: true });
+    };
+    for (const rn of keysOf(schema.relationships)) {
+      const r = schema.relationships[rn];
+      if (r.storage.form === "ObsidianIndex") continue;
+      if (r.from.types.includes(name)) def(r.from.name, function() {
+        return this.S.nav(rn, "from", this.id, r.from.many);
+      });
+      if (r.to.types.includes(name)) def(r.to.name, function() {
+        return this.S.nav(rn, "to", this.id, r.to.many);
+      });
+    }
+    for (const a of o.attributes) def(camel(a.name), function() {
+      return this.fm[a.name];
+    });
+    classes[name] = cls;
+  }
+  return classes;
+}
+
+// src/20-tx.ts
+var import_obsidian3 = require("obsidian");
+var nodeCrypto = __toESM(require("crypto"));
+var nodePath = __toESM(require("path"));
+var nodeOs = __toESM(require("os"));
+var nodeFs = __toESM(require("fs"));
+var Refused = class extends Error {
+  constructor(problems) {
+    super(problems.map((p) => p.message).join(" "));
+    this.problems = problems;
+  }
+};
+var TrashFailed = class extends Error {
+  constructor(path, what) {
+    super(`${what} could not be moved to the system trash`);
+    this.path = path;
+  }
+};
+var NOT_REMOVED = `${STATE_DIR}/not-removed`;
+var blank = (v) => v === void 0 || v === null || v === "" || Array.isArray(v) && !v.length;
+var Tx = class {
+  // what happened, for the notice / log
+  constructor(P, title, opts = {}) {
+    this.changes = /* @__PURE__ */ new Map();
+    this.handled = /* @__PURE__ */ new Map();
+    // ruleId -> ids the action already asked about (no generic dialog for them)
+    this.exceptions = [];
+    // [ruleId, id] to record as exceptions when committed
+    this.notes = [];
+    this.P = P;
+    this.S = P.store;
+    this.title = title;
+    this.opts = opts;
+  }
+  // ---------- building the change set ----------
+  newId(name) {
+    const pre = name === "Link" ? this.S.schema.linkNotes.id_prefix : this.S.
