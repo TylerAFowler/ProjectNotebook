@@ -1,11 +1,8 @@
-// Project Notebook, build D (3 Dec 2026): a throwaway prototype built from the object definitions in
-// research/objects/ (PLAN.md 4.8, plan in research/objects/build-d-plan.md). Not product code.
-// On top of build C: the schema in code (schema.json, generated), one relationship engine (pointers and link notes,
-// in-memory indexes), transactions with a journal outside the vault, Undo / Redo from the journal history, rules
-// (constraints and expectations), every type moved onto the schema, containers and archive, knowledge, RelatedTo,
-// a first-run setup and pages drawn by the plugin. Choices the definitions do not settle are Prototype defaults
-// (research/review-notes.md, "Build D"). Undocumented Obsidian calls and page-structure reads are only the approved
-// rows of HANDOFF.md §4a.
+// Project Notebook, built from the object definitions (schema.json, generated from the design notes): the schema in
+// code, one relationship engine (pointers and link notes, in-memory indexes), transactions with a journal outside the
+// vault, Undo / Redo from the journal history, rules (constraints and expectations), containers and archive,
+// knowledge, a first-run setup and pages drawn by the plugin. Undocumented Obsidian calls and page-structure reads are
+// only the approved ones, each guarded so the plugin carries on without it.
 const { Plugin, ItemView, setIcon, getIconIds, Modal, ConfirmationModal, Notice, Menu, SuggestModal, EditorSuggest, PluginSettingTab, Setting, moment, parseYaml, stringifyYaml, normalizePath, AbstractInputSuggest, TFile, TFolder, MarkdownRenderChild, MarkdownView, Component, prepareFuzzySearch, renderMatches, editorLivePreviewField, editorInfoField, FileSystemAdapter } = require('obsidian');
 const { StateField, RangeSetBuilder, Transaction } = require('@codemirror/state');
 const { Decoration, EditorView, ViewPlugin, WidgetType } = require('@codemirror/view');
@@ -13,32 +10,36 @@ const nodeFs = require('fs'), nodePath = require('path'), nodeOs = require('os')
 
 const SCHEMA_VERSION = 1;
 const DEFAULTS = {
-  you: '', generalKnowledge: '', setupDone: false, undoHistory: 100, muted: [],
+  you: '', setupDone: false, undoHistory: 100, muted: [], hangingOff: false,
   restoreOnBack: true, restoreMode: 'back', statuses: ['in progress', 'waiting', 'blocked', 'cancelled'],
   ownView: true, brokenLinkCreates: false, aliasPickObsidian: false, homeAtStart: true,
 };
-const VIEW = 'project-notebook-note';       // Route B view type (HANDOFF §4a U3)
+const VIEW = 'project-notebook-note';       // our note view's type
 const PANEL = 'project-notebook-panel';     // the Navigator (NavigatorView)
-const PREVIEW_CLOSE_MS = 100;               // a link preview closes this long after the mouse leaves it (BD3, HANDOFF §4a U16)
-const STATE_DIR = '.project-notebook';      // plugin state in the vault (pins, recents, panel, exceptions)
+const PREVIEW_CLOSE_MS = 100;               // a link preview closes this long after the mouse leaves it
+const STATE_DIR = '.project-notebook';      // plugin state in the vault (pins, Navigator, panel, exceptions)
+// the "…-has-home" expectations behind the Hanging switch, and the type each one is about
+const HANGING = { 'E-task-has-home': 'Task', 'E-project-in-area': 'Project', 'E-knowledge-has-home': 'Note', 'E-meeting-has-home': 'Meeting', 'E-series-has-home': 'RecurringMeeting', 'E-issue-has-home': 'Issue', 'E-requirement-has-home': 'Requirement' };
+const HANGING_LABEL = { 'E-task-has-home': 'Tasks', 'E-project-in-area': 'Projects', 'E-knowledge-has-home': 'Knowledge', 'E-meeting-has-home': 'Meetings', 'E-series-has-home': 'Series', 'E-issue-has-home': 'Issues', 'E-requirement-has-home': 'Requirements' };
 const LOG_TYPES = ['work', 'issue', 'discussion', 'decision', 'next', 'delay'];
 const PRIORITIES = ['', 'high', 'medium', 'low'];
 // Fixed pages (singletons with fixed names, made at setup). type: page + page: <key>; Archive.md is the schema's
 // singleton (type: archive). Each holds one ```pn-page``` block; the plugin draws everything.
 const PAGES = [
   { key: 'home', file: 'Home.md', title: 'Home', type: 'page' },
-  { key: 'inbox', file: 'Inbox.md', title: 'Inbox', type: 'page' },
-  { key: 'projects', file: 'All projects.md', title: 'All projects', type: 'page' },
+  { key: 'warnings', file: 'Warnings.md', title: 'Warnings', type: 'page' },
+  { key: 'projects', file: 'Projects.md', title: 'Projects', type: 'page' },
   { key: 'meetings', file: 'Meetings.md', title: 'Meetings', type: 'page' },
   { key: 'people', file: 'People.md', title: 'People', type: 'page' },
+  { key: 'knowledge', file: 'Knowledge.md', title: 'Knowledge', type: 'page' },
   { key: 'archive', file: 'Archive.md', title: 'Archive', type: 'archive' },
 ];
-// The types build D creates and draws (the rest of the schema is defined but not built: E20 part 2, Q8, future)
-const BUILT = ['Task', 'Project', 'Area', 'Meeting', 'Person', 'KnowledgeBase', 'Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'];
+// The types the plugin creates and draws (the rest of the schema is defined but not built yet)
+const BUILT = ['Task', 'Project', 'Area', 'Meeting', 'Person', 'Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'];
 const KNOWLEDGE = ['Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'];
 const KNOWLEDGE_LABEL = { Note: 'Note', Runbook: 'Runbook', WriteUp: 'Write-up', FilePath: 'File path', WebLink: 'Web link' };
-const TYPE_LABEL = { Task: 'task', Project: 'project', Area: 'area', Meeting: 'meeting', Person: 'person', KnowledgeBase: 'knowledge base', ...Object.fromEntries(KNOWLEDGE.map(k => [k, KNOWLEDGE_LABEL[k].toLowerCase()])) };
-const REL_LABEL = { Attendance: 'attendance at', KnowledgeBaseIn: 'knowledge base in', KnowledgeFor: 'knowledge for', KnowledgeIn: 'item of', MeetingIn: 'meeting of', NextAction: 'next action of', NotifyWhenDone: 'tell them about', ProjectInArea: 'area of', ProjectPerson: 'involved in', RelatedTo: 'related to', SubtaskOf: 'subtask of', TaskFromMeeting: 'action item from', TaskIn: 'task in', TaskOwner: 'owner of' };
+const TYPE_LABEL = { Task: 'task', Project: 'project', Area: 'area', Meeting: 'meeting', Person: 'person', ...Object.fromEntries(KNOWLEDGE.map(k => [k, KNOWLEDGE_LABEL[k].toLowerCase()])) };
+const REL_LABEL = { Attendance: 'attendance at', KnowledgeFor: 'knowledge related to', KnowledgeIn: 'knowledge of', ProjectRelatedTo: 'related area of', MeetingIn: 'meeting of', NextAction: 'next action of', NotifyWhenDone: 'tell them about', ProjectInArea: 'area of', ProjectPerson: 'involved in', RelatedTo: 'related to', SubtaskOf: 'subtask of', TaskFromMeeting: 'action item from', TaskIn: 'task in', TaskOwner: 'owner of' };
 
 const today = () => moment().format('YYYY-MM-DD');
 const nowStamp = () => moment().format('YYYY-MM-DDTHH:mm:ss');
@@ -132,7 +133,7 @@ class Schema {
       if (!r.storage || !['Pointer', 'LinkNote', 'ObsidianIndex'].includes(r.storage.form)) bad.push(`relationship ${n}: storage`);
       else if (r.storage.form === 'Pointer' && !r.storage.property) bad.push(`relationship ${n}: a pointer needs a property`);
     }
-    for (const need of ['TaskOwner', 'SubtaskOf', 'TaskIn', 'ProjectInArea', 'KnowledgeIn', 'KnowledgeBaseIn', 'ArchivedIn', 'Attendance', 'NotifyWhenDone', 'RelatedTo', 'KnowledgeFor', 'ProjectPerson', 'MeetingIn', 'TaskFromMeeting', 'NextAction'])
+    for (const need of ['TaskOwner', 'SubtaskOf', 'TaskIn', 'ProjectInArea', 'ProjectRelatedTo', 'KnowledgeIn', 'ArchivedIn', 'Attendance', 'NotifyWhenDone', 'RelatedTo', 'KnowledgeFor', 'ProjectPerson', 'MeetingIn', 'TaskFromMeeting', 'NextAction'])
       if (!raw.relationships[need]) bad.push(`relationship ${need} (built here) is missing`);
     for (const [n, r] of Object.entries(raw.rules)) if (!['Constraint', 'Expectation'].includes(r.type)) bad.push(`rule ${n}: type "${r.type}"`);
     return bad;
@@ -143,7 +144,7 @@ class Schema {
 }
 
 // =====================================================================================================
-// Links. Plugin-written links are [[ID|Title]]; a title holding ]] gets a bare [[ID]] (N3).
+// Links. Plugin-written links are [[ID|Title]]; a title holding ]] gets a bare [[ID]].
 // =====================================================================================================
 const LINK_RE = /^\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]\s*$/;
 function linkParts(value) {

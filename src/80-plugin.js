@@ -1,7 +1,7 @@
 // =====================================================================================================
-// The plugin: wiring, events, commands, setup, the integrity check, panel state, Route B, drill-down memory
+// The plugin: wiring, events, commands, setup, the integrity check, panel state, our note view, drill-down memory
 // =====================================================================================================
-class PnBuildD extends Plugin {
+class ProjectNotebook extends Plugin {
   async onload() {
     this.settings = Object.assign({}, DEFAULTS, await this.loadData());
     window.__pn = this;
@@ -10,7 +10,7 @@ class PnBuildD extends Plugin {
     this.drill = new Map(); this.history = new Map(); this.fwd = new Map(); this.leafFile = new Map(); this.leafIds = new WeakMap(); this.nextLeafId = 1; this.backAt = 0; this.fwdAt = 0;
     this.live = new Set(); this.showDone = new Map(); this.stats = { updates: 0, built: 0, reused: 0, removed: 0, computeMs: 0 };
     this.panels = new Set(); this.pins = []; this.expanded = new Map(); this.autoOpen = new Set();
-    this.trash = new Map(); this.trashTitles = new Map(); this.recents = []; this.swapping = new WeakSet(); this.swapTries = new WeakMap();
+    this.trash = new Map(); this.trashTitles = new Map(); this.nav = { current: null, last: null, came: {}, recent: [], groups: {}, recentArch: false }; this.swapping = new WeakSet(); this.swapTries = new WeakMap();
     this.debug = { failAtStep: 0, pauseAtStep: 0, pauseMs: 0 };
     this.device = this.app.loadLocalStorage('pn-device') || (() => { const d = 'dev-' + Math.random().toString(36).slice(2, 8); this.app.saveLocalStorage('pn-device', d); return d; })();
     // step 1: the schema. A schema the plugin cannot read stops it here (nothing registered, nothing written)
@@ -56,13 +56,13 @@ class PnBuildD extends Plugin {
     this.registerEvent(this.app.vault.on('rename', (f, old) => { this.store.onRename(f, old); this.bump(); }));
     await this.rules.loadExceptions();
     await TxRunner.recover(this); // a journal left open: rolled back
-    try { this.recents = JSON.parse(await this.app.vault.adapter.read(`${STATE_DIR}/recents-${this.device}.json`)); } catch { this.recents = []; }
+    try { Object.assign(this.nav, JSON.parse(await this.app.vault.adapter.read(`${STATE_DIR}/nav-${this.device}.json`))); } catch { }
     this.registerEvent(this.app.metadataCache.on('resolved', () => this.bump()));
     this.registerEvent(this.app.workspace.on('layout-change', () => { this.swapLeaves('layout-change'); this.trackLeaves(); this.updateLive(c => c.dirty); }));
     // pressing the mouse on the panel makes it the active leaf; redrawing it then would replace the row under the mouse
-    // before the button is released, and the click would be lost (BD1). Redraw only when the highlighted note changed.
+    // before the button is released, and the click would be lost. Redraw only when the highlighted note changed.
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => { this.updateLive(c => c.dirty); const a = this.mainFile()?.basename || null; if ([...this.panels].some(p => p.lastActive !== a)) this.renderPanels(); }));
-    this.registerEvent(this.app.workspace.on('file-open', f => { if (this.refreshing) return; this.swapLeaves('file-open'); this.trackLeaves(); this.onOpenRecents(f); this.renderPanels(); }));
+    this.registerEvent(this.app.workspace.on('file-open', f => { if (this.refreshing) return; this.swapLeaves('file-open'); this.trackLeaves(); this.onOpenNav(f); this.renderPanels(); }));
     await this.refreshTrash();
     this.startMs = Math.round(performance.now() - t0);
     this.swapLeaves('start'); this.trackLeaves(); this.bump();
@@ -75,7 +75,9 @@ class PnBuildD extends Plugin {
   }
   onunload() { document.body.removeClass('pn-broken-plain'); clearInterval(this._busyT); }
   commands() {
-    const cmd = (id, name, fn, hotkeys) => this.addCommand({ id, name, callback: fn, ...(hotkeys ? { hotkeys } : {}) });
+    // the global commands are also listed in the Action palette, after the open page's actions
+    this.globalCommands = [];
+    const cmd = (id, name, fn, hotkeys) => { this.addCommand({ id, name, callback: fn, ...(hotkeys ? { hotkeys } : {}) }); if (id !== 'do') this.globalCommands.push({ id, title: name, fn }); };
     const onActive = (id, name, test, fn) => this.addCommand({ id, name, checkCallback: chk => { const a = this.mainFile()?.basename; if (!a || !test(a)) return false; if (!chk) fn(a); return true; } });
     cmd('setup', 'Set up Project Notebook', () => this.openSetup());
     cmd('new-task', 'New task', () => new TaskForm(this, this.newContext('Task', this.mainFile()?.basename)).open());
@@ -85,13 +87,14 @@ class PnBuildD extends Plugin {
     onActive('move-under', 'Move this task under…', id => this.isTask(id), id => this.pickParent(id));
     onActive('related-to', 'Mark related to…', id => this.isTask(id) || KNOWLEDGE.includes(this.nameOf(id)), id => this.isTask(id) ? this.pickRelated(id) : this.pickKnowledgeFor(id));
     onActive('delete', 'Delete this note…', id => !!this.nameOf(id), id => this.deleteAny(id));
-    onActive('archive', 'Archive or unarchive this note', id => this.schema.implements(this.nameOf(id), 'IArchivable'), id => this.store.out.get('ArchivedIn').has(id) ? this.unarchive(id) : this.archive(id));
+    onActive('archive', 'Archive or restore this note', id => !!this.nameOf(id) && (this.archived(id) || this.canOwnMark(id)), id => this.archived(id) ? this.restore(id) : this.archive(id));
     onActive('add-progress-note', 'Add progress note', id => this.isTask(id), id => new LogModal(this, id).open());
     onActive('change-title', 'Change title', id => this.fm(id)?.title != null && !!this.nameOf(id), id => new TextPrompt(this, 'Change title', this.titleOf(id), v => this.changeTitle(id, v)).open());
-    cmd('jump', 'Jump to…', () => new JumpBox(this).open(), [{ modifiers: ['Mod'], key: 'j' }]);
+    cmd('do', 'Action palette', () => new ActionPalette(this).open(), [{ modifiers: ['Mod', 'Shift'], key: 'P' }]);
+    cmd('jump', 'Navigation palette', () => new NavigationPalette(this).open(), [{ modifiers: ['Mod'], key: 'J' }]);
     cmd('check-references', 'Check references', () => this.checkReferences());
-    cmd('undo', 'Undo last action', () => this.undoLast(), [{ modifiers: ['Mod', 'Alt'], key: 'z' }]);
-    cmd('redo', 'Redo', () => this.redoLast(), [{ modifiers: ['Mod', 'Alt', 'Shift'], key: 'z' }]);
+    cmd('undo', 'Undo last action', () => this.undoLast(), [{ modifiers: ['Mod', 'Alt'], key: 'Z' }]);
+    cmd('redo', 'Redo', () => this.redoLast(), [{ modifiers: ['Mod', 'Alt', 'Shift'], key: 'Z' }]);
     cmd('history', 'History (undo an earlier action)', () => new HistoryModal(this).open());
     cmd('go-home', 'Go to Home', () => this.openId(this.page('home')));
     cmd('open-panel', 'Open the Navigator', () => this.ensurePanel(true));
@@ -118,27 +121,29 @@ class PnBuildD extends Plugin {
   // what a new task takes from the note it is made from
   contextOf(id) {
     const n = id && this.nameOf(id);
-    if (n === 'Project' || n === 'Area') return { home: id };
+    if (n === 'Project' || n === 'Area') return { homes: [id] };
     if (n === 'Meeting') return { meeting: id };
     if (n === 'Person' && !this.isYou(id)) return { notify: [id] };
     if (n === 'Task') return { parent: id };
     return {};
   }
+  // what a new note takes from the page it is made from. From its type's "All" view (Projects, Meetings, General
+  // Knowledge) it starts as an exception to its "…-has-home" expectation
   newContext(name, id) {
-    const n = id && this.nameOf(id); if (!n) return {};
+    const n = id && this.nameOf(id), key = id && !n ? this.pageKeyOf(id) : null;
+    if (key) return (name === 'Project' && key === 'projects') || (name === 'Meeting' && key === 'meetings') || (KNOWLEDGE.includes(name) && key === 'knowledge') ? { fromAll: true } : {};
+    if (!n) return {};
     if (name === 'Task') return this.contextOf(id);
-    const home = n === 'Project' || n === 'Area' ? id : n === 'Task' || n === 'Meeting' ? this.homeOf(id) : null;
-    if (name === 'Project') return home && this.nameOf(home) === 'Area' ? { area: home } : {};
-    if (name === 'Meeting') return home ? { home } : {};
-    if (name === 'KnowledgeBase') return n === 'KnowledgeBase' ? { parent: id } : home ? { parent: home } : {};
-    if (KNOWLEDGE.includes(name)) return n === 'KnowledgeBase' ? { kb: id } : home ? { forHost: home } : {};
+    const homes = n === 'Project' || n === 'Area' ? [id] : n === 'Task' || n === 'Meeting' ? this.upsOf(n === 'Task' ? (this.ancestors(id).slice(-1)[0] || id) : id).filter(h => !this.isTask(h)) : [];
+    if (name === 'Project') return { areas: homes.filter(h => this.nameOf(h) === 'Area') };
+    if (name === 'Meeting' || KNOWLEDGE.includes(name)) return { homes };
     return {};
   }
-  // the step box (prototype default): the parent's one owner; with several, You if you are one of them; else none
+  // the step box: the parent's one owner; with several, You if you are one of them; else none
   stepOwner(parent) { const o = this.ownersOf(parent); if (o.length === 1) return [o[0]]; const y = this.you(); return y && o.includes(y) ? [y] : []; }
   newMenu(e) {
     const m = new Menu(), cur = this.mainFile()?.basename;
-    for (const n of ['Task', 'Project', 'Area', 'Meeting', 'Person', 'KnowledgeBase']) m.addItem(i => i.setTitle(cap(TYPE_LABEL[n])).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
+    for (const n of ['Task', 'Project', 'Area', 'Meeting', 'Person']) m.addItem(i => i.setTitle(cap(TYPE_LABEL[n])).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
     m.addSeparator(); for (const n of KNOWLEDGE) m.addItem(i => i.setTitle(KNOWLEDGE_LABEL[n]).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
     m.showAtMouseEvent(e);
   }
@@ -148,18 +153,25 @@ class PnBuildD extends Plugin {
     const cur = new Set(this.store.targets('ProjectPerson', project));
     new MultiPickModal(this, `People involved in ${this.titleOf(project)}`, this.people(), cur, async (picked, news) => { const tx = new Tx(this, `Involved people: ${this.titleOf(project)}`); for (const p of cur) if (!picked.has(p)) tx.detach('ProjectPerson', project, p); for (const p of picked) if (!cur.has(p)) tx.attach('ProjectPerson', project, p); for (const p of this.peopleIn(tx, news.map(name => ({ name })))) tx.attach('ProjectPerson', project, p); await this.runOrShow(tx); }, '+ New person').open();
   }
-  objectMenu(id, e) {
-    const n = this.nameOf(id), m = new Menu(), add = (t, fn) => m.addItem(i => i.setTitle(t).onClick(fn));
-    add('Edit', () => this.openEdit(id));
-    if (n === 'Task') { add('Add subtask', () => new TaskForm(this, { parent: id }).open()); add('Add progress note', () => new LogModal(this, id).open()); add('Cancel it', () => this.requestDone(id, true, true)); add('Move under…', () => this.pickParent(id)); if (this.parentOf(id)) add('Move to top level', () => this.moveUnder(id, null)); add('Mark related to…', () => this.pickRelated(id)); }
-    if (n === 'Project') { add('Set next action…', () => this.pickNextAction(id)); add('Write where I left off', () => new TextPrompt(this, `Where I left off: ${this.titleOf(id)}`, this.fm(id).left_off || '', v => this.writeLeftOff(id, v)).open()); add('Involved people…', () => this.pickPeople(id)); }
+  // One list of a note's actions: the ⋯ menu and the Action palette both read it. `group` 2 = after the separator.
+  pageActions(id) {
+    const n = this.nameOf(id), out = [], add = (title, fn, group = 1) => out.push({ title, fn, group });
+    if (!n) return out;
+    // archived: read-only for our actions; what only changes links stays (Move under…, Mark related to…, + Subtask)
+    const arch = this.archived(id);
+    if (!arch) add('Edit', () => this.openEdit(id));
+    if (n === 'Task') { add('Add subtask', () => new TaskForm(this, { parent: id }).open()); if (!arch) { add('Add progress note', () => new LogModal(this, id).open()); add('Cancel it', () => this.requestDone(id, true, true)); } add('Move under…', () => this.pickParent(id)); if (this.parentOf(id)) add('Move to top level', () => this.moveUnder(id, null)); add('Mark related to…', () => this.pickRelated(id)); }
+    if (n === 'Project') { add('Set next action…', () => this.pickNextAction(id)); if (!arch) add('Write where I left off', () => new TextPrompt(this, `Where I left off: ${this.titleOf(id)}`, this.fm(id).left_off || '', v => this.writeLeftOff(id, v)).open()); add('Involved people…', () => this.pickPeople(id)); }
     if (KNOWLEDGE.includes(n)) add('Mark related to…', () => this.pickKnowledgeFor(id));
-    if (n === 'Person' && !this.isYou(id)) add(this.fm(id).inactive ? 'Mark active' : 'Mark inactive', () => this.setInactive(id, !this.fm(id).inactive));
-    if (this.schema.implements(n, 'IContainer') && id !== this.settings.generalKnowledge) add('Move contents to…', () => this.pickContainerFor(id, `Move the contents of ${this.titleOf(id)} to…`, t => this.moveContentsTo(id, t)));
-    if (this.schema.implements(n, 'IArchivable') && id !== this.settings.generalKnowledge) { if (this.store.out.get('ArchivedIn').has(id)) add('Unarchive', () => this.unarchive(id)); else add('Archive', () => this.archive(id)); }
-    m.addSeparator();
-    const on = this.pins.includes(id); add(on ? 'Unpin from the Navigator' : 'Pin to the Navigator', () => this.togglePin(id));
-    if (!this.isYou(id) && id !== this.settings.generalKnowledge) add('Delete…', () => this.deleteAny(id));
+    if (this.schema.implements(n, 'IContainer')) add('Move contents to…', () => this.pickContainerFor(id, `Move the contents of ${this.titleOf(id)} to…`, t => this.moveContentsTo(id, t)));
+    if (arch) add('Restore…', () => this.restore(id)); else if (this.canOwnMark(id)) add('Archive…', () => this.archive(id));
+    const on = this.pins.includes(id); add(on ? 'Unpin from the Navigator' : 'Pin to the Navigator', () => this.togglePin(id), 2);
+    if (!this.isYou(id)) add('Delete…', () => this.deleteAny(id), 2);
+    return out;
+  }
+  objectMenu(id, e) {
+    const m = new Menu(); let g = 1;
+    for (const a of this.pageActions(id)) { if (a.group !== g) { m.addSeparator(); g = a.group; } m.addItem(i => i.setTitle(a.title).onClick(a.fn)); }
     m.showAtMouseEvent(e);
   }
 
@@ -201,27 +213,23 @@ class PnBuildD extends Plugin {
   pageText(p) { return `---\n${stringifyYaml({ type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title })}---\n\`\`\`pn-page\n\`\`\`\n`; }
   missingPages() { return PAGES.filter(p => !(this.app.vault.getAbstractFileByPath(p.file) instanceof TFile)); }
   async ensurePages() {
-    const miss = this.missingPages(), gk = this.settings.generalKnowledge && !this.exists(this.settings.generalKnowledge);
-    if (!miss.length && !gk) return;
+    const miss = this.missingPages();
+    if (!miss.length) return;
     const tx = new Tx(this, 'Put back missing pages', { raw: true });
     for (const p of miss) tx.createAt(p.file, { type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title }, '```pn-page\n```\n');
-    let newGk = null;
-    if (gk) { newGk = tx.create('KnowledgeBase', 'General Knowledge', {}, bodyFor('KnowledgeBase', 'Knowledge that belongs to no one project or area.')); }
     const r = await this.runOrShow(tx); if (!r?.ok) return;
-    if (newGk) { this.settings.generalKnowledge = newGk; await this.save(); }
-    new Notice(`Project Notebook put back: ${[...miss.map(p => p.title), ...(newGk ? ['General Knowledge'] : [])].join(', ')}.`, 8000);
+    new Notice(`Project Notebook put back: ${miss.map(p => p.title).join(', ')}.`, 8000);
     this.note('pages-repaired', miss.map(p => p.file));
   }
   async runSetup(name, areas) {
     const tx = new Tx(this, this.settings.setupDone ? 'Set up again (repair)' : 'Set up Project Notebook', { raw: true });
     for (const p of this.missingPages()) { const id = tx.createAt(p.file, { type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title }, '```pn-page\n```\n'); }
-    let gk = this.settings.generalKnowledge && this.exists(this.settings.generalKnowledge) ? null : tx.create('KnowledgeBase', 'General Knowledge', {}, bodyFor('KnowledgeBase', 'Knowledge that belongs to no one project or area.'));
     let you = this.you() ? null : tx.create('Person', name, {}, PERSON_BODY);
     const have = new Set(this.ofName('Area', true).map(a => norm(this.titleOf(a))));
     const made = [];
     for (const a of areas) { if (have.has(norm(a))) continue; have.add(norm(a)); made.push(tx.create('Area', a, { ordered: true }, bodyFor('Area', ''))); }
     if (!tx.isEmpty()) { const r = await this.run(tx); if (!r?.ok) return false; }
-    if (gk) this.settings.generalKnowledge = gk; if (you) this.settings.you = you;
+    if (you) this.settings.you = you;
     const first = !this.settings.setupDone; this.settings.setupDone = true; await this.save();
     if (!(await this.app.vault.adapter.exists(STATE_DIR))) await this.app.vault.adapter.mkdir(STATE_DIR);
     if (!(await this.app.vault.adapter.exists(`${STATE_DIR}/exceptions.json`))) await this.rules.saveExceptions();
@@ -234,7 +242,7 @@ class PnBuildD extends Plugin {
     return true;
   }
 
-  // ---------- the integrity check (concepts/IntegrityCheck.md): every constraint over the whole vault ----------
+  // ---------- the integrity check: every constraint over the whole vault ----------
   checkReferences() {
     const t0 = performance.now(), rows = [], add = (id, rule, what, act) => rows.push({ id, rule, what, act });
     const tx = new Tx(this, 'check'), v = tx.view(), objects = [...this.store.files.keys()].filter(id => this.nameOf(id) || this.isLinkNote(id));
@@ -296,7 +304,7 @@ class PnBuildD extends Plugin {
     return { ok: true };
   }
 
-  // ---------- Route B (U3 to U7), from build C ----------
+  // ---------- our note view ----------
   swapLeaves(why) {
     if (!this.settings.ownView || this.viewBroken) return;
     const ws = this.app.workspace;
@@ -330,11 +338,11 @@ class PnBuildD extends Plugin {
         if (active) this.app.workspace.setActiveLeaf(leaf, { focus: false });
       } catch (e) { console.error(e); }
     }
-    if (typeof this.app.workspace.updateTitle === 'function') this.app.workspace.updateTitle(); // U1 (approved, undocumented)
+    if (typeof this.app.workspace.updateTitle === 'function') this.app.workspace.updateTitle(); // approved, undocumented
     this.app.workspace.iterateAllLeaves(l => { const v = l.view; if (v instanceof MarkdownView && v.getMode() === 'preview' && v.file !== f) v.previewMode.rerender(true); });
   }
 
-  // ---------- drill-down memory with Back and Forward (build A, C13) ----------
+  // ---------- drill-down memory with Back and Forward ----------
   leafId(leaf) { if (!this.leafIds.has(leaf)) this.leafIds.set(leaf, this.nextLeafId++); return this.leafIds.get(leaf); }
   installNavTriggers() {
     const mark = (dir, why) => { if (dir === 'back') this.backAt = Date.now(); else this.fwdAt = Date.now(); this.navWhy = why; };
@@ -344,7 +352,7 @@ class PnBuildD extends Plugin {
     this.registerDomEvent(document, 'keydown', keyNav('document'), { capture: true });
     this.registerDomEvent(document, 'mouseup', e => { if (e.button === 3) mark('back', 'mouse back button'); if (e.button === 4) mark('fwd', 'mouse forward button'); }, { capture: true });
   }
-  // ---------- link previews close soon after the mouse leaves (BD3, HANDOFF §4a U16) ----------
+  // ---------- link previews close soon after the mouse leaves ----------
   // Obsidian waits about 300 ms, and keeps a preview that was clicked into open until a click elsewhere. Its preview
   // has no public way to close it: we call its own hide() (undocumented) and leave everything else to Obsidian. A
   // preview typed in is left to Obsidian (open until a click elsewhere). If hide() is missing, Obsidian's timing applies.
@@ -390,7 +398,7 @@ class PnBuildD extends Plugin {
     if (restored.length) this.updateLive(c => restored.some(p => c.stateKey?.()?.startsWith(p)));
   }
 
-  // ---------- Reading view: the heading that repeats the title hidden (U13); "+ Add progress note" under Log ----------
+  // ---------- Reading view: the heading that repeats the title hidden; "+ Add progress note" under Log ----------
   postProcess(el, ctx) {
     const id = ctx.sourcePath.split('/').pop().replace(/\.md$/, ''), t = this.fm(id)?.title;
     if (t != null) for (const h of el.querySelectorAll('h1')) if (h.textContent.trim() === String(t).trim()) h.addClass('pn-title-h1');
@@ -398,7 +406,7 @@ class PnBuildD extends Plugin {
     const lh = [...el.querySelectorAll('h2')].find(h => h.textContent.trim() === 'Log');
     if (lh && !el.querySelector('.pn-addlog')) { const b = createEl('button', { cls: 'pn-addlog', text: '+ Add progress note' }); b.onclick = e => { e.preventDefault(); new LogModal(this, id).open(); }; lh.insertAdjacentElement('afterend', b); }
   }
-  // U12: a link picked in Obsidian's own [[ list by an ALIAS gets the title as its words (setting)
+  // a link picked in Obsidian's own [[ list by an ALIAS gets the title as its words (setting)
   aliasPickListener() {
     return EditorView.updateListener.of(u => {
       if (!u.docChanged || this.settings.aliasPickObsidian) return;
@@ -445,19 +453,50 @@ class PnBuildD extends Plugin {
   savePins() { return this.writeState('pins.json', this.pins); }
   saveExpanded() { clearTimeout(this._expT); this._expT = setTimeout(() => this.writeState(`panel-${this.device}.json`, { open: [...this.expanded].filter(([k, v]) => v && !this.autoOpen.has(k)).map(([k]) => k) }), 400); }
   async togglePin(id) { const on = this.pins.includes(id); this.pins = on ? this.pins.filter(p => p !== id) : [...this.pins, id]; await this.savePins(); this.renderPanels(); }
-  onOpenRecents(f) { if (!f) return; this.recents = [f.basename, ...this.recents.filter(p => p !== f.basename)].slice(0, 30); clearTimeout(this._recT); this._recT = setTimeout(() => this.writeState(`recents-${this.device}.json`, this.recents), 500); }
-  // Current: the top of the chain the note belongs to (its project or area, else itself)
-  coreOf(id) {
+  saveNav() { clearTimeout(this._navT); this._navT = setTimeout(() => this.writeState(`nav-${this.device}.json`, this.nav), 500); }
+  typeLabelOf(id) { const n = this.nameOf(id); return n === 'Task' && this.parentOf(id) ? 'subtask' : TYPE_LABEL[n] || ''; }
+  // what is one up from a note: a subtask's parent task; a task's projects and areas; a project's areas; a
+  // meeting's or a knowledge item's projects and areas. Areas and people are at the top
+  upsOf(id) {
     const n = this.nameOf(id);
-    if (n === 'Project' || n === 'Area' || n === 'Person' || n === 'KnowledgeBase') return { core: id, path: [] };
-    if (n === 'Meeting') { const h = this.store.target('MeetingIn', id); return h ? { core: h, path: [`g:meetings:${h}`, id] } : { core: id, path: [] }; }
-    if (KNOWLEDGE.includes(n)) { const kb = this.store.target('KnowledgeIn', id); return kb ? { core: kb, path: [id] } : { core: id, path: [] }; }
-    if (n !== 'Task') return null;
-    const h = this.homeOf(id);
-    if (h) { const chain = [id]; let p = this.parentOf(id); while (p && !chain.includes(p)) { chain.unshift(p); p = this.parentOf(p); } return { core: h, path: [...(this.nameOf(h) === 'Area' ? [`g:routine:${h}`] : []), ...chain] }; }
-    const anc = this.ancestors(id), root = anc.length ? anc[anc.length - 1] : id;
-    return { core: root, path: [...anc.slice(0, -1).reverse(), id].filter(x => x !== root) };
+    if (n === 'Task') { const p = this.parentOf(id); return p ? [p] : this.containersOf(id); }
+    if (n === 'Project') return this.areasOf(id).filter(a => this.exists(a));
+    if (n === 'Meeting' || KNOWLEDGE.includes(n)) return this.ownParentsOf(id);
+    return [];
+  }
+  // several parents: the one you came through; else the one you last came through (per item, per device); else none
+  pickUp(id, via) {
+    const ups = this.upsOf(id); if (ups.length === 1) return ups[0];
+    if (via && ups.includes(via)) return via;
+    const c = this.nav.came[id]; return c && ups.includes(c) ? c : null;
+  }
+  // Current: one up from the note, itself when it is at the top or its parent is not known
+  upOf(id, via) { return this.pickUp(id, via) || id; }
+  // the hierarchy a note is in, for Recent: its smallest container (the project; the area for routine work)
+  hierOf(id) {
+    const n = this.nameOf(id);
+    if (n === 'Task') { const a = this.ancestors(id), top = a.length ? a[a.length - 1] : id; return this.pickUp(top) || top; }
+    if (n === 'Meeting' || KNOWLEDGE.includes(n)) return this.pickUp(id) || id;
+    return id;
+  }
+  // a note of ours was opened: Current moves one up from it, the note left goes to Recent when it was in another
+  // hierarchy. Opening a view (or any other note) changes nothing
+  onOpenNav(f) {
+    const id = f?.basename; if (!id || !this.nameOf(id)) return;
+    const nav = this.nav, prev = nav.last && this.exists(nav.last) && this.nameOf(nav.last) ? nav.last : null;
+    if (prev === id) return;
+    const ups = this.upsOf(id);
+    // came through: the note you were on, or the Current you picked it from (moving between siblings)
+    const via = prev && ups.includes(prev) ? prev : nav.current && ups.includes(nav.current) ? nav.current : null;
+    if (via && ups.length > 1) nav.came[id] = via;
+    if (prev) { const h = this.hierOf(prev); if (h !== this.hierOf(id)) nav.recent = [{ id: prev, h }, ...nav.recent.filter(r => r.h !== h && r.id !== prev)].slice(0, 30); }
+    const was = nav.current && this.exists(nav.current) ? this.nameOf(nav.current) : null;
+    nav.current = this.upOf(id, via); nav.last = id;
+    // groups stay open moving between the same kind of Current; a change of kind closes them
+    if (was !== this.nameOf(nav.current)) nav.groups = {};
+    this.note('nav', { id, current: nav.current, via });
+    this.saveNav();
   }
 }
-Object.assign(PnBuildD.prototype, TaskModel, ObjectModel);
-module.exports = PnBuildD;
+Object.assign(ProjectNotebook.prototype, TaskModel, ObjectModel);
+module.exports = ProjectNotebook;

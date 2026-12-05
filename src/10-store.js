@@ -122,8 +122,13 @@ class Store {
   sources(rel, id) { return [...new Set(this.inEdges(rel, id).map(e => e.from))]; }
   nav(rel, side, id, many) {
     let ids = side === 'from' ? this.targets(rel, id) : this.sources(rel, id);
-    // an ordered relationship (SubtaskOf, TaskIn) reads back in its order: `order`, then when it was made
-    if (side === 'to' && this.schema.relationships[rel].ordering === 'on') { const o = x => { const n = Number(this.fm(x)?.order); return Number.isFinite(n) && n > 0 ? n : 1e9; }, c = x => String(this.fm(x)?.created || ''); ids = [...ids].sort((a, b) => o(a) - o(b) || c(a).localeCompare(c(b))); }
+    // an ordered relationship (SubtaskOf: `order` on the part; TaskIn: `order` on the link note, one per parent)
+    if (side === 'to' && this.schema.relationships[rel].ordering === 'on') {
+      const onLink = this.schema.relationships[rel].storage.form === 'LinkNote', ord = new Map();
+      if (onLink) for (const e of this.inEdges(rel, id)) ord.set(e.from, Number(e.attrs?.order));
+      const o = x => { const n = onLink ? ord.get(x) : Number(this.fm(x)?.order); return Number.isFinite(n) && n > 0 ? n : 1e9; }, c = x => String(this.fm(x)?.created || '');
+      ids = [...ids].sort((a, b) => o(a) - o(b) || c(a).localeCompare(c(b)));
+    }
     const objs = ids.map(x => this.obj(x)).filter(Boolean);
     return many === '0..n' ? objs : objs[0] || null;
   }

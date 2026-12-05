@@ -17,11 +17,86 @@ function ask(P, title, text, buttons) {
     m.open();
   });
 }
+// Archive and Restore: one question with the tree of parts, each a tick box. The boxes follow
+// the rule for now: a part whose every parent is being archived goes along (ticked, fixed); a part with another
+// active parent stays active, and can be ticked only if it can carry its own mark. Archive never changes links.
+class ArchiveDialog {
+  constructor(P, root, kind) { this.P = P; this.root = root; this.kind = kind; this.extra = new Set(); }
+  // archive: everything archived once the root and the ticked parts are
+  going() {
+    const P = this.P, set = new Set([this.root, ...this.extra]); let grew = true;
+    while (grew) { grew = false; for (const x of [...set]) for (const y of P.partsOf(x)) if (!set.has(y) && !P.archived(y) && P.parentsOf(y).every(p => set.has(p) || P.archived(p))) { set.add(y); grew = true; } }
+    return set;
+  }
+  // restore: the archived things holding it, nearest with an own mark (its parents, theirs…)
+  holders(id, seen = new Set()) {
+    const P = this.P, out = [];
+    for (const p of P.parentsOf(id)) { if (seen.has(p)) continue; seen.add(p); if (P.ownMark(p)) out.push(p); else if (P.archived(p)) out.push(...this.holders(p, seen)); }
+    return [...new Set(out)];
+  }
+  // the parts under the root with their own mark (they stay archived on Restore unless ticked)
+  markedParts() { const P = this.P, out = [], seen = new Set([this.root]); const walk = x => { for (const y of P.partsOf(x)) { if (seen.has(y)) continue; seen.add(y); if (P.ownMark(y)) out.push(y); walk(y); } }; walk(this.root); return out; }
+  async open() { return this.kind === 'archive' ? this.openArchive() : this.openRestore(); }
+  rowFor(box, id, depth, state, onTick) {
+    const P = this.P, l = box.createEl('label', { cls: 'pn-archrow' + (state.fixed ? ' is-fixed' : '') }); l.style.paddingLeft = `${depth * 1.2}em`;
+    const cb = l.createEl('input', { type: 'checkbox' }); cb.checked = state.ticked; cb.disabled = !!state.fixed; cb.onchange = () => onTick(cb.checked);
+    l.appendText(` ${P.titleOf(id)} `); l.createSpan({ cls: 'pn-sub', text: P.typeLabelOf(id) + (state.note ? ' · ' + state.note : '') });
+    return cb;
+  }
+  async openArchive() {
+    const P = this.P, root = this.root, frag = createFragment(), intro = frag.createDiv({ cls: 'pn-sub' }), box = frag.createDiv({ cls: 'pn-archtree' });
+    let allCb = null;
+    const draw = () => {
+      box.empty(); const go = this.going(), optional = [];
+      this.rowFor(box, root, 0, { ticked: true, fixed: true }, () => { });
+      const seen = new Set([root]);
+      const walk = (x, depth) => {
+        for (const y of P.byTitle(P.partsOf(x))) {
+          if (seen.has(y) || (P.archived(y) && !go.has(y))) continue; seen.add(y);
+          if (go.has(y) && !this.extra.has(y)) { this.rowFor(box, y, depth, { ticked: true, fixed: true, note: 'goes with it' }, () => { }); walk(y, depth + 1); continue; }
+          const can = P.canOwnMark(y), others = P.parentsOf(y).filter(p => !go.has(p) && !P.archived(p));
+          if (can) optional.push(y);
+          this.rowFor(box, y, depth, { ticked: this.extra.has(y), fixed: !can, note: `stays active: also in ${others.map(p => P.titleOf(p)).join(', ')}` }, on => { if (on) this.extra.add(y); else this.extra.delete(y); draw(); });
+          if (this.extra.has(y)) walk(y, depth + 1);
+        }
+      };
+      walk(root, 1);
+      const n = go.size - 1; intro.setText(n ? `${plural(n, 'thing')} under it go${n === 1 ? 'es' : ''} to the archive with it. Links are kept; Restore brings them back.` : 'Links are kept; Restore brings it back.');
+      if (optional.length) { const al = box.createEl('label', { cls: 'pn-archrow pn-archall' }); allCb = al.createEl('input', { type: 'checkbox' }); allCb.checked = optional.every(x => this.extra.has(x)); al.appendText(' All (archive the ones in other places too)'); allCb.onchange = () => { for (const x of optional) { if (allCb.checked) this.extra.add(x); else this.extra.delete(x); } draw(); }; }
+    };
+    draw();
+    const a = await ask(P, `Archive ${P.titleOf(root)}?`, frag, [['go', 'Archive', { cta: true }], ['back', 'Back', { cancel: true }]]);
+    if (a !== 'go') return false;
+    return P.applyArchive('archive', root, [root, ...this.extra]);
+  }
+  async openRestore() {
+    const P = this.P, root = this.root, name = P.titleOf(root);
+    if (!P.ownMark(root)) {
+      // archived only through its parents: it cannot be restored alone
+      const hs = this.holders(root), names = hs.map(h => P.titleOf(h)).join(', ');
+      const a = await ask(P, `Restore ${name}?`, `${name} is archived because ${hs.length === 1 ? names + ' is' : names + ' are'} archived. It cannot be restored on its own.`, [['also', `Restore ${names} too`, { cta: true }], ['back', 'Back', { cancel: true }]]);
+      if (a !== 'also') return false;
+      return P.applyArchive('restore', hs[0], hs);
+    }
+    const frag = createFragment(), parts = this.markedParts(), picked = new Set();
+    const stays = () => { const ps = P.parentsOf(root); return ps.length && ps.every(p => P.archived(p)) ? this.holders(root) : []; };
+    const st = stays();
+    frag.createDiv({ cls: 'pn-sub', text: 'What is archived only through it comes back with it.' + (st.length ? ` It stays archived because ${st.map(h => P.titleOf(h)).join(', ')} ${st.length === 1 ? 'is' : 'are'} archived.` : '') });
+    if (parts.length) {
+      frag.createDiv({ cls: 'pn-ngroup', text: 'Archived on their own (they stay archived unless ticked)' });
+      const box = frag.createDiv({ cls: 'pn-archtree' });
+      for (const x of parts) this.rowFor(box, x, 0, { ticked: false }, on => { if (on) picked.add(x); else picked.delete(x); });
+    }
+    const a = await ask(P, `Restore ${name}?`, frag, [['go', 'Restore', { cta: true }], ...(st.length ? [['also', `Restore ${st.map(h => P.titleOf(h)).join(', ')} too`]] : []), ['back', 'Back', { cancel: true }]]);
+    if (a !== 'go' && a !== 'also') return false;
+    return P.applyArchive('restore', root, [root, ...picked, ...(a === 'also' ? st : [])]);
+  }
+}
 class TextPrompt extends Modal {
   constructor(P, title, value, onOk) { super(P.app); this.t = title; this.v = value; this.ok = onOk; }
   onOpen() { this.setTitle(this.t); const i = this.contentEl.createEl('input', { type: 'text', value: this.v || '' }); i.style.width = '100%'; i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); this.close(); this.ok(i.value); } }; setTimeout(() => { i.focus(); i.select(); }, 0); }
 }
-// newLabel: offer "+ New person: X" for what was typed (BD8), as the forms' person boxes do
+// newLabel: offer "+ New person: X" for what was typed as the forms' person boxes do
 class PickModal extends SuggestModal {
   constructor(P, items, placeholder, onPick, newLabel) { super(P.app); this.items = items; this.onPick = onPick; this.newLabel = newLabel; this.setPlaceholder(placeholder); }
   getSuggestions(q) {
@@ -33,7 +108,7 @@ class PickModal extends SuggestModal {
   renderSuggestion(i, el) { el.createDiv({ text: i.label, cls: i.showDone ? 'pn-sub' : '' }); if (i.sub) el.createDiv({ cls: 'pn-sub', text: i.sub }); }
   onChooseSuggestion(i) { this.onPick(i); }
 }
-// tick several (Related to…, Involved people); with `newLabel`, a name nobody has can be added as new (BD8)
+// tick several (Related to…, Involved people); with `newLabel`, a name nobody has can be added as new
 class MultiPickModal extends Modal {
   constructor(P, title, ids, current, onSave, newLabel) { super(P.app); this.P = P; this.t = title; this.ids = ids; this.sel = new Set(current); this.onSave = onSave; this.newLabel = newLabel; this.news = []; }
   onOpen() {
@@ -75,7 +150,7 @@ class ReportModal extends Modal {
     btn(row, 'Copy the report', async () => { await navigator.clipboard.writeText(this.rows.map(r => `${r.id}\t${r.rule}\t${r.what}`).join('\n')); new Notice('Report copied'); });
   }
 }
-// the Undo history (Q36): newest first; Undo on an action, Redo on an undo. Stays open after each one (BD7).
+// the Undo history: newest first; Undo on an action, Redo on an undo. Stays open after each one.
 class HistoryModal extends Modal {
   constructor(P) { super(P.app); this.P = P; this.busy = false; }
   onOpen() { this.setTitle('History'); this.contentEl.addClass('pn-report'); this.draw(); }
@@ -92,7 +167,7 @@ class HistoryModal extends Modal {
   }
   onClose() { this.contentEl.empty(); }
 }
-// P11: one text box, Enter saves, date in words with backfill, no future dates, entry types
+// one text box, Enter saves, date in words with backfill, no future dates, entry types
 class LogModal extends Modal {
   constructor(P, id) { super(P.app); this.P = P; this.id = id; }
   onOpen() {
@@ -132,7 +207,7 @@ class ListSuggest extends AbstractInputSuggest {
   open() { super.open(); this.isOpen = true; }
   close() { super.close(); this.isOpen = false; }
 }
-// the shared form frame: fields, chips, single pickers, Enter / Ctrl+Enter, Discard question (P3, P4, P6)
+// the shared form frame: fields, chips, single pickers, Enter / Ctrl+Enter, Discard question
 class FormBase extends Modal {
   constructor(P) { super(P.app); this.P = P; this.sugs = []; this.added = []; this.confirmed = false; this.draws = {}; }
   key(o) { return JSON.stringify(o, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) && (x.id || x.name)) ? (x.id ? 'i:' + x.id : 'n:' + x.name) : x); }
@@ -160,7 +235,8 @@ class FormBase extends Modal {
   // chips: people ({id} or {name}) when `people`, else ids
   chips(label, key, itemsFn, opts = {}) {
     const P = this.P, v = this.v, w = this.field(label), box = w.createDiv({ cls: 'pn-chips' }), inp = createEl('input', { type: 'text', attr: { placeholder: opts.placeholder || 'Type a name' } });
-    const lab = x => opts.people ? this.label(x) : P.titleOf(x);
+    const lab = x => opts.people ? this.label(x) : P.titleOf(x) + (P.archived(x) && !this.arch ? ' (archived)' : '');
+    if (opts.archBox) this.archBox(w.querySelector('label'));
     const draw = () => {
       box.querySelectorAll('.pn-chip').forEach(e => e.remove());
       for (const r of v[key]) { const ch = createSpan({ cls: 'pn-chip', text: lab(r) }); const x = ch.createSpan({ cls: 'pn-x', text: ' ×' }); x.onclick = () => { v[key] = v[key].filter(p => p !== r); draw(); opts.onChange?.(); }; box.insertBefore(ch, inp); }
@@ -175,8 +251,17 @@ class FormBase extends Modal {
     inp.addEventListener('keydown', e => { if (e.key === 'Backspace' && !inp.value && v[key].length) { v[key].pop(); draw(); opts.onChange?.(); } });
     return w;
   }
+  // the archive check box of a form (tools follow the open page): ticked, its project and area boxes offer
+  // archived ones too. It starts ticked when the form is opened from an archived page
+  archBox(labelEl) {
+    const lab = createEl('label', { cls: 'pn-formarch' }), cb = lab.createEl('input', { type: 'checkbox' }); labelEl.insertAdjacentElement('beforebegin', lab);
+    cb.checked = !!this.arch; lab.appendText(' archive'); lab.setAttr('aria-label', 'Offer archived projects and areas too');
+    cb.onchange = () => { this.arch = cb.checked; for (const d of Object.values(this.draws)) d(); };
+  }
   personItems() { const P = this.P; return () => P.people().map(id => ({ label: P.isYou(id) ? `You (${P.titleOf(id)})` : P.titleOf(id), title: P.titleOf(id), id })); }
-  containerItems(names) { const P = this.P; return () => P.containers(names).map(id => ({ label: P.titleOf(id), title: P.titleOf(id), id, sub: names.length > 1 ? TYPE_LABEL[P.nameOf(id)] : '' })); }
+  containerItems(names, exclude) { const P = this.P; return () => P.containers(names, !!this.arch).filter(id => id !== exclude).map(id => ({ label: P.titleOf(id) + (P.archived(id) ? ' (archived)' : ''), title: P.titleOf(id), id, sub: names.length > 1 ? TYPE_LABEL[P.nameOf(id)] : '' })); }
+  // forms follow the open page: opened from an archived page, the archive box starts ticked
+  pageArch() { const cur = this.P.mainFile()?.basename; return !!cur && !!this.P.nameOf(cur) && this.P.archived(cur); }
   footer(another) {
     const c = this.contentEl; this.err = c.createDiv({ cls: 'pn-err' });
     const foot = c.createDiv({ cls: 'pn-foot' }); this.addedEl = foot.createDiv({ cls: 'pn-added' });
@@ -201,26 +286,30 @@ class TaskForm extends FormBase {
     const P = this.P, ex = this.existing;
     if (ex) {
       const fm = P.fm(ex);
-      return { title: P.titleOf(ex), home: P.store.target('TaskIn', ex), meeting: P.store.target('TaskFromMeeting', ex), owners: P.ownersOf(ex).map(id => ({ id })), notify: P.notifyOf(ex).map(id => ({ id })), related: P.store.targets('RelatedTo', ex), due: fm.due ? String(fm.due) : '', status: fm.done === true ? (fm.status === 'cancelled' ? 'cancelled' : 'done') : (fm.status || 'open'), target: fm.target != null ? String(fm.target) : '', priority: fm.priority || '', branch: fm.branch != null ? String(fm.branch) : '', needed: '' };
+      return { title: P.titleOf(ex), homes: P.store.targets('TaskIn', ex), meeting: P.store.target('TaskFromMeeting', ex), owners: P.ownersOf(ex).map(id => ({ id })), notify: P.notifyOf(ex).map(id => ({ id })), related: P.store.targets('RelatedTo', ex), due: fm.due ? String(fm.due) : '', status: fm.done === true ? (fm.status === 'cancelled' ? 'cancelled' : 'done') : (fm.status || 'open'), target: fm.target != null ? String(fm.target) : '', priority: fm.priority || '', branch: fm.branch != null ? String(fm.branch) : '', needed: '' };
     }
     const c = this.ctx, y = P.you();
     // a subtask starts with no owner (its parent's owners are offered as chips); a top-level task with You
     const owners = c.owners ? c.owners.map(id => ({ id })) : (!c.parent && y ? [{ id: y }] : []);
-    return { title: c.title || '', home: c.home || null, meeting: c.meeting || null, owners, notify: (c.notify || []).map(id => ({ id })), related: [], due: '', status: 'open', target: '', priority: '', branch: '', needed: '' };
+    return { title: c.title || '', homes: [...(c.homes || [])], meeting: c.meeting || null, owners, notify: (c.notify || []).map(id => ({ id })), related: [], due: '', status: 'open', target: '', priority: '', branch: '', needed: '' };
   }
   onOpen() {
     const P = this.P, c = this.contentEl, ex = this.existing; c.addClass('pn-form');
     this.v = this.initial(); this.start = this.initial(); const v = this.v;
-    const parent = ex ? P.parentOf(ex) : this.ctx.parent || null; this.parent = parent;
+    const parent = ex ? P.parentOf(ex) : this.ctx.parent || null; this.parent = parent; this.arch = this.pageArch();
     this.setTitle(ex ? 'Edit task' : parent ? `New subtask of ${P.titleOf(parent)}` : this.ctx.meeting ? `Action item: ${P.titleOf(this.ctx.meeting)}` : 'New task');
     P.note('form-open', { kind: 'task', parent, edit: ex });
     const ti = this.titleInput = this.text(this.field('Title'), 'title', 'What needs doing?');
     if (parent) c.createDiv({ cls: 'pn-sub', text: `Part of: ${[...P.ancestors(parent).reverse(), parent].map(a => P.titleOf(a)).join(' › ')}` });
+    // projects and areas: several, none primary. A subtask is where its parent is; an action item with none of
+    // its own uses its meeting's
+    if (parent) { const hs = P.containersOf(parent); c.createDiv({ cls: 'pn-sub', text: `Projects and areas: ${hs.length ? hs.map(h => P.titleOf(h)).join(', ') : 'none'} (from the parent)` }); }
+    else {
+      const hw = this.chips('Projects and areas', 'homes', this.containerItems(['Project', 'Area']), { placeholder: 'Type a project or area', archBox: true, onChange: () => this.draws.inh?.() });
+      const inh = hw.createDiv({ cls: 'pn-sub' }); this.draws.inh = () => { const mh = !v.homes.length && v.meeting ? P.ownParentsOf(v.meeting) : []; inh.setText(mh.length ? `Uses the meeting's: ${mh.map(h => P.titleOf(h)).join(', ')}` : !v.homes.length ? 'None: listed in Warnings' : ''); }; this.draws.inh();
+    }
     const r1 = c.createDiv({ cls: 'pn-pair' });
-    const homeInh = () => { if (parent) { const h = P.homeOf(parent); return h ? `${P.titleOf(h)} (from parent)` : 'none (from parent)'; } const mh = v.meeting ? P.store.target('MeetingIn', v.meeting) : null; return mh ? `${P.titleOf(mh)} (from the meeting)` : null; };
-    const hi = this.single(this.field('Project or area', r1), 'home', this.containerItems(['Project', 'Area']), 'None (Inbox)', homeInh);
-    if (parent) { hi.disabled = true; hi.title = 'A subtask is always where its parent is.'; }
-    this.single(this.field('Meeting', r1), 'meeting', () => P.ofName('Meeting').sort((a, b) => String(P.fm(b).date || '').localeCompare(String(P.fm(a).date || ''))).map(id => ({ label: `${P.titleOf(id)}`, title: P.titleOf(id), id, sub: fmtDate(P.fm(id).date) })), 'None', null, () => this.draws.home());
+    this.single(this.field('Meeting', r1), 'meeting', () => P.ofName('Meeting', !!this.arch).sort((a, b) => String(P.fm(b).date || '').localeCompare(String(P.fm(a).date || ''))).map(id => ({ label: `${P.titleOf(id)}`, title: P.titleOf(id), id, sub: fmtDate(P.fm(id).date) })), 'None', null, () => this.draws.inh?.());
     const r2 = c.createDiv({ cls: 'pn-pair' });
     const dw = this.field('Due', r2), drow = dw.createDiv({ cls: 'pn-daterow' });
     const di = drow.createEl('input', { type: 'text', attr: { placeholder: 'fri, next week, 12/4, in 3 days' } }); di.value = v.due;
@@ -230,13 +319,13 @@ class TaskForm extends FormBase {
     const sel = this.field('Status', r2).createEl('select', { cls: 'dropdown' });
     for (const s of ['open', ...P.settings.statuses.filter(x => x !== 'cancelled'), 'done', 'cancelled']) sel.createEl('option', { text: s, value: s });
     sel.value = v.status; sel.onchange = () => { v.status = sel.value; };
-    // G5: a subtask has at most one owner; its parent's owners are offered as chips to pick from
+    // a subtask has at most one owner; its parent's owners are offered as chips to pick from
     const ow = this.chips(parent ? 'Owner' : 'Owners', 'owners', this.personItems(), { people: true, one: !!parent });
     if (parent && !ex) {
       const po = P.ownersOf(parent);
       if (po.length) { const hint = ow.createDiv({ cls: 'pn-pick-from' }); hint.appendText("Parent's owners: "); for (const p of po) btn(hint, P.label(p), () => { v.owners = [{ id: p }]; this.draws.owners(); }, 'pn-chipbtn'); }
     }
-    // S2: the "Waiting on" shortcut
+    // the "Waiting on" shortcut
     const wi = this.field('Waiting on (shortcut)').createEl('input', { type: 'text', attr: { placeholder: 'Who you are waiting on: sets the owner and adds You to Notify when done' } });
     this.sugs.push(new ListSuggest(this.app, wi, () => P.people().filter(x => !P.isYou(x)).map(id => ({ label: P.titleOf(id), title: P.titleOf(id), id })), i => { v.owners = [i.isNew ? { name: i.value } : { id: i.id }]; const y = P.you(); if (y && !v.notify.some(r => r.id === y)) v.notify.push({ id: y }); wi.value = ''; this.draws.owners(); this.draws.notify(); }, { allowNew: true }));
     this.chips('Notify when done', 'notify', this.personItems(), { people: true });
@@ -247,8 +336,8 @@ class TaskForm extends FormBase {
     this.text(this.field('Git branch', r3), 'branch', '');
     let nta = null; if (!ex) { nta = this.field("What's needed").createEl('textarea', { attr: { rows: 2, placeholder: 'Optional. Enter for a new line.' } }); nta.oninput = () => { v.needed = nta.value; }; }
     this.footer(!ex);
-    // P3: keeps project or area and meeting, clears the rest
-    this.reset = () => { const keep = { home: v.home, meeting: v.meeting }; Object.assign(v, this.initial(), keep); this.start = { ...this.initial(), ...keep }; di.value = ''; checkDue(); if (nta) nta.value = ''; prs.value = ''; sel.value = 'open'; for (const d of Object.values(this.draws)) d(); ti.focus(); };
+    // keeps projects and areas and meeting, clears the rest
+    this.reset = () => { const keep = { homes: [...v.homes], meeting: v.meeting }; Object.assign(v, this.initial(), keep); this.start = { ...this.initial(), ...keep }; di.value = ''; checkDue(); if (nta) nta.value = ''; prs.value = ''; sel.value = 'open'; for (const d of Object.values(this.draws)) d(); ti.focus(); };
     setTimeout(() => { ti.focus(); if (ti.value) ti.setSelectionRange(ti.value.length, ti.value.length); }, 0);
   }
   async submit(another) {
@@ -259,7 +348,7 @@ class TaskForm extends FormBase {
     this.busy = true;
     try {
       if (this.existing) { const ok = await P.saveTaskEdit(this.existing, { ...v, title: v.title.trim() }, this.start); if (!ok) return; new Notice('Task saved'); this.confirmed = true; this.close(); return; }
-      const id = await P.createTask({ ...v, title: v.title.trim(), parent: this.ctx.parent || null, home: this.parent ? null : v.home }, { ask: true });
+      const id = await P.createTask({ ...v, title: v.title.trim(), parent: this.ctx.parent || null, homes: this.parent ? [] : v.homes }, { ask: true });
       if (!id) return;
       P.afterCreate(id);
       if (another) { this.added.push(v.title.trim()); this.addedEl.setText(`Added ${this.added.length}: ${this.added.join(' · ')}`); this.reset(); }
@@ -271,9 +360,9 @@ class TaskForm extends FormBase {
 
 // ---------- the form for every other type (create and edit) ----------
 const FORM_FIELDS = {
-  Project: ['title', 'areas', 'scope', 'started', 'people', 'about'], Area: ['title', 'about'], Meeting: ['title', 'date', 'time', 'home', 'attendees'],
-  Person: ['title', 'role', 'org', 'email', 'phone'], KnowledgeBase: ['title', 'parent', 'about'],
-  Note: ['title', 'kb', 'for', 'about'], Runbook: ['title', 'kb', 'for', 'frequency', 'about'], WriteUp: ['title', 'kb', 'for', 'about'], FilePath: ['title', 'path', 'kb', 'for', 'about'], WebLink: ['title', 'url', 'kb', 'for', 'about'],
+  Project: ['title', 'areas', 'relatedAreas', 'scope', 'started', 'people', 'about'], Area: ['title', 'about'], Meeting: ['title', 'date', 'time', 'homes', 'related', 'attendees'],
+  Person: ['title', 'role', 'org', 'email', 'phone'],
+  Note: ['title', 'homes', 'related', 'about'], Runbook: ['title', 'homes', 'related', 'frequency', 'about'], WriteUp: ['title', 'homes', 'related', 'about'], FilePath: ['title', 'path', 'homes', 'related', 'about'], WebLink: ['title', 'url', 'homes', 'related', 'about'],
 };
 class NoteForm extends FormBase {
   constructor(P, name, ctx = {}, existing = null) { super(P); this.name = name; this.ctx = ctx; this.existing = existing; }
@@ -284,9 +373,9 @@ class NoteForm extends FormBase {
       for (const f of FORM_FIELDS[n]) {
         if (['role', 'org', 'email', 'phone', 'time', 'frequency', 'url', 'path', 'scope', 'started'].includes(f)) v[f] = fm[f] != null ? String(fm[f]) : '';
         if (f === 'date') v.when = fm.date ? String(fm.date) : '';
-        if (f === 'areas') v.areas = P.areasOf(ex); if (f === 'people') v.people = P.store.targets('ProjectPerson', ex).map(id => ({ id }));
-        if (f === 'home') v.home = P.store.target('MeetingIn', ex); if (f === 'attendees') v.attendees = P.attendance(ex).map(a => ({ id: a.person }));
-        if (f === 'parent') v.parent = P.store.target('KnowledgeBaseIn', ex); if (f === 'kb') v.kb = P.store.target('KnowledgeIn', ex); if (f === 'for') v.for = P.store.targets('KnowledgeFor', ex);
+        if (f === 'areas') v.areas = P.areasOf(ex); if (f === 'relatedAreas') v.relatedAreas = P.relatedAreasOf(ex); if (f === 'people') v.people = P.store.targets('ProjectPerson', ex).map(id => ({ id }));
+        if (f === 'homes') v.homes = P.ownParentsOf(ex); if (f === 'attendees') v.attendees = P.attendance(ex).map(a => ({ id: a.person }));
+        if (f === 'related') v.related = P.store.targets(n === 'Meeting' ? 'RelatedTo' : 'KnowledgeFor', ex);
       }
       if (n === 'Project') v.scope = v.scope || 'work';
       return v;
@@ -294,26 +383,24 @@ class NoteForm extends FormBase {
     const v = { title: c.title || '', about: '' };
     for (const f of FORM_FIELDS[n]) {
       if (['role', 'org', 'email', 'phone', 'time', 'frequency', 'url', 'path', 'started'].includes(f)) v[f] = '';
-      if (f === 'scope') v.scope = 'work'; if (f === 'areas') v.areas = c.area ? [c.area] : []; if (f === 'people') v.people = [];
-      if (f === 'date') v.when = 'today'; if (f === 'home') v.home = c.home || null; if (f === 'attendees') v.attendees = y ? [{ id: y }] : [];
-      if (f === 'parent') v.parent = c.parent || null;
-      if (f === 'kb') v.kb = c.kb || (c.forHost ? (P.kbsIn(c.forHost).filter(k => !P.archived(k))[0] || '+first') : null);
-      if (f === 'for') v.for = c.forHost ? [c.forHost] : [];
+      if (f === 'scope') v.scope = 'work'; if (f === 'areas') v.areas = [...(c.areas || [])]; if (f === 'relatedAreas') v.relatedAreas = []; if (f === 'people') v.people = [];
+      if (f === 'date') v.when = 'today'; if (f === 'homes') v.homes = [...(c.homes || [])]; if (f === 'related') v.related = []; if (f === 'attendees') v.attendees = y ? [{ id: y }] : [];
     }
     return v;
   }
   onOpen() {
     const P = this.P, c = this.contentEl, n = this.name, ex = this.existing, F = FORM_FIELDS[n]; c.addClass('pn-form'); c.dataset.type = n;
-    this.v = this.initial(); this.start = this.initial(); const v = this.v;
+    this.v = this.initial(); this.start = this.initial(); const v = this.v; this.arch = this.pageArch();
     this.setTitle(ex ? `Edit ${TYPE_LABEL[n]}` : `New ${TYPE_LABEL[n]}`); P.note('form-open', { kind: n, edit: ex });
     const tw = this.field(n === 'Person' || n === 'Area' ? 'Name' : 'Title');
     const ti = this.titleInput = this.text(tw, 'title', { Project: 'What is the project?', Area: 'e.g. your section, a division you work for, a system you maintain', Meeting: 'What is the meeting?', Person: 'Their name', WebLink: 'What the page is', FilePath: 'What the file or folder is' }[n] || 'Title');
     const uniq = P.rules.byId('E-unique-title')?.def.objects.includes(n);
     const dup = tw.createDiv({ cls: 'pn-sub pn-dup' });
-    if (uniq) ti.addEventListener('input', () => { const k = norm(ti.value); const same = k && P.ofName(n).find(x => x !== ex && norm(P.titleOf(x)) === k); dup.setText(same ? `There is already a ${TYPE_LABEL[n]} called “${P.titleOf(same)}”. Saving makes a second one (listed under Repeated titles in the Inbox).` : ''); });
+    if (uniq) ti.addEventListener('input', () => { const k = norm(ti.value); const same = k && P.ofName(n).find(x => x !== ex && norm(P.titleOf(x)) === k); dup.setText(same ? `There is already a ${TYPE_LABEL[n]} called “${P.titleOf(same)}”. Saving makes a second one (listed under Repeated titles in Warnings).` : ''); });
     if (F.includes('url')) this.text(this.field('Web address'), 'url', 'https://…');
     if (F.includes('path')) this.text(this.field('File or folder path'), 'path', 'C:\\… or \\\\server\\share\\…');
-    if (F.includes('areas')) this.chips('Areas', 'areas', this.containerItems(['Area']), { placeholder: 'Type an area' });
+    if (F.includes('areas')) this.chips('Areas', 'areas', this.containerItems(['Area']), { placeholder: 'Type an area', archBox: true });
+    if (F.includes('relatedAreas')) this.chips('Related areas', 'relatedAreas', this.containerItems(['Area']), { placeholder: 'Type an area' });
     if (F.includes('scope')) { const r = c.createDiv({ cls: 'pn-pair' }); const s = this.field('Scope', r).createEl('select', { cls: 'dropdown' }); for (const x of ['work', 'personal']) s.createEl('option', { text: x, value: x }); s.value = v.scope; s.onchange = () => { v.scope = s.value; }; if (ex) this.text(this.field('Started (date)', r), 'started', 'YYYY-MM-DD; empty = when it was made'); }
     if (F.includes('people')) this.chips('Involved people', 'people', this.personItems(), { people: true });
     if (F.includes('date')) {
@@ -325,16 +412,14 @@ class NoteForm extends FormBase {
       wi.oninput = () => { v.when = wi.value; this.drawWhen(); }; cal.onchange = () => { wi.value = cal.value; v.when = cal.value; this.drawWhen(); }; this.drawWhen();
       this.text(this.field('Time', r1), 'time', '10:00 (optional)');
     }
-    if (F.includes('home')) this.single(this.field('Project or area'), 'home', this.containerItems(['Project', 'Area']), 'None');
+    if (F.includes('homes')) this.chips('Projects and areas', 'homes', this.containerItems(['Project', 'Area']), { placeholder: 'Type a project or area', archBox: true });
+    if (F.includes('related')) this.chips('Related to (other projects and areas)', 'related', this.containerItems(['Project', 'Area']), { placeholder: 'Type a project or area' });
     if (F.includes('attendees')) this.chips(ex ? 'Invited' : 'Attendees', 'attendees', this.personItems(), { people: true });
-    if (F.includes('parent')) this.single(this.field('In (a project, area or knowledge base)'), 'parent', () => this.containerItems(['Project', 'Area', 'KnowledgeBase'])().filter(i => i.id !== ex), 'None');
-    if (F.includes('kb')) this.single(this.field('Knowledge base'), 'kb', this.containerItems(['KnowledgeBase']), this.ctx.forHost ? `(a new “${P.titleOf(this.ctx.forHost)} knowledge”)` : 'Not sorted yet (Inbox)');
-    if (F.includes('for')) this.chips('Related to (projects and areas)', 'for', this.containerItems(['Project', 'Area']), { placeholder: 'Type a project or area' });
     for (const [f, label] of [['role', 'Role'], ['org', 'Organisation'], ['email', 'Email'], ['phone', 'Phone'], ['frequency', 'How often it is run']]) if (F.includes(f)) this.text(this.field(label), f, '');
     let ta = null;
-    if (F.includes('about') && !ex) { ta = this.field({ Project: 'What it is', Area: 'What it covers', KnowledgeBase: 'What it holds', Runbook: 'What it produces / why', WriteUp: 'Background / context' }[n] || 'Text').createEl('textarea', { attr: { rows: 3, placeholder: 'Optional. Enter for a new line.' } }); ta.oninput = () => { v.about = ta.value; }; }
+    if (F.includes('about') && !ex) { ta = this.field({ Project: 'What it is', Area: 'What it covers', Runbook: 'What it produces / why', WriteUp: 'Background / context' }[n] || 'Text').createEl('textarea', { attr: { rows: 3, placeholder: 'Optional. Enter for a new line.' } }); ta.oninput = () => { v.about = ta.value; }; }
     this.footer(!ex);
-    this.reset = () => { const keep = { areas: v.areas, when: v.when, home: v.home, kb: v.kb, for: v.for, parent: v.parent }; Object.assign(v, this.initial(), Object.fromEntries(Object.entries(keep).filter(([k]) => k in v))); this.start = JSON.parse(JSON.stringify(v)); this.start.title = ''; v.title = ''; dup.setText(''); if (ta) ta.value = ''; for (const d of Object.values(this.draws)) d(); ti.focus(); };
+    this.reset = () => { const keep = { areas: v.areas, when: v.when, homes: v.homes, related: v.related }; Object.assign(v, this.initial(), Object.fromEntries(Object.entries(keep).filter(([k]) => k in v))); this.start = JSON.parse(JSON.stringify(v)); this.start.title = ''; v.title = ''; dup.setText(''); if (ta) ta.value = ''; for (const d of Object.values(this.draws)) d(); ti.focus(); };
     setTimeout(() => { ti.focus(); if (ti.value) ti.setSelectionRange(ti.value.length, ti.value.length); }, 0);
   }
   async submit(another) {
@@ -351,7 +436,7 @@ class NoteForm extends FormBase {
         const ok = n === 'Project' ? await P.saveProjectEdit(this.existing, vals, start) : await P.saveSimpleEdit(this.existing, vals, start);
         if (!ok) return; new Notice(`${cap(TYPE_LABEL[n])} saved`); this.confirmed = true; this.close(); return;
       }
-      const id = await P.createObject(n, { ...vals, forHost: this.ctx.forHost }, { ask: true });
+      const id = await P.createObject(n, vals, { ask: true, fromAll: !!this.ctx.fromAll });
       if (!id) return;
       P.afterCreate(id);
       if (another) { this.added.push(vals.title); this.addedEl.setText(`Added ${this.added.length}: ${this.added.join(' · ')}`); this.reset(); }
@@ -367,7 +452,7 @@ class SetupModal extends Modal {
   onOpen() {
     const P = this.P, c = this.contentEl, again = P.settings.setupDone; c.addClass('pn-form'); c.addClass('pn-setup');
     this.setTitle(again ? 'Set up Project Notebook (check and repair)' : 'Welcome to Project Notebook');
-    c.createDiv({ cls: 'pn-sub', text: again ? 'Setup was done before. Running it again puts back anything missing (pages, General Knowledge) and never makes a second copy.' : 'A few things to start with. You can change all of them later.' });
+    c.createDiv({ cls: 'pn-sub', text: again ? 'Setup was done before. Running it again puts back anything missing (its pages) and never makes a second copy.' : 'A few things to start with. You can change all of them later.' });
     const nw = c.createDiv({ cls: 'pn-field' }); nw.createEl('label', { text: 'Your name' });
     const y = P.you(); const ni = nw.createEl('input', { type: 'text', attr: { placeholder: 'e.g. Sam Taylor' } }); ni.value = y ? P.titleOf(y) : ''; if (y) { ni.disabled = true; nw.createDiv({ cls: 'pn-sub', text: 'This is You. Change the name on your own page.' }); } else nw.createDiv({ cls: 'pn-sub', text: 'Makes your Person note; you show as “You” in lists and forms.' });
     const aw = c.createDiv({ cls: 'pn-field' }); aw.createEl('label', { text: 'Your areas (optional, one per line)' });
@@ -376,6 +461,8 @@ class SetupModal extends Modal {
     const lw = c.createDiv({ cls: 'pn-field pn-checklist' }); lw.createEl('label', { text: 'Hide link notes from search (do this yourself, once)' });
     lw.createDiv({ cls: 'setting-item-description', text: 'Project Notebook keeps each link between two notes (an owner, an area of a project) as a small note in the Links folder. To keep them out of Obsidian\'s search and graph: Settings › Files and links › Excluded files › Manage, add the folder below.' });
     const row = lw.createDiv({ cls: 'pn-btnrow' }); row.createEl('code', { text: 'Links/' }); btn(row, 'Copy “Links/”', async () => { await navigator.clipboard.writeText('Links/'); new Notice('Copied: Links/'); });
+    const hw = c.createDiv({ cls: 'pn-field pn-checklist' }); hw.createEl('label', { text: 'Optional: Ctrl+P for the Action palette (do this yourself, once)' });
+    hw.createDiv({ cls: 'setting-item-description', text: 'Everything Project Notebook does is in its Action palette (Ctrl+Shift+P); most of Obsidian\'s own commands are not needed here. To give the Action palette Obsidian\'s usual Ctrl+P: Settings › Hotkeys, set "Project Notebook: Action palette" to Ctrl+P and "Command palette: Open command palette" to Ctrl+Shift+P.' });
     this.err = c.createDiv({ cls: 'pn-err' });
     const b = c.createDiv({ cls: 'pn-ask-btns' });
     btn(b, 'Later', () => this.close());
@@ -389,8 +476,9 @@ class SetupModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
-// ---------- search: title, aliases and the type word; never the ID (N9, C8); archived only when asked ----------
-function homeOfAny(P, id) { const n = P.nameOf(id); if (n === 'Project' || n === 'Area') return id; if (n === 'Task' || n === 'Meeting' || n === 'KnowledgeBase' || KNOWLEDGE.includes(n)) return P.homeOf(id); return null; }
+// ---------- search: title, aliases and the type word; never the ID; archived only when asked ----------
+// the projects and areas a note belongs to (itself for a project or area), for search
+function homesOfAny(P, id) { const n = P.nameOf(id); if (n === 'Project' || n === 'Area') return [id]; if (n === 'Task' || n === 'Meeting' || KNOWLEDGE.includes(n)) return P.containersOf(id); return []; }
 function rank(P, q, curProject, includeArchived) {
   q = q.trim(); if (!q) return [];
   const fz = prepareFuzzySearch(q), out = [];
@@ -401,7 +489,7 @@ function rank(P, q, curProject, includeArchived) {
     let best = null, on = null;
     for (const s of [t, ...al, `${TYPE_LABEL[n]} ${t}`]) { const r = fz(s); if (r && (!best || r.score > best.score)) { best = r; on = s; } }
     if (!best) continue;
-    const proj = homeOfAny(P, id); let score = best.score;
+    const homes = homesOfAny(P, id), proj = curProject && homes.includes(curProject) ? curProject : homes[0] || null; let score = best.score;
     if (curProject && proj === curProject) score += 2;
     if (fm.done === true) score -= 1; if (arch) score -= 1;
     out.push({ id, score, matches: on === t ? best.matches : null, proj, arch });
@@ -409,23 +497,32 @@ function rank(P, q, curProject, includeArchived) {
   return out.sort((a, b) => b.score - a.score);
 }
 function renderRow(P, it, el) {
-  if (it.create) { el.createDiv({ cls: 'pn-jb-title', text: `＋ New task “${it.create}”` }); el.createDiv({ cls: 'pn-jb-sub', text: (it.proj ? `in ${P.titleOf(it.proj)}` : 'no project or area (Inbox)') + ' · opens the form' }); return; }
+  if (it.create) { el.createDiv({ cls: 'pn-jb-title', text: `＋ New task “${it.create}”` }); el.createDiv({ cls: 'pn-jb-sub', text: (it.proj ? `in ${P.titleOf(it.proj)}` : 'no project or area (Warnings)') + ' · opens the form' }); return; }
   const fm = P.fm(it.id);
   const tl = el.createDiv({ cls: 'pn-jb-title' }); renderMatches(tl, P.titleOf(it.id), it.matches);
   if (fm.done === true) tl.createSpan({ cls: 'pn-jb-done', text: ' ✓ done' });
   if (it.arch) tl.createSpan({ cls: 'pn-jb-done', text: ' (archived)' });
   el.createDiv({ cls: 'pn-jb-sub', text: [TYPE_LABEL[P.nameOf(it.id)], it.proj && it.proj !== it.id ? P.titleOf(it.proj) : null, it.recent ? 'recent' : null].filter(Boolean).join(' · ') });
 }
-function recentItems(P, exclude) { return P.recents.filter(id => id !== exclude && P.exists(id) && P.nameOf(id) && !P.archived(id)).slice(0, 7).map(id => ({ id, proj: homeOfAny(P, id), recent: true })); }
+function recentItems(P, exclude, arch) { return P.nav.recent.map(r => r.id).filter(id => id !== exclude && P.exists(id) && P.nameOf(id) && (arch || !P.archived(id))).slice(0, 7).map(id => ({ id, proj: homesOfAny(P, id)[0] || null, recent: true, arch: P.archived(id) })); }
+// the archive check box of the Navigation palette and @@ (tools follow the open page; Alt+A switches it)
+const pageIsArchived = (P, id) => !!id && !!P.nameOf(id) && P.archived(id);
 class TitleLinkSuggest extends EditorSuggest {
-  constructor(P) { super(P.app); this.P = P; }
+  constructor(P) {
+    super(P.app); this.P = P; this.arch = null;
+    this.setInstructions([{ command: '↵', purpose: 'insert link' }, { command: 'alt A', purpose: 'include archive' }]);
+    this.scope.register(['Alt'], 'a', () => { this.arch = !this.archOn(); const ed = this.context?.editor; if (ed) ed.setCursor(ed.getCursor()); return false; });
+  }
+  archOn() { return this.arch ?? pageIsArchived(this.P, this.file?.basename); }
   onTrigger(cursor, editor, file) {
+    if (file !== this.file) this.arch = null;
+    if (pageIsArchived(this.P, file?.basename)) return null; // archived pages are read-only: no @@ there
     const before = editor.getLine(cursor.line).slice(0, cursor.ch);
     const mm = before.match(/^(.*[^\w@])?@@([^\][|#]*)$/); if (!mm) return null;
     const q = mm[2]; this.file = file;
     return { start: { line: cursor.line, ch: cursor.ch - q.length - 2 }, end: cursor, query: q };
   }
-  getSuggestions(ctx) { const P = this.P; if (!ctx.query.trim()) return recentItems(P, ctx.file?.basename); return rank(P, ctx.query, null, false).filter(it => it.id !== ctx.file?.basename).slice(0, 12); }
+  getSuggestions(ctx) { const P = this.P, arch = this.archOn(); if (!ctx.query.trim()) return recentItems(P, ctx.file?.basename, arch); return rank(P, ctx.query, null, arch).filter(it => it.id !== ctx.file?.basename).slice(0, 12); }
   renderSuggestion(it, el) { renderRow(this.P, it, el); }
   selectSuggestion(it) {
     const { editor, start, end } = this.context;
@@ -433,11 +530,12 @@ class TitleLinkSuggest extends EditorSuggest {
     editor.replaceRange(this.P.linkText(it.id), start, { line: end.line, ch: end.ch + close });
   }
 }
-class JumpBox extends SuggestModal {
+class NavigationPalette extends SuggestModal {
   constructor(P) {
-    super(P.app); this.P = P; this.arch = false;
-    const cur = P.mainFile()?.basename || null; this.cur = cur; this.curProject = cur && P.nameOf(cur) ? homeOfAny(P, cur) : null;
-    this.setPlaceholder(this.curProject ? `Jump to… (favouring ${P.titleOf(this.curProject)})` : 'Jump to…');
+    super(P.app); this.P = P;
+    const cur = P.mainFile()?.basename || null; this.cur = cur; this.arch = pageIsArchived(P, cur);
+    this.curProject = cur && P.nameOf(cur) ? (P.nameOf(cur) === 'Project' || P.nameOf(cur) === 'Area' ? cur : P.nav.current && homesOfAny(P, cur).includes(P.nav.current) ? P.nav.current : homesOfAny(P, cur)[0] || null) : null;
+    this.setPlaceholder(this.curProject ? `Jump to… (favouring ${P.titleOf(this.curProject)})${this.arch ? ' (archive included)' : ''}` : this.arch ? 'Jump to… (archive included)' : 'Jump to…');
     this.setInstructions([{ command: '↵', purpose: 'open' }, { command: 'ctrl ↵', purpose: 'new tab' }, { command: 'shift ↵', purpose: 'new task' }, { command: 'alt A', purpose: 'include archive' }, { command: 'esc', purpose: 'close' }]);
     this.scope.register(['Mod'], 'Enter', e => { this.newTab = true; this.selectActiveSuggestion?.(e); return false; });
     this.scope.register(['Shift'], 'Enter', () => { this.createNow(); return false; });
@@ -446,14 +544,34 @@ class JumpBox extends SuggestModal {
   exactTask(q) { const k = norm(q); return this.P.tasks().find(t => norm(this.P.titleOf(t)) === k) || null; }
   getSuggestions(q) {
     const P = this.P;
-    if (!q.trim()) { const rec = recentItems(P, this.cur), seen = new Set(rec.map(r => r.id)); const open = this.curProject ? P.topTasksOf(this.curProject).filter(t => !P.isDone(t) && !seen.has(t)).slice(0, 5).map(id => ({ id, proj: this.curProject })) : []; return [...rec, ...open]; }
+    if (!q.trim()) { const rec = recentItems(P, this.cur, this.arch), seen = new Set(rec.map(r => r.id)); const open = this.curProject ? P.topTasksOf(this.curProject).filter(t => !P.isDone(t) && !seen.has(t)).slice(0, 5).map(id => ({ id, proj: this.curProject })) : []; return [...rec, ...open]; }
     const r = rank(P, q, this.curProject, this.arch).slice(0, 15);
     if (!this.exactTask(q)) r.push({ create: q.trim(), proj: this.curProject });
     return r;
   }
   renderSuggestion(it, el) { el.addClass('pn-jb-row'); renderRow(this.P, it, el); }
-  createNow() { const q = this.inputEl.value.trim(); if (!q) return; const ex = this.exactTask(q); if (ex) { new Notice(`A task called “${this.P.titleOf(ex)}” already exists, so no new one was started.`); return; } this.close(); new TaskForm(this.P, { home: this.curProject, title: q }).open(); }
-  async onChooseSuggestion(it, evt) { if (it.create) { new TaskForm(this.P, { home: it.proj, title: it.create }).open(); return; } await this.P.openId(it.id, this.newTab || evt?.ctrlKey || evt?.metaKey); }
+  createNow() { const q = this.inputEl.value.trim(); if (!q) return; const ex = this.exactTask(q); if (ex) { new Notice(`A task called “${this.P.titleOf(ex)}” already exists, so no new one was started.`); return; } this.close(); new TaskForm(this.P, { homes: this.curProject ? [this.curProject] : [], title: q }).open(); }
+  async onChooseSuggestion(it, evt) { if (it.create) { new TaskForm(this.P, { homes: it.proj ? [it.proj] : [], title: it.create }).open(); return; } await this.P.openId(it.id, this.newTab || evt?.ctrlKey || evt?.metaKey); }
+}
+
+// The Action palette: the open page's actions (the same list as its ⋯ menu) first, then the global commands.
+// Obsidian's own palette stays separate; our commands are registered there too, for hotkeys.
+class ActionPalette extends SuggestModal {
+  constructor(P) {
+    super(P.app); this.P = P;
+    const cur = P.mainFile()?.basename || null;
+    this.page = cur && P.nameOf(cur) ? P.pageActions(cur).map(a => ({ ...a, where: P.titleOf(cur) })) : [];
+    this.cmds = P.globalCommands.map(c => ({ ...c }));
+    this.setPlaceholder(this.page.length ? `Do… (${P.titleOf(cur)} first)` : 'Do…');
+    this.setInstructions([{ command: '↑↓', purpose: 'choose' }, { command: '↵', purpose: 'do it' }, { command: 'esc', purpose: 'close' }]);
+  }
+  getSuggestions(q) {
+    if (!q.trim()) return [...this.page, ...this.cmds];
+    const fz = prepareFuzzySearch(q.trim()), hit = list => list.map(a => ({ a, r: fz(a.title) })).filter(x => x.r).sort((x, y) => y.r.score - x.r.score).map(x => ({ ...x.a, matches: x.r.matches }));
+    return [...hit(this.page), ...hit(this.cmds)];
+  }
+  renderSuggestion(a, el) { el.addClass('pn-jb-row'); renderMatches(el.createDiv({ cls: 'pn-jb-title' }), a.title, a.matches || null); el.createDiv({ cls: 'pn-jb-sub', text: a.where ? `This page: ${a.where}` : 'Command' }); }
+  onChooseSuggestion(a) { this.P.note('do', { title: a.title, page: !!a.where }); setTimeout(() => a.fn(), 0); }
 }
 
 class Settings extends PluginSettingTab {
@@ -462,14 +580,14 @@ class Settings extends PluginSettingTab {
     const c = this.containerEl, P = this.P; c.empty();
     new Setting(c).setName('You').setDesc(`Your Person note: ${P.you() ? P.titleOf(P.you()) : '(not set: run "Set up Project Notebook")'}`).addButton(b => b.setButtonText('Set up / repair').onClick(() => P.openSetup()));
     new Setting(c).setName('Undo history').setDesc('How many actions Undo and the History list keep (kept after closing Obsidian, on this computer only).').addText(t => t.setValue(String(P.settings.undoHistory)).onChange(async v => { const n = Math.max(1, Math.min(1000, parseInt(v, 10) || 100)); P.settings.undoHistory = n; await P.save(); }));
-    c.createEl('h3', { text: 'Checks (what the Inbox lists)' });
-    c.createDiv({ cls: 'setting-item-description', text: 'Switched off, a check asks nothing and its Inbox section disappears. Things you chose to leave as they are (exceptions) are listed under each.' });
-    for (const r of P.rules.expectationsList) {
-      const ex = P.rules.exceptions[r.id] || [];
-      const s = new Setting(c).setName(r.label).setDesc(ex.length ? `Left as they are: ${ex.filter(id => P.exists(id)).map(id => P.titleOf(id)).join(', ') || '(none still there)'}` : 'No exceptions.');
-      if (ex.length) s.addButton(b => b.setButtonText('Clear exceptions').onClick(async () => { delete P.rules.exceptions[r.id]; await P.rules.saveExceptions(); P.store.v++; P.bump(); this.display(); }));
-      s.addToggle(t => t.setValue(!P.rules.muted(r.id)).onChange(async on => { const m = new Set(P.settings.muted || []); if (on) m.delete(r.id); else m.add(r.id); P.settings.muted = [...m]; await P.save(); P.store.v++; P.bump(); }));
-    }
+    c.createEl('h3', { text: 'Checks (what Warnings shows)' });
+    c.createDiv({ cls: 'setting-item-description', text: 'Switched off, a check asks nothing and its Warnings section disappears. Things you chose to leave as they are (exceptions) are listed under each.' });
+    const exRow = (s, r) => { const ex = P.rules.exceptions[r.id] || []; s.setDesc(ex.length ? `Left as they are: ${ex.filter(id => P.exists(id)).map(id => P.titleOf(id)).join(', ') || '(none still there)'}` : 'No exceptions.'); if (ex.length) s.addButton(b => b.setButtonText('Clear exceptions').onClick(async () => { delete P.rules.exceptions[r.id]; await P.rules.saveExceptions(); P.store.v++; P.bump(); this.display(); })); };
+    const muteToggle = (s, r) => s.addToggle(t => { t.setValue(!(P.settings.muted || []).includes(r.id)).onChange(async on => { const m = new Set(P.settings.muted || []); if (on) m.delete(r.id); else m.add(r.id); P.settings.muted = [...m]; await P.save(); P.store.v++; P.bump(); }); if (P.settings.hangingOff && HANGING[r.id]) t.setDisabled(true); });
+    // the Hanging switch tree: all hanging items, then each type; an item's own state is an exception
+    new Setting(c).setName('Hanging items').setDesc('Things with no project, area or other parent. Off: none of the types below is listed.').addToggle(t => t.setValue(!P.settings.hangingOff).onChange(async on => { P.settings.hangingOff = !on; await P.save(); P.store.v++; P.bump(); this.display(); }));
+    for (const r of Object.keys(HANGING).map(id => P.rules.byId(id)).filter(Boolean)) { const s = new Setting(c).setName(HANGING_LABEL[r.id]).setClass('pn-setting-sub'); exRow(s, r); muteToggle(s, r); }
+    for (const r of P.rules.expectationsList.filter(r => !HANGING[r.id])) { const s = new Setting(c).setName(r.label); exRow(s, r); muteToggle(s, r); }
     c.createEl('h3', { text: 'View' });
     new Setting(c).setName('Open notes in the Project Notebook view').setDesc('Shows each note\'s title in its tab, header and window title. Off: notes open in Obsidian\'s own view (the tab shows the file\'s ID).').addToggle(t => t.setValue(P.settings.ownView).onChange(v => P.setOwnView(v)));
     new Setting(c).setName('Open Home at start').addToggle(t => t.setValue(P.settings.homeAtStart).onChange(async v => { P.settings.homeAtStart = v; await P.save(); }));

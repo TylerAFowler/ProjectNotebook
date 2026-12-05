@@ -52,11 +52,11 @@
 .pn-report{max-height:70vh;overflow:auto}
 /* embeds: hide the embed title */
 .markdown-embed .markdown-embed-title{display:none}
-/* hide `order` in the File properties pane and the in-note properties (E20 check: untested until run) */
+/* hide `order` in the File properties pane and the in-note properties */
 .metadata-property[data-property-key="order"]{display:none}
 .pn-tasklist .pn-donesw{margin-left:.2em}
 
-/* ---------- build B ---------- */
+/* ---------- our note view ---------- */
 /* generated: Obsidian 1.15.1 rules for its own note view, repeated for ours */
 .workspace-leaf-content[data-type="project-notebook-note"] .view-content { padding: 0px; overflow: hidden; }
 .mod-root .workspace-tab-header[data-type="project-notebook-note"] .workspace-tab-header-inner-icon, .mod-root .workspace-tab-header[data-type="empty"] .workspace-tab-header-inner-icon { display: none; }
@@ -68,7 +68,7 @@
 .is-phone .mod-root .workspace-leaf-content[data-type="project-notebook-note"] { --view-top-spacing: 0; }
 .is-phone.auto-full-screen .mod-root .workspace-leaf-content[data-type="project-notebook-note"] .view-content, .is-phone.is-floating-nav .mod-root .workspace-leaf-content[data-type="project-notebook-note"] .view-content { mask-image: var(--view-top-fade-mask); }
 
-/* N5 hybrid: the heading that repeats the title is hidden on the page itself, shown in embeds and hover previews */
+/* the heading that repeats the title is hidden on the page itself, shown in embeds and hover previews */
 .workspace-leaf-content[data-type="project-notebook-note"] .markdown-reading-view .pn-title-h1:not(.markdown-embed *) { display: none; }
 /* setting "Clicking a broken link creates a note" off: a link that cannot be found reads as plain text (rule 8) */
 body.pn-broken-plain .markdown-rendered a.internal-link.is-unresolved,
@@ -94,7 +94,7 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 .pn-jb-done{color:var(--text-muted);font-size:var(--font-ui-smaller)}
 .metadata-property[data-property-key="order"]{display:none}
 
-/* ---------- build C: the navigation panel (our own classes; Obsidian's documented CSS variables only) ---------- */
+/* ---------- the Navigator (our own classes; Obsidian's documented CSS variables only) ---------- */
 .pn-panel { padding: var(--size-4-2) var(--size-4-1); }
 .pn-nav-bar { display: flex; gap: .4em; padding: 0 var(--size-4-2) var(--size-4-2); }
 .pn-nav-new { font-size: var(--font-ui-small); }
@@ -117,7 +117,7 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 .pn-nav-count { padding: 0 .45em; border-radius: 1em; background: var(--background-modifier-hover); color: var(--text-muted); }
 .pn-nav-pin { display: flex; color: var(--text-faint); }
 .pn-nav-pin svg { width: 13px; height: 13px; }
-/* ---------- build C: index pages and dashboards (`pn-notes`) ---------- */
+/* ---------- index pages and dashboards (`pn-notes`) ---------- */
 .pn-noteslist .pn-topbar { display: flex; gap: .6em; align-items: center; margin: .2em 0 .4em; }
 .pn-noteslist .pn-add { font-size: var(--font-ui-small); }
 .pn-noteslist .pn-filter { max-width: 16em; font-size: var(--font-ui-small); }
@@ -126,13 +126,13 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 .pn-noteslist .pn-ntable th { text-align: left; font-weight: 500; color: var(--text-muted); border-bottom: 1px solid var(--background-modifier-border); padding: .2em .5em; }
 .pn-noteslist .pn-ntable td { border-bottom: 1px solid var(--background-modifier-border); padding: .25em .5em; }
 .pn-noteslist .pn-empty { color: var(--text-muted); padding: .3em; }
-/* ---------- build C: a value the subtask takes from its parent, shown as a real value ---------- */
+/* ---------- a value the subtask takes from its parent, shown as a real value ---------- */
 .pn-form input.pn-inherited { color: var(--text-normal); }
 .pn-chip.pn-inherited { background: transparent; border: 1px dashed var(--background-modifier-border-hover, var(--background-modifier-border)); color: var(--text-normal); }
 .pn-form .pn-dup { color: var(--text-warning, var(--text-muted)); min-height: 0; }
 .pn-form .pn-homepair .pn-field:first-child { flex: 1.7; }
 
-/* ---------- build D additions ---------- */
+/* ---------- pages, forms and dialogs ---------- */
 .pn-block { margin: 0.2em 0 0.8em; }
 .pn-block .pn-part { margin: 0.6em 0 1em; }
 .pn-block h2.pn-h { font-size: 1.15em; margin: 1em 0 0.4em; border-bottom: 1px solid var(--background-modifier-border); padding-bottom: 2px; }
@@ -152,7 +152,7 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 .pn-kb { margin: 0.3em 0; }
 .pn-kb .pn-kbname { font-weight: 600; }
 .pn-kb ul { margin: 0.1em 0 0.3em; }
-.pn-inboxlink { margin-top: 1em; color: var(--text-muted); }
+.pn-warnlink { margin-top: 1em; color: var(--text-muted); }
 .pn-pick-from { margin-top: 4px; font-size: var(--font-ui-smaller); color: var(--text-muted); }
 .pn-chipbtn { margin-left: 4px; padding: 0 8px !important; height: auto !important; }
 .pn-multi { max-height: 50vh; overflow-y: auto; margin: 8px 0; }
@@ -161,7 +161,20 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 .pn-setup .pn-checklist { border: 1px dashed var(--background-modifier-border); padding: 8px; border-radius: 6px; }
 .pn-hist.is-undone { opacity: 0.6; }
 .pn-dup { color: var(--text-warning); }
-/* BD5, BD6: no text cursor in the title boxes of a view, or of any note in Reading view (titles change from the Edit form) */
+/* no text cursor in the title boxes of a view, or of any note in Reading view (titles change from the Edit form) */
 .pn-fixed-title .inline-title, .pn-fixed-title .view-header-title,
 .workspace-leaf-content[data-type="project-notebook-note"][data-mode="preview"] .inline-title,
 .workspace-leaf-content[data-type="project-notebook-note"][data-mode="preview"] .view-header-title { -webkit-user-modify: read-only; cursor: default; caret-color: transparent; }
+.pn-formarch { position: absolute; right: 0; top: 0; font-size: var(--font-ui-smaller); color: var(--text-muted); display: inline-flex; align-items: center; gap: .3em; }
+.pn-archlabel { margin-left: .3em; }
+.pn-archsw { display: inline-flex; align-items: center; gap: .3em; margin-top: .4em; font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.pn-nav-row.is-empty-group .pn-nav-name, .pn-nav-row.is-empty-group .pn-nav-count { color: var(--text-faint); opacity: .7; }
+.pn-nav-row.is-group .pn-nav-name { font-size: var(--font-ui-smaller); text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+.pn-nav-arch { margin-left: auto; display: inline-flex; align-items: center; gap: .25em; font-size: var(--font-ui-smaller); color: var(--text-faint); }
+.pn-nav-arch input { margin: 0; }
+.setting-item.pn-setting-sub { padding-left: 1.5em; }
+.pn-archtree { margin: .5em 0; max-height: 50vh; overflow: auto; }
+.pn-archrow { display: block; padding: .15em 0; }
+.pn-archrow.is-fixed { color: var(--text-muted); }
+.pn-archall { margin-top: .4em; border-top: 1px solid var(--background-modifier-border); padding-top: .4em; }
+.pn-field:has(> .pn-formarch) { position: relative; }

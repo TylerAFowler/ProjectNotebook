@@ -1,11 +1,11 @@
-ProjectNotebook prototype: build D, the plugin's source (4 Dec 2026).
-The plugin in the example vaults (examples/*/.obsidian/plugins/pn-buildd/) is built from these files. The vaults do
+Project Notebook: the plugin's source.
+The plugin in the example vaults (examples/*/.obsidian/plugins/project-notebook/) is built from these files. The vaults do
 not need this folder to run: their main.js is the whole plugin.
 
 FILES (paths from the repository root)
 src/00-head.js ... src/80-plugin.js   the plugin in ten parts, joined in name order into main.js:
   00 shared helpers and the schema reader, 10 the store (relationships, accessors), 20 actions (change sets, journal,
-  Undo / Redo), 30 rules (constraints, expectations, Inbox), 40 and 41 what each type does, 50 pages and lists,
+  Undo / Redo), 30 rules (constraints, expectations, Warnings), 40 and 41 what each type does, 50 pages and lists,
   60 the Navigator, 70 forms and dialogs, 80 the plugin itself (start-up, commands, events)
 manifest.json, styles.css             the plugin's manifest and stylesheet, used as they are
 schema.json                           the object definitions as data (generated from the design notes, which are not

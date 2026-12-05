@@ -2,7 +2,7 @@
 // Step 5: rules. A Rule has an id (the schema's), a type and a check. Constraints are checked in every transaction
 // before any write and block it (never muted). Expectations never block: an action started from a form that would
 // newly break one asks first ("about to break": Continue = this object becomes an exception · Don't ask again = mute
-// the expectation · Back); objects failing one are listed in the Inbox. Exceptions live in
+// the expectation · Back); objects failing one are listed in Warnings. Exceptions live in
 // .project-notebook/exceptions.json (one list for the vault) and clear by themselves when the check passes again.
 // Generic code never names a type except through the schema's relationship ends and interfaces.
 // =====================================================================================================
@@ -24,29 +24,36 @@ const D = {
   isTask: (v, id) => v.nameOf(id) === 'Task',
   done: (v, id) => v.fm(id)?.done === true,
   parent: (v, id) => v.target('SubtaskOf', id),
-  // the effective home (Task.md): top-level: its own `in`, else the meeting's home, else none. Subtask: its parent's
-  // home, always. Meeting: its own `in`. KnowledgeBase / knowledge item: walk up to the first work container.
-  home(v, id, seen = new Set()) {
-    if (!id || seen.has(id)) return null; seen.add(id);
-    const n = v.nameOf(id);
-    if (n === 'Task') {
-      const p = v.target('SubtaskOf', id); if (p) return D.home(v, p, seen);
-      const own = v.target('TaskIn', id); if (own) return own;
-      const m = v.target('TaskFromMeeting', id); return m ? v.target('MeetingIn', m) : null;
+  // its stored parents: every Composition relationship it is the part of (a subtask's parent task; a top-level task's
+  // projects and areas; a project's areas; a meeting's or a knowledge item's projects and areas). Several, none primary
+  ownParents(v, id) {
+    const n = v.nameOf(id), out = []; if (!n) return out;
+    for (const [rn, r] of Object.entries(v.schema.relationships)) {
+      if (r.kind !== 'Composition' || r.storage.form === 'ObsidianIndex' || !r.from.types.includes(n)) continue;
+      for (const e of v.out(rn, id)) if (e.to && v.exists(e.to) && !out.includes(e.to)) out.push(e.to);
     }
-    if (n === 'Meeting') return v.target('MeetingIn', id);
-    if (n === 'KnowledgeBase') { const p = v.target('KnowledgeBaseIn', id); if (!p) return null; return v.schema.implements(v.nameOf(p), 'IWorkContainer') ? p : D.home(v, p, seen); }
-    if (v.schema.implements(n, 'IKnowledge')) { const kb = v.target('KnowledgeIn', id); return kb ? D.home(v, kb, seen) : null; }
-    return null;
+    return out;
   },
-  // archived = it, or a Composition ancestor, has ArchivedIn (a task: its effective home)
+  // its parents as the archive and hanging rules read them: the stored ones; an action item with none uses its
+  // meeting's (Derive, TaskIn: "a task created from a meeting stores nothing unless its parents are changed")
+  parents(v, id) {
+    const own = D.ownParents(v, id); if (own.length) return own;
+    if (v.nameOf(id) === 'Task') { const m = v.target('TaskFromMeeting', id); if (m && v.exists(m)) return D.ownParents(v, m); }
+    return [];
+  },
+  // the work containers (projects, areas) it belongs to; a subtask: its top task's
+  containers(v, id, seen = new Set()) {
+    if (!id || seen.has(id)) return []; seen.add(id);
+    if (v.nameOf(id) === 'Task') { const p = v.target('SubtaskOf', id); if (p) return D.containers(v, p, seen); }
+    return D.parents(v, id);
+  },
+  ownMark: (v, id) => v.out('ArchivedIn', id).some(e => e.to),
+  // archived = its own mark, or all of its parents archived
   archived(v, id, seen = new Set()) {
     if (!id || seen.has(id)) return false; seen.add(id);
-    if (v.out('ArchivedIn', id).some(e => e.to)) return true;
-    const n = v.nameOf(id);
-    if (n === 'Task') { const h = D.home(v, id); return !!h && D.archived(v, h, seen); }
-    for (const [rn, r] of Object.entries(v.schema.relationships)) if (r.kind === 'Composition' && r.storage.form === 'Pointer' && r.from.types.includes(n)) { const t = v.target(rn, id); if (t && D.archived(v, t, seen)) return true; }
-    return false;
+    if (D.ownMark(v, id)) return true;
+    const ps = D.parents(v, id);
+    return ps.length > 0 && ps.every(p => D.archived(v, p, new Set(seen)));
   },
   owners: (v, id) => v.out('TaskOwner', id).map(e => e.to).filter(Boolean),
 };
@@ -86,12 +93,13 @@ const CONSTRAINTS = {
     }
   },
   'C-composition-one-whole': class extends Constraint {
+    // a part's parents come from one Composition relationship at a time (several parents through it are fine)
     check(v, tx, ctx) {
       const out = [];
       for (const id of ctx.objects) {
         if (!v.exists(id)) continue; const n = v.nameOf(id);
-        const wholes = Object.entries(v.schema.relationships).filter(([rn, r]) => r.kind === 'Composition' && r.storage.form === 'Pointer' && r.from.types.includes(n) && v.out(rn, id).length);
-        if (wholes.length > 1) out.push({ id, message: wholes.some(([rn]) => rn === 'SubtaskOf') ? `${v.title(id)} is a subtask and also has its own project or area.` : `${v.title(id)} is part of two wholes.` });
+        const wholes = Object.entries(v.schema.relationships).filter(([rn, r]) => r.kind === 'Composition' && r.storage.form !== 'ObsidianIndex' && r.from.types.includes(n) && v.out(rn, id).length);
+        if (wholes.length > 1) out.push({ id, message: wholes.some(([rn]) => rn === 'SubtaskOf') ? `${v.title(id)} is a subtask and also has its own project or area.` : `${v.title(id)} is part of two kinds of whole.` });
       }
       return out;
     }
@@ -110,13 +118,31 @@ const CONSTRAINTS = {
   },
   'C-subtask-one-owner': class extends Constraint { check(v, tx, ctx) { return ctx.objects.filter(id => v.exists(id) && v.nameOf(id) === 'Task' && v.target('SubtaskOf', id) && v.out('TaskOwner', id).length > 1).map(id => ({ id, message: `A subtask can have one owner (${v.title(id)}).` })); } },
   'C-you-not-deleted': class extends Constraint { check(v, tx) { const y = tx.P.settings.you; return y && tx.changes.get(y)?.kind === 'trash' ? [{ id: y, message: 'You cannot be deleted.' }] : []; } },
-  'C-general-knowledge-kept': class extends Constraint { check(v, tx) { const g = tx.P.settings.generalKnowledge; return g && tx.changes.get(g)?.kind === 'trash' ? [{ id: g, message: 'General Knowledge cannot be deleted.' }] : []; } },
+  // Archived things are read-only for our actions: their own content (title, properties, body) cannot change. Links
+  // are free, whichever side they are stored on: link notes, relationship pointers and their link attributes, the
+  // archive mark itself, and link words rewritten after a title change (maintenance). Obsidian's own editor is not
+  // blocked (the user, 5 Dec 2026). Deleting is not a content change.
+  'C-archived-read-only': class extends Constraint {
+    check(v, tx) {
+      const out = [], S = tx.S, base = new StoreView(S);
+      for (const c of tx.changes.values()) {
+        if (c.link || c.kind !== 'modify' || c.maintenance) continue;
+        const n = S.nameOf(c.id); if (!n || !D.archived(base, c.id)) continue;
+        const free = new Set();
+        for (const r of S.schema.pointersOf.get(n) || []) { free.add(r.storage.property); for (const la of r.link_attributes) free.add(la.name); }
+        const before = S.fm(c.id) || {}, after = tx.post(c.id) || {};
+        const content = [...new Set([...Object.keys(before), ...Object.keys(after)])].some(k => !free.has(k) && JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+        if (content || c.bodyOps.length) out.push({ id: c.id, message: `${v.title(c.id)} is archived. Restore it to change it.` });
+      }
+      return out;
+    }
+  },
   'C-next-action-in-project': class extends Constraint {
     check(v, tx) {
       const out = [];
       for (const e of tx.S.allEdges('NextAction').concat(tx.view().added.get('NextAction') || [])) {
         if (!v.exists(e.from) || !e.to) continue; const t = v.target('NextAction', e.from); if (t !== e.to) continue;
-        if (!v.exists(t) || D.done(v, t) || D.home(v, t) !== e.from) out.push({ id: e.from, message: `${v.title(t)} is not an open task in ${v.title(e.from)}, so it cannot be its next action.` });
+        if (!v.exists(t) || D.done(v, t) || !D.containers(v, t).includes(e.from)) out.push({ id: e.from, message: `${v.title(t)} is not an open task in ${v.title(e.from)}, so it cannot be its next action.` });
       }
       return out;
     }
@@ -143,40 +169,32 @@ const CONSTRAINTS = {
 class Expectation extends Rule {
   applies(v, id) { return false; }      // is this object one the expectation is about?
   fails(v, id) { return false; }        // does it fail now?
-  label = '';                           // the Inbox section
+  label = '';                           // the Warnings section
   aboutToBreak(v, ids) { return ''; }   // the dialog text
 }
+// "…-has-home": hanging = expected to have a parent and has none. Nothing asks on
+// create (the user, 5 Dec 2026); removing the last parent in a form still asks.
+const hangingRule = (label, applies, what) => class extends Expectation {
+  label = label;
+  askOnCreate = false;
+  applies(v, id) { return applies(v, id); }
+  fails(v, id) { return !D.parents(v, id).length; }
+  aboutToBreak(v, ids) { return ids.length === 1 ? `${v.title(ids[0])} will have no ${what}. It will be listed in Warnings.` : `${ids.length} items will have no ${what}. They will be listed in Warnings.`; }
+};
+const isType = n => (v, id) => v.nameOf(id) === n;
 const EXPECTATIONS = {
-  'E-task-has-home': class extends Expectation {
-    label = 'Tasks with no project or area';
-    applies(v, id) { return v.nameOf(id) === 'Task' && !v.target('SubtaskOf', id); }
-    fails(v, id) { return !D.home(v, id); }
-    askOnCreate = false; // the Inbox is a normal place to capture into (Claude default)
-    aboutToBreak(v, ids) { return ids.length === 1 ? `${v.title(ids[0])} will have no project or area. It will be listed in the Inbox.` : `${ids.length} tasks will have no project or area. They will be listed in the Inbox.`; }
-  },
+  'E-task-has-home': hangingRule('Tasks with no project or area', (v, id) => v.nameOf(id) === 'Task' && !v.target('SubtaskOf', id), 'project or area'),
+  'E-project-in-area': hangingRule('Projects with no area', (v, id) => v.schema.implements(v.nameOf(id), 'IProject'), 'area'),
+  'E-knowledge-has-home': hangingRule('Knowledge with no project or area', (v, id) => v.schema.implements(v.nameOf(id), 'IKnowledge'), 'project or area'),
+  'E-meeting-has-home': hangingRule('Meetings with no project or area', isType('Meeting'), 'project or area'),
+  'E-series-has-home': hangingRule('Series with no project or area', isType('RecurringMeeting'), 'project or area'),
+  'E-issue-has-home': hangingRule('Issues with no project or area', isType('Issue'), 'project or area'),
+  'E-requirement-has-home': hangingRule('Requirements with no project or area', isType('Requirement'), 'project or area'),
   'E-task-has-owner': class extends Expectation {
     label = 'Tasks with no owner';
     applies(v, id) { return v.nameOf(id) === 'Task' && !D.done(v, id); }
     fails(v, id) { return !D.owners(v, id).length; }
     aboutToBreak(v, ids) { return ids.length === 1 ? `${v.title(ids[0])} has no owner. It will be listed under "Tasks with no owner".` : `${ids.length} tasks will have no owner. They will be listed under "Tasks with no owner".`; }
-  },
-  'E-project-in-area': class extends Expectation {
-    label = 'Projects with no area';
-    applies(v, id) { return v.schema.implements(v.nameOf(id), 'IProject'); }
-    fails(v, id) { return !v.out('ProjectInArea', id).some(e => e.to && v.exists(e.to)); }
-    aboutToBreak(v, ids) { return ids.length === 1 ? `${v.title(ids[0])} will be in no area. It will be listed under "Projects with no area".` : `${ids.length} projects will be in no area.`; }
-  },
-  'E-knowledgebase-has-home': class extends Expectation {
-    label = 'Knowledge bases with no home';
-    applies(v, id) { return v.nameOf(id) === 'KnowledgeBase' && id !== this.P.settings.generalKnowledge; } // General Knowledge: a permanent exception
-    fails(v, id) { const t = v.target('KnowledgeBaseIn', id); return !t || !v.exists(t); }
-    aboutToBreak(v, ids) { return ids.length === 1 ? `This knowledge base will have no home: ${v.title(ids[0])}.` : `${ids.length} knowledge bases will have no home.`; }
-  },
-  'E-knowledge-has-home': class extends Expectation {
-    label = 'Knowledge not sorted yet';
-    applies(v, id) { return v.schema.implements(v.nameOf(id), 'IKnowledge'); }
-    fails(v, id) { const t = v.target('KnowledgeIn', id); return !t || !v.exists(t); }
-    aboutToBreak(v, ids) { return ids.length === 1 ? `${v.title(ids[0])} is in no knowledge base. It will be listed under "Knowledge not sorted yet".` : `${ids.length} knowledge items will be in no knowledge base.`; }
   },
   'E-unique-title': class extends Expectation {
     label = 'Repeated titles';
@@ -200,8 +218,8 @@ class Rules {
   get constraintsList() { return this.list.filter(r => r.type === 'Constraint'); }
   get expectationsList() { return this.list.filter(r => r.type === 'Expectation'); }
   byId(id) { return this.list.find(r => r.id === id); }
-  muted(id) { return (this.P.settings.muted || []).includes(id); }
-  // ---------- exceptions (Q37: .project-notebook/exceptions.json) ----------
+  muted(id) { if (HANGING[id] && this.P.settings.hangingOff) return true; return (this.P.settings.muted || []).includes(id); }
+  // ---------- exceptions (.project-notebook/exceptions.json) ----------
   async loadExceptions() { try { this.exceptions = JSON.parse(await this.P.app.vault.adapter.read(`${STATE_DIR}/exceptions.json`)); } catch { this.exceptions = {}; } }
   saveExceptions() { return this.P.writeState('exceptions.json', this.exceptions); }
   isException(rule, id) { return (this.exceptions[rule] || []).includes(id); }
@@ -224,7 +242,7 @@ class Rules {
     const v = tx.view();
     for (const e of tx.S.allEdges('NextAction')) {
       if (!v.exists(e.from) || !e.to || v.target('NextAction', e.from) !== e.to) continue;
-      if (!v.exists(e.to) || D.done(v, e.to) || D.home(v, e.to) !== e.from) { tx.set(e.from, 'next_action', undefined); tx.notes.push(`next action of ${v.title(e.from)} cleared`); }
+      if (!v.exists(e.to) || D.done(v, e.to) || !D.containers(v, e.to).includes(e.from)) { tx.set(e.from, 'next_action', undefined); tx.notes.push(`next action of ${v.title(e.from)} cleared`); }
     }
   }
   context(v, tx) {
@@ -266,9 +284,9 @@ class Rules {
     }
     return true;
   }
-  // ---------- the Inbox: rows failing each expectation, not exceptions, not muted, never archived ----------
-  inbox() {
-    return this.P.store.memo('inbox', '', () => {
+  // ---------- Warnings: rows failing each expectation, not exceptions, not muted, never archived ----------
+  warnings() {
+    return this.P.store.memo('warnings', '', () => {
       const v = new StoreView(this.P.store), out = [];
       for (const r of this.expectationsList) {
         if (this.muted(r.id)) continue;
@@ -279,5 +297,5 @@ class Rules {
       return out;
     });
   }
-  inboxCount() { return this.inbox().reduce((a, s) => a + s.ids.length, 0); }
+  warningsCount() { return this.warnings().reduce((a, s) => a + s.ids.length, 0); }
 }

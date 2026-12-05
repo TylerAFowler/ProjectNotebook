@@ -42,17 +42,24 @@ class Tx {
     return id;
   }
   // a property edit as a function (relinking: every value of the note)
-  fmFn(id, fn) { const c = this.changes.get(id) || this.change(id); if (c.kind === 'create') fn(c.fm); else if (c.kind === 'modify') c.fmOps.push(fn); }
+  fmFn(id, fn) { const c = this.changes.get(id) || this.change(id); if (c.kind === 'create') fn(c.fm); else if (c.kind === 'modify') { c.fmOps.push(fn); c.maintenance = false; } }
+  // edits that only keep links right (link words after a title change, a deleted person's name): allowed on archived
+  // notes (C-archived-read-only). Any other edit to the same note in the transaction makes it a content change.
+  maintain(id) {
+    const c = this.changes.get(id) || this.change(id); if (c.kind !== 'modify') return this;
+    if (c.maintenance !== false && !c.fmOps.length && !c.bodyOps.length) c.maintenance = true;
+    return { fmFn: (i, fn) => { c.fmOps.push(fn); }, body: (i, fn) => { c.bodyOps.push(fn); } };
+  }
   // any file by path (a page, a note the user made): only property and body edits
   touchPath(path) { const f = this.P.app.vault.getAbstractFileByPath(path); if (!(f instanceof TFile)) throw new Error('No file ' + path); return this.change(f.basename); }
   set(id, key, value) {
     const c = this.changes.get(id) || this.change(id);
     if (c.kind === 'trash') return;
     if (c.kind === 'create') { if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) delete c.fm[key]; else c.fm[key] = value; return; }
-    c.fmOps.push(m => { if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) delete m[key]; else m[key] = value; });
+    c.fmOps.push(m => { if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) delete m[key]; else m[key] = value; }); c.maintenance = false;
   }
   setMany(id, obj) { for (const [k, v] of Object.entries(obj)) this.set(id, k, v); }
-  body(id, fn) { const c = this.changes.get(id) || this.change(id); if (c.kind === 'create') c.body = fn(c.body); else if (c.kind === 'modify') c.bodyOps.push(fn); }
+  body(id, fn) { const c = this.changes.get(id) || this.change(id); if (c.kind === 'create') c.body = fn(c.body); else if (c.kind === 'modify') { c.bodyOps.push(fn); c.maintenance = false; } }
   trash(id) {
     const c = this.changes.get(id);
     if (c?.kind === 'create') { this.changes.delete(id); return; }

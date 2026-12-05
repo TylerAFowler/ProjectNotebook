@@ -1,0 +1,19 @@
+{
+  "you": "PE-20261205-030804-x3z",
+  "setupDone": true,
+  "undoHistory": 100,
+  "muted": [],
+  "hangingOff": false,
+  "restoreOnBack": true,
+  "restoreMode": "back",
+  "statuses": [
+    "in progress",
+    "waiting",
+    "blocked",
+    "cancelled"
+  ],
+  "ownView": true,
+  "brokenLinkCreates": false,
+  "aliasPickObsidian": false,
+  "homeAtStart": true
+}

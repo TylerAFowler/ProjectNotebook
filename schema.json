@@ -1,9 +1,8 @@
 {
  "schema_version": 1,
- "generated": "2026-12-04",
+ "generated": "2026-12-05",
  "shared": {
   "id_format": "<prefix><YYYYMMDD>-<HHMMSS>-<random>",
-  "home_property": "in",
   "link_format": "[[ID|Title]]",
   "title_property": "title",
   "plugin_state_folder": ".project-notebook"
@@ -117,7 +116,9 @@
    "type": "issue",
    "prefix": "IS-",
    "folder": "Issues",
-   "implements": [],
+   "implements": [
+    "IWorkItem"
+   ],
    "attributes": [
     {
      "name": "status",
@@ -153,29 +154,13 @@
     "Won't fix"
    ]
   },
-  "KnowledgeBase": {
-   "type": "knowledgebase",
-   "prefix": "KB-",
-   "folder": "KnowledgeBases",
-   "implements": [
-    "IArchivable",
-    "IContainer"
-   ],
-   "attributes": [],
-   "sections": [
-    "What it holds",
-    "Contents"
-   ],
-   "states": [
-    "Active",
-    "Archived"
-   ]
-  },
   "Meeting": {
    "type": "meeting",
    "prefix": "M-",
    "folder": "Meetings",
-   "implements": [],
+   "implements": [
+    "IWorkItem"
+   ],
    "attributes": [
     {
      "name": "date",
@@ -235,7 +220,9 @@
    "type": "person",
    "prefix": "PE-",
    "folder": "People",
-   "implements": [],
+   "implements": [
+    "IArchivable"
+   ],
    "attributes": [
     {
      "name": "role",
@@ -252,10 +239,6 @@
     {
      "name": "phone",
      "type": "text"
-    },
-    {
-     "name": "inactive",
-     "type": "checkbox"
     }
    ],
    "sections": [
@@ -268,7 +251,7 @@
    ],
    "states": [
     "Active",
-    "Inactive"
+    "Archived"
    ]
   },
   "Project": {
@@ -316,14 +299,17 @@
    ],
    "states": [
     "Active",
-    "Archived"
+    "Archived",
+    "Finished"
    ]
   },
   "RecurringMeeting": {
    "type": "recurringmeeting",
    "prefix": "RM-",
    "folder": "Series",
-   "implements": [],
+   "implements": [
+    "IWorkItem"
+   ],
    "attributes": [
     {
      "name": "every",
@@ -363,7 +349,9 @@
    "type": "requirement",
    "prefix": "RQ-",
    "folder": "Requirements",
-   "implements": [],
+   "implements": [
+    "IWorkItem"
+   ],
    "attributes": [
     {
      "name": "req_id",
@@ -468,7 +456,9 @@
    "type": "task",
    "prefix": "T-",
    "folder": "Tasks",
-   "implements": [],
+   "implements": [
+    "IWorkItem"
+   ],
    "attributes": [
     {
      "name": "kind",
@@ -581,8 +571,8 @@
     "Area",
     "ExternalProject",
     "FilePath",
-    "KnowledgeBase",
     "Note",
+    "Person",
     "Project",
     "Runbook",
     "WebLink",
@@ -596,7 +586,6 @@
    "members": [
     "Area",
     "ExternalProject",
-    "KnowledgeBase",
     "Project"
    ]
   },
@@ -628,6 +617,16 @@
     "ExternalProject",
     "Project"
    ]
+  },
+  "IWorkItem": {
+   "extends": [],
+   "members": [
+    "Issue",
+    "Meeting",
+    "RecurringMeeting",
+    "Requirement",
+    "Task"
+   ]
   }
  },
  "relationships": {
@@ -640,8 +639,8 @@
      "Area",
      "ExternalProject",
      "FilePath",
-     "KnowledgeBase",
      "Note",
+     "Person",
      "Project",
      "Runbook",
      "WebLink",
@@ -844,8 +843,8 @@
   "IssueIn": {
    "from": {
     "type": "Issue",
-    "name": "home",
-    "many": "0..1",
+    "name": "containers",
+    "many": "0..n",
     "types": [
      "Issue"
     ]
@@ -860,11 +859,10 @@
      "Project"
     ]
    },
-   "how_many": "OneToMany",
+   "how_many": "ManyToMany",
    "kind": "Composition",
    "storage": {
-    "form": "Pointer",
-    "property": "in"
+    "form": "LinkNote"
    },
    "link_attributes": [],
    "ordering": "off",
@@ -896,40 +894,10 @@
    "ordering": "off",
    "hooks": []
   },
-  "KnowledgeBaseIn": {
-   "from": {
-    "type": "KnowledgeBase",
-    "name": "parent",
-    "many": "0..1",
-    "types": [
-     "KnowledgeBase"
-    ]
-   },
-   "to": {
-    "type": "IContainer",
-    "name": "knowledgeBases",
-    "many": "0..n",
-    "types": [
-     "Area",
-     "ExternalProject",
-     "KnowledgeBase",
-     "Project"
-    ]
-   },
-   "how_many": "OneToMany",
-   "kind": "Aggregation",
-   "storage": {
-    "form": "Pointer",
-    "property": "in"
-   },
-   "link_attributes": [],
-   "ordering": "off",
-   "hooks": []
-  },
   "KnowledgeFor": {
    "from": {
     "type": "IKnowledge",
-    "name": "for",
+    "name": "relatedTo",
     "many": "0..n",
     "types": [
      "FilePath",
@@ -956,13 +924,15 @@
    },
    "link_attributes": [],
    "ordering": "off",
-   "hooks": []
+   "hooks": [
+    "beforeAttach"
+   ]
   },
   "KnowledgeIn": {
    "from": {
     "type": "IKnowledge",
-    "name": "knowledgeBase",
-    "many": "0..1",
+    "name": "containers",
+    "many": "0..n",
     "types": [
      "FilePath",
      "Note",
@@ -972,18 +942,19 @@
     ]
    },
    "to": {
-    "type": "KnowledgeBase",
-    "name": "items",
+    "type": "IWorkContainer",
+    "name": "knowledge",
     "many": "0..n",
     "types": [
-     "KnowledgeBase"
+     "Area",
+     "ExternalProject",
+     "Project"
     ]
    },
-   "how_many": "OneToMany",
+   "how_many": "ManyToMany",
    "kind": "Composition",
    "storage": {
-    "form": "Pointer",
-    "property": "in"
+    "form": "LinkNote"
    },
    "link_attributes": [],
    "ordering": "off",
@@ -992,8 +963,8 @@
   "MeetingIn": {
    "from": {
     "type": "Meeting",
-    "name": "home",
-    "many": "0..1",
+    "name": "containers",
+    "many": "0..n",
     "types": [
      "Meeting"
     ]
@@ -1008,11 +979,10 @@
      "Project"
     ]
    },
-   "how_many": "OneToMany",
+   "how_many": "ManyToMany",
    "kind": "Composition",
    "storage": {
-    "form": "Pointer",
-    "property": "in"
+    "form": "LinkNote"
    },
    "link_attributes": [],
    "ordering": "off",
@@ -1059,7 +1029,6 @@
      "ExternalProject",
      "FilePath",
      "Issue",
-     "KnowledgeBase",
      "Meeting",
      "Note",
      "Person",
@@ -1084,7 +1053,6 @@
      "ExternalProject",
      "FilePath",
      "Issue",
-     "KnowledgeBase",
      "Meeting",
      "Note",
      "Person",
@@ -1183,7 +1151,7 @@
     ]
    },
    "how_many": "ManyToMany",
-   "kind": "Aggregation",
+   "kind": "Composition",
    "storage": {
     "form": "LinkNote"
    },
@@ -1218,12 +1186,45 @@
    "ordering": "off",
    "hooks": []
   },
+  "ProjectRelatedTo": {
+   "from": {
+    "type": "IProject",
+    "name": "relatedAreas",
+    "many": "0..n",
+    "types": [
+     "ExternalProject",
+     "Project"
+    ]
+   },
+   "to": {
+    "type": "Area",
+    "name": "relatedProjects",
+    "many": "0..n",
+    "types": [
+     "Area"
+    ]
+   },
+   "how_many": "ManyToMany",
+   "kind": "Association",
+   "storage": {
+    "form": "LinkNote"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": [
+    "beforeAttach"
+   ]
+  },
   "RelatedTo": {
    "from": {
-    "type": "Task",
+    "type": "IWorkItem",
     "name": "relatedTo",
     "many": "0..n",
     "types": [
+     "Issue",
+     "Meeting",
+     "RecurringMeeting",
+     "Requirement",
      "Task"
     ]
    },
@@ -1277,8 +1278,8 @@
   "RequirementIn": {
    "from": {
     "type": "Requirement",
-    "name": "home",
-    "many": "0..1",
+    "name": "containers",
+    "many": "0..n",
     "types": [
      "Requirement"
     ]
@@ -1293,11 +1294,10 @@
      "Project"
     ]
    },
-   "how_many": "OneToMany",
+   "how_many": "ManyToMany",
    "kind": "Composition",
    "storage": {
-    "form": "Pointer",
-    "property": "in"
+    "form": "LinkNote"
    },
    "link_attributes": [],
    "ordering": "off",
@@ -1396,8 +1396,8 @@
   "SeriesIn": {
    "from": {
     "type": "RecurringMeeting",
-    "name": "home",
-    "many": "0..1",
+    "name": "containers",
+    "many": "0..n",
     "types": [
      "RecurringMeeting"
     ]
@@ -1412,11 +1412,10 @@
      "Project"
     ]
    },
-   "how_many": "OneToMany",
+   "how_many": "ManyToMany",
    "kind": "Composition",
    "storage": {
-    "form": "Pointer",
-    "property": "in"
+    "form": "LinkNote"
    },
    "link_attributes": [],
    "ordering": "off",
@@ -1517,8 +1516,8 @@
   "TaskIn": {
    "from": {
     "type": "Task",
-    "name": "home",
-    "many": "0..1",
+    "name": "containers",
+    "many": "0..n",
     "types": [
      "Task"
     ]
@@ -1533,11 +1532,10 @@
      "Project"
     ]
    },
-   "how_many": "OneToMany",
+   "how_many": "ManyToMany",
    "kind": "Composition",
    "storage": {
-    "form": "Pointer",
-    "property": "in"
+    "form": "LinkNote"
    },
    "link_attributes": [
     {
@@ -1576,6 +1574,30 @@
   }
  },
  "rules": {
+  "C-archived-read-only": {
+   "type": "Constraint",
+   "objects": [
+    "Area",
+    "Email",
+    "EmailChain",
+    "ExternalProject",
+    "FilePath",
+    "Issue",
+    "Meeting",
+    "Note",
+    "Person",
+    "Project",
+    "RecurringMeeting",
+    "Requirement",
+    "Runbook",
+    "Snapshot",
+    "Task",
+    "WebLink",
+    "WriteUp"
+   ],
+   "relationships": [],
+   "exclusive": []
+  },
   "C-area-top-level": {
    "type": "Constraint",
    "objects": [
@@ -1593,19 +1615,12 @@
     "IssueIn",
     "KnowledgeIn",
     "MeetingIn",
+    "ProjectInArea",
     "RequirementIn",
     "SeriesIn",
     "SubtaskOf",
     "TaskIn"
    ],
-   "exclusive": []
-  },
-  "C-general-knowledge-kept": {
-   "type": "Constraint",
-   "objects": [
-    "KnowledgeBase"
-   ],
-   "relationships": [],
    "exclusive": []
   },
   "C-has-title": {
@@ -1617,7 +1632,6 @@
     "ExternalProject",
     "FilePath",
     "Issue",
-    "KnowledgeBase",
     "Meeting",
     "Note",
     "Person",
@@ -1641,19 +1655,12 @@
     "EmailChainIn",
     "EmailInChain",
     "ExternalProjectOwner",
-    "IssueIn",
-    "KnowledgeBaseIn",
-    "KnowledgeIn",
-    "MeetingIn",
     "MeetingOfSeries",
     "NextAction",
-    "RequirementIn",
     "SeriesContinues",
-    "SeriesIn",
     "SubtaskOf",
     "TaskFromEmail",
-    "TaskFromMeeting",
-    "TaskIn"
+    "TaskFromMeeting"
    ],
    "exclusive": []
   },
@@ -1664,15 +1671,22 @@
     "Attendance",
     "DependsOn",
     "EmailParticipant",
+    "IssueIn",
     "IssueNotify",
     "KnowledgeFor",
+    "KnowledgeIn",
+    "MeetingIn",
     "NotifyWhenDone",
     "ProjectInArea",
     "ProjectPerson",
+    "ProjectRelatedTo",
     "RelatedTo",
     "RequirementDiscussedIn",
+    "RequirementIn",
     "RequirementPeople",
     "SeriesAttendee",
+    "SeriesIn",
+    "TaskIn",
     "TaskOwner"
    ],
    "exclusive": []
@@ -1703,7 +1717,6 @@
     "EmailChainIn",
     "EmailInChain",
     "IssueIn",
-    "KnowledgeBaseIn",
     "KnowledgeIn",
     "MeetingIn",
     "MeetingOfSeries",
@@ -1724,7 +1737,6 @@
     "ExternalProject",
     "FilePath",
     "Issue",
-    "KnowledgeBase",
     "Meeting",
     "Note",
     "Person",
@@ -1783,7 +1795,6 @@
     "ExternalProjectOwner",
     "IssueIn",
     "IssueNotify",
-    "KnowledgeBaseIn",
     "KnowledgeFor",
     "KnowledgeIn",
     "MeetingIn",
@@ -1793,6 +1804,7 @@
     "NotifyWhenDone",
     "ProjectInArea",
     "ProjectPerson",
+    "ProjectRelatedTo",
     "RelatedTo",
     "RequirementDiscussedIn",
     "RequirementIn",
@@ -1817,7 +1829,6 @@
     "ExternalProject",
     "FilePath",
     "Issue",
-    "KnowledgeBase",
     "Meeting",
     "Note",
     "Person",
@@ -1841,6 +1852,16 @@
    "relationships": [],
    "exclusive": []
   },
+  "E-issue-has-home": {
+   "type": "Expectation",
+   "objects": [
+    "Issue"
+   ],
+   "relationships": [
+    "IssueIn"
+   ],
+   "exclusive": []
+  },
   "E-knowledge-has-home": {
    "type": "Expectation",
    "objects": [
@@ -1855,13 +1876,13 @@
    ],
    "exclusive": []
   },
-  "E-knowledgebase-has-home": {
+  "E-meeting-has-home": {
    "type": "Expectation",
    "objects": [
-    "KnowledgeBase"
+    "Meeting"
    ],
    "relationships": [
-    "KnowledgeBaseIn"
+    "MeetingIn"
    ],
    "exclusive": []
   },
@@ -1873,6 +1894,26 @@
    ],
    "relationships": [
     "ProjectInArea"
+   ],
+   "exclusive": []
+  },
+  "E-requirement-has-home": {
+   "type": "Expectation",
+   "objects": [
+    "Requirement"
+   ],
+   "relationships": [
+    "RequirementIn"
+   ],
+   "exclusive": []
+  },
+  "E-series-has-home": {
+   "type": "Expectation",
+   "objects": [
+    "RecurringMeeting"
+   ],
+   "relationships": [
+    "SeriesIn"
    ],
    "exclusive": []
   },
@@ -1901,7 +1942,6 @@
    "objects": [
     "Area",
     "ExternalProject",
-    "KnowledgeBase",
     "Person",
     "Project"
    ],
@@ -1950,7 +1990,6 @@
   "from": "link",
   "from_email": "link",
   "in": "link",
-  "inactive": "checkbox",
   "kind": "text",
   "last_changed": "date",
   "last_reviewed": "date",
