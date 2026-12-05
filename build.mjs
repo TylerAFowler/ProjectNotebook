@@ -1,19 +1,35 @@
-// Builds the plugin: joins src/*.js (in name order: 00-head.js ... 80-plugin.js) into main.js and checks it.
-// The parts are plain scripts sharing one scope, not modules, so they are joined rather than bundled.
+// Builds the plugin: bundles src/*.ts (entry src/80-plugin.ts) into main.js with esbuild, as Obsidian's sample plugin
+// does. esbuild only strips the types; the type check is separate: npm run typecheck.
 //   node build.mjs                      build main.js (ignored by Git)
 //   node build.mjs examples/demo_vault ...    build, then install the plugin into each vault given
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { builtinModules } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const at = (...p) => path.join(root, ...p);
 
-const parts = fs.readdirSync(at('src')).filter(f => /^\d+-.*\.js$/.test(f)).sort();
-fs.writeFileSync(at('main.js'), parts.map(f => fs.readFileSync(at('src', f), 'utf8')).join(''));
-execFileSync(process.execPath, ['--check', at('main.js')], { stdio: 'inherit' });
-console.log(`built main.js from ${parts.length} parts: ${fs.readFileSync(at('main.js'), 'utf8').split('\n').length - 1} lines`);
+await esbuild.build({
+  absWorkingDir: root, // main.js names each module by its path from here, so the output is the same wherever it is built
+  banner: { js: '/* Project Notebook: bundled by esbuild from the TypeScript source in src/ (see the repository). */' },
+  entryPoints: [at('src', '80-plugin.ts')],
+  bundle: true,
+  // provided by Obsidian at run time, never bundled
+  external: [
+    'obsidian', 'electron',
+    '@codemirror/autocomplete', '@codemirror/collab', '@codemirror/commands', '@codemirror/language', '@codemirror/lint',
+    '@codemirror/search', '@codemirror/state', '@codemirror/view',
+    '@lezer/common', '@lezer/highlight', '@lezer/lr',
+    ...builtinModules,
+  ],
+  format: 'cjs',
+  target: 'es2021',
+  logLevel: 'warning',
+  outfile: at('main.js'),
+});
+console.log(`built main.js: ${fs.readFileSync(at('main.js'), 'utf8').split('\n').length - 1} lines`);
 
 const { id } = JSON.parse(fs.readFileSync(at('manifest.json'), 'utf8'));
 for (const vault of process.argv.slice(2)) {

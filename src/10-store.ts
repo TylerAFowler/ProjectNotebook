@@ -1,10 +1,14 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // Step 2: the relationship engine. One Relationship description per schema entry (how many, kind, storage), two
 // storage forms (Pointer: a property on the From side; LinkNote: one small note per link in Links/), and an in-memory
 // index per relationship, built from Obsidian's metadata cache at start and kept up to date on change events.
 // Everything is keyed by ID (= the file's basename), so a folder never matters.
 // =====================================================================================================
-class Store {
+import { TFile } from 'obsidian';
+import { linkParts } from './00-head';
+
+export class Store {
   constructor(P, schema) {
     this.P = P; this.app = P.app; this.schema = schema;
     this.files = new Map();     // id -> TFile (every Markdown file by basename)

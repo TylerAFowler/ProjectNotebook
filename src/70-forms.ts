@@ -1,11 +1,17 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // Questions, pickers and forms. Every question is Obsidian's public ConfirmationModal (decided 3 Dec 2026).
 // =====================================================================================================
+import { Modal, ConfirmationModal, Notice, SuggestModal, EditorSuggest, PluginSettingTab, Setting, moment, AbstractInputSuggest, prepareFuzzySearch, renderMatches } from 'obsidian';
+import { arr, norm, HANGING, HANGING_LABEL, LOG_TYPES, PRIORITIES, KNOWLEDGE, TYPE_LABEL, today, plural, cap, parsePast, parseDue, parseWhen } from './00-head';
+import { Refused } from './20-tx';
+import { fmtDate, btn } from './50-views';
+
 class Ask extends ConfirmationModal {
   constructor(app, done) { super(app); this.done = done; this.answer = null; }
   onClose() { super.onClose(); this.done(this.answer); }
 }
-function ask(P, title, text, buttons) {
+export function ask(P, title, text, buttons) {
   return new Promise(res => {
     const m = new Ask(P.app, a => { P.note('ask-answer', { title, a }); res(a); });
     m.setTitle(title); if (text) m.setContent(text);
@@ -20,7 +26,7 @@ function ask(P, title, text, buttons) {
 // Archive and Restore: one question with the tree of parts, each a tick box. The boxes follow
 // the rule for now: a part whose every parent is being archived goes along (ticked, fixed); a part with another
 // active parent stays active, and can be ticked only if it can carry its own mark. Archive never changes links.
-class ArchiveDialog {
+export class ArchiveDialog {
   constructor(P, root, kind) { this.P = P; this.root = root; this.kind = kind; this.extra = new Set(); }
   // archive: everything archived once the root and the ticked parts are
   going() {
@@ -92,12 +98,12 @@ class ArchiveDialog {
     return P.applyArchive('restore', root, [root, ...picked, ...(a === 'also' ? st : [])]);
   }
 }
-class TextPrompt extends Modal {
+export class TextPrompt extends Modal {
   constructor(P, title, value, onOk) { super(P.app); this.t = title; this.v = value; this.ok = onOk; }
   onOpen() { this.setTitle(this.t); const i = this.contentEl.createEl('input', { type: 'text', value: this.v || '' }); i.style.width = '100%'; i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); this.close(); this.ok(i.value); } }; setTimeout(() => { i.focus(); i.select(); }, 0); }
 }
 // newLabel: offer "+ New person: X" for what was typed as the forms' person boxes do
-class PickModal extends SuggestModal {
+export class PickModal extends SuggestModal {
   constructor(P, items, placeholder, onPick, newLabel) { super(P.app); this.items = items; this.onPick = onPick; this.newLabel = newLabel; this.setPlaceholder(placeholder); }
   getSuggestions(q) {
     const t = q.trim(); q = q.toLowerCase(); const list = this.items.filter(i => i.showDone || i.label.toLowerCase().includes(q));
@@ -109,7 +115,7 @@ class PickModal extends SuggestModal {
   onChooseSuggestion(i) { this.onPick(i); }
 }
 // tick several (Related to…, Involved people); with `newLabel`, a name nobody has can be added as new
-class MultiPickModal extends Modal {
+export class MultiPickModal extends Modal {
   constructor(P, title, ids, current, onSave, newLabel) { super(P.app); this.P = P; this.t = title; this.ids = ids; this.sel = new Set(current); this.onSave = onSave; this.newLabel = newLabel; this.news = []; }
   onOpen() {
     const P = this.P, c = this.contentEl; this.setTitle(this.t); c.addClass('pn-form');
@@ -134,7 +140,7 @@ class MultiPickModal extends Modal {
   }
   onClose() { this.contentEl.empty(); }
 }
-class ReportModal extends Modal {
+export class ReportModal extends Modal {
   constructor(P, rows, ms, n) { super(P.app); this.P = P; this.rows = rows; this.ms = ms; this.n = n; }
   onOpen() {
     const P = this.P, c = this.contentEl; this.setTitle(`Check references: ${plural(this.rows.length, 'problem')}`); c.addClass('pn-report');
@@ -151,7 +157,7 @@ class ReportModal extends Modal {
   }
 }
 // the Undo history: newest first; Undo on an action, Redo on an undo. Stays open after each one.
-class HistoryModal extends Modal {
+export class HistoryModal extends Modal {
   constructor(P) { super(P.app); this.P = P; this.busy = false; }
   onOpen() { this.setTitle('History'); this.contentEl.addClass('pn-report'); this.draw(); }
   draw() {
@@ -168,7 +174,7 @@ class HistoryModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 // one text box, Enter saves, date in words with backfill, no future dates, entry types
-class LogModal extends Modal {
+export class LogModal extends Modal {
   constructor(P, id) { super(P.app); this.P = P; this.id = id; }
   onOpen() {
     const { contentEl } = this; this.setTitle(`Progress note: ${this.P.titleOf(this.id)}`); contentEl.addClass('pn-logmodal');
@@ -280,7 +286,7 @@ class FormBase extends Modal {
 }
 
 // ---------- the task form ----------
-class TaskForm extends FormBase {
+export class TaskForm extends FormBase {
   constructor(P, ctx = {}, existing = null) { super(P); this.ctx = ctx; this.existing = existing; }
   initial() {
     const P = this.P, ex = this.existing;
@@ -364,7 +370,7 @@ const FORM_FIELDS = {
   Person: ['title', 'role', 'org', 'email', 'phone'],
   Note: ['title', 'homes', 'related', 'about'], Runbook: ['title', 'homes', 'related', 'frequency', 'about'], WriteUp: ['title', 'homes', 'related', 'about'], FilePath: ['title', 'path', 'homes', 'related', 'about'], WebLink: ['title', 'url', 'homes', 'related', 'about'],
 };
-class NoteForm extends FormBase {
+export class NoteForm extends FormBase {
   constructor(P, name, ctx = {}, existing = null) { super(P); this.name = name; this.ctx = ctx; this.existing = existing; }
   initial() {
     const P = this.P, ex = this.existing, c = this.ctx, n = this.name, y = P.you();
@@ -447,7 +453,7 @@ class NoteForm extends FormBase {
 }
 
 // ---------- step 10: the first-run setup (Welcome) ----------
-class SetupModal extends Modal {
+export class SetupModal extends Modal {
   constructor(P) { super(P.app); this.P = P; }
   onOpen() {
     const P = this.P, c = this.contentEl, again = P.settings.setupDone; c.addClass('pn-form'); c.addClass('pn-setup');
@@ -479,7 +485,7 @@ class SetupModal extends Modal {
 // ---------- search: title, aliases and the type word; never the ID; archived only when asked ----------
 // the projects and areas a note belongs to (itself for a project or area), for search
 function homesOfAny(P, id) { const n = P.nameOf(id); if (n === 'Project' || n === 'Area') return [id]; if (n === 'Task' || n === 'Meeting' || KNOWLEDGE.includes(n)) return P.containersOf(id); return []; }
-function rank(P, q, curProject, includeArchived) {
+export function rank(P, q, curProject, includeArchived) {
   q = q.trim(); if (!q) return [];
   const fz = prepareFuzzySearch(q), out = [];
   for (const [id] of P.store.files) {
@@ -507,7 +513,7 @@ function renderRow(P, it, el) {
 function recentItems(P, exclude, arch) { return P.nav.recent.map(r => r.id).filter(id => id !== exclude && P.exists(id) && P.nameOf(id) && (arch || !P.archived(id))).slice(0, 7).map(id => ({ id, proj: homesOfAny(P, id)[0] || null, recent: true, arch: P.archived(id) })); }
 // the archive check box of the Navigation palette and @@ (tools follow the open page; Alt+A switches it)
 const pageIsArchived = (P, id) => !!id && !!P.nameOf(id) && P.archived(id);
-class TitleLinkSuggest extends EditorSuggest {
+export class TitleLinkSuggest extends EditorSuggest {
   constructor(P) {
     super(P.app); this.P = P; this.arch = null;
     this.setInstructions([{ command: '↵', purpose: 'insert link' }, { command: 'alt A', purpose: 'include archive' }]);
@@ -530,7 +536,7 @@ class TitleLinkSuggest extends EditorSuggest {
     editor.replaceRange(this.P.linkText(it.id), start, { line: end.line, ch: end.ch + close });
   }
 }
-class NavigationPalette extends SuggestModal {
+export class NavigationPalette extends SuggestModal {
   constructor(P) {
     super(P.app); this.P = P;
     const cur = P.mainFile()?.basename || null; this.cur = cur; this.arch = pageIsArchived(P, cur);
@@ -557,7 +563,7 @@ class NavigationPalette extends SuggestModal {
 
 // The Action palette: the open page's actions (the same list as its ⋯ menu) first, then the global commands.
 // Obsidian's own palette stays separate; our commands are registered there too, for hotkeys.
-class ActionPalette extends SuggestModal {
+export class ActionPalette extends SuggestModal {
   constructor(P) {
     super(P.app); this.P = P;
     const cur = P.mainFile()?.basename || null;
@@ -575,7 +581,7 @@ class ActionPalette extends SuggestModal {
   onChooseSuggestion(a) { this.P.note('do', { title: a.title, page: !!a.where }); setTimeout(() => a.fn(), 0); }
 }
 
-class Settings extends PluginSettingTab {
+export class Settings extends PluginSettingTab {
   constructor(P) { super(P.app, P); this.P = P; }
   display() {
     const c = this.containerEl, P = this.P; c.empty();

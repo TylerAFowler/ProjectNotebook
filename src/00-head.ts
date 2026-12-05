@@ -1,31 +1,29 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // Project Notebook, built from the object definitions (schema.json, generated from the design notes): the schema in
 // code, one relationship engine (pointers and link notes, in-memory indexes), transactions with a journal outside the
 // vault, Undo / Redo from the journal history, rules (constraints and expectations), containers and archive,
 // knowledge, a first-run setup and pages drawn by the plugin. Undocumented Obsidian calls and page-structure reads are
 // only the approved ones, each guarded so the plugin carries on without it.
-const { Plugin, ItemView, setIcon, getIconIds, Modal, ConfirmationModal, Notice, Menu, SuggestModal, EditorSuggest, PluginSettingTab, Setting, moment, parseYaml, stringifyYaml, normalizePath, AbstractInputSuggest, TFile, TFolder, MarkdownRenderChild, MarkdownView, Component, prepareFuzzySearch, renderMatches, editorLivePreviewField, editorInfoField, FileSystemAdapter } = require('obsidian');
-const { StateField, RangeSetBuilder, Transaction } = require('@codemirror/state');
-const { Decoration, EditorView, ViewPlugin, WidgetType } = require('@codemirror/view');
-const nodeFs = require('fs'), nodePath = require('path'), nodeOs = require('os'), nodeCrypto = require('crypto');
+import { getIconIds, moment } from 'obsidian';
 
 const SCHEMA_VERSION = 1;
-const DEFAULTS = {
+export const DEFAULTS = {
   you: '', setupDone: false, undoHistory: 100, muted: [], hangingOff: false,
   restoreOnBack: true, restoreMode: 'back', statuses: ['in progress', 'waiting', 'blocked', 'cancelled'],
   ownView: true, brokenLinkCreates: false, aliasPickObsidian: false, homeAtStart: true,
 };
-const VIEW = 'project-notebook-note';       // our note view's type
-const PANEL = 'project-notebook-panel';     // the Navigator (NavigatorView)
-const PREVIEW_CLOSE_MS = 100;               // a link preview closes this long after the mouse leaves it
-const STATE_DIR = '.project-notebook';      // plugin state in the vault (pins, Navigator, panel, exceptions)
+export const VIEW = 'project-notebook-note';       // our note view's type
+export const PANEL = 'project-notebook-panel';     // the Navigator (NavigatorView)
+export const PREVIEW_CLOSE_MS = 100;               // a link preview closes this long after the mouse leaves it
+export const STATE_DIR = '.project-notebook';      // plugin state in the vault (pins, Navigator, panel, exceptions)
 // the "…-has-home" expectations behind the Hanging switch, and the type each one is about
-const HANGING = { 'E-task-has-home': 'Task', 'E-project-in-area': 'Project', 'E-knowledge-has-home': 'Note', 'E-meeting-has-home': 'Meeting', 'E-series-has-home': 'RecurringMeeting', 'E-issue-has-home': 'Issue', 'E-requirement-has-home': 'Requirement' };
-const HANGING_LABEL = { 'E-task-has-home': 'Tasks', 'E-project-in-area': 'Projects', 'E-knowledge-has-home': 'Knowledge', 'E-meeting-has-home': 'Meetings', 'E-series-has-home': 'Series', 'E-issue-has-home': 'Issues', 'E-requirement-has-home': 'Requirements' };
-const LOG_TYPES = ['work', 'issue', 'discussion', 'decision', 'next', 'delay'];
-const PRIORITIES = ['', 'high', 'medium', 'low'];
+export const HANGING = { 'E-task-has-home': 'Task', 'E-project-in-area': 'Project', 'E-knowledge-has-home': 'Note', 'E-meeting-has-home': 'Meeting', 'E-series-has-home': 'RecurringMeeting', 'E-issue-has-home': 'Issue', 'E-requirement-has-home': 'Requirement' };
+export const HANGING_LABEL = { 'E-task-has-home': 'Tasks', 'E-project-in-area': 'Projects', 'E-knowledge-has-home': 'Knowledge', 'E-meeting-has-home': 'Meetings', 'E-series-has-home': 'Series', 'E-issue-has-home': 'Issues', 'E-requirement-has-home': 'Requirements' };
+export const LOG_TYPES = ['work', 'issue', 'discussion', 'decision', 'next', 'delay'];
+export const PRIORITIES = ['', 'high', 'medium', 'low'];
 // Fixed pages (singletons with fixed names, made at setup). type: page + page: <key>; Archive.md is the schema's
 // singleton (type: archive). Each holds one ```pn-page``` block; the plugin draws everything.
-const PAGES = [
+export const PAGES = [
   { key: 'home', file: 'Home.md', title: 'Home', type: 'page' },
   { key: 'warnings', file: 'Warnings.md', title: 'Warnings', type: 'page' },
   { key: 'projects', file: 'Projects.md', title: 'Projects', type: 'page' },
@@ -35,31 +33,31 @@ const PAGES = [
   { key: 'archive', file: 'Archive.md', title: 'Archive', type: 'archive' },
 ];
 // The types the plugin creates and draws (the rest of the schema is defined but not built yet)
-const BUILT = ['Task', 'Project', 'Area', 'Meeting', 'Person', 'Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'];
-const KNOWLEDGE = ['Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'];
-const KNOWLEDGE_LABEL = { Note: 'Note', Runbook: 'Runbook', WriteUp: 'Write-up', FilePath: 'File path', WebLink: 'Web link' };
-const TYPE_LABEL = { Task: 'task', Project: 'project', Area: 'area', Meeting: 'meeting', Person: 'person', ...Object.fromEntries(KNOWLEDGE.map(k => [k, KNOWLEDGE_LABEL[k].toLowerCase()])) };
-const REL_LABEL = { Attendance: 'attendance at', KnowledgeFor: 'knowledge related to', KnowledgeIn: 'knowledge of', ProjectRelatedTo: 'related area of', MeetingIn: 'meeting of', NextAction: 'next action of', NotifyWhenDone: 'tell them about', ProjectInArea: 'area of', ProjectPerson: 'involved in', RelatedTo: 'related to', SubtaskOf: 'subtask of', TaskFromMeeting: 'action item from', TaskIn: 'task in', TaskOwner: 'owner of' };
+export const BUILT = ['Task', 'Project', 'Area', 'Meeting', 'Person', 'Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'];
+export const KNOWLEDGE = ['Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'];
+export const KNOWLEDGE_LABEL = { Note: 'Note', Runbook: 'Runbook', WriteUp: 'Write-up', FilePath: 'File path', WebLink: 'Web link' };
+export const TYPE_LABEL = { Task: 'task', Project: 'project', Area: 'area', Meeting: 'meeting', Person: 'person', ...Object.fromEntries(KNOWLEDGE.map(k => [k, KNOWLEDGE_LABEL[k].toLowerCase()])) };
+export const REL_LABEL = { Attendance: 'attendance at', KnowledgeFor: 'knowledge related to', KnowledgeIn: 'knowledge of', ProjectRelatedTo: 'related area of', MeetingIn: 'meeting of', NextAction: 'next action of', NotifyWhenDone: 'tell them about', ProjectInArea: 'area of', ProjectPerson: 'involved in', RelatedTo: 'related to', SubtaskOf: 'subtask of', TaskFromMeeting: 'action item from', TaskIn: 'task in', TaskOwner: 'owner of' };
 
-const today = () => moment().format('YYYY-MM-DD');
-const nowStamp = () => moment().format('YYYY-MM-DDTHH:mm:ss');
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const arr = v => Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : [v];
-const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
-const norm = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
-const fmPart = s => s.match(/^---\n[\s\S]*?\n---\n?/)?.[0] || '';
+export const today = () => moment().format('YYYY-MM-DD');
+export const nowStamp = () => moment().format('YYYY-MM-DDTHH:mm:ss');
+export const sleep = ms => new Promise(r => setTimeout(r, ms));
+export const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const arr = v => Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : [v];
+export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+export const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+export const norm = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+export const fmPart = s => s.match(/^---\n[\s\S]*?\n---\n?/)?.[0] || '';
 // on screen or within 400px of it (a hidden copy measures 0 high)
-function nearView(el) {
+export function nearView(el) {
   if (!el.isConnected) return false;
   const r = el.getBoundingClientRect(), h = el.ownerDocument.defaultView?.innerHeight || 0;
   return r.height > 0 && r.bottom > -400 && r.top < h + 400;
 }
-function iconOr(...names) { try { const ids = new Set(getIconIds()); return names.find(n => ids.has(n) || ids.has('lucide-' + n)) || names[names.length - 1]; } catch { return names[0]; } }
+export function iconOr(...names) { try { const ids = new Set(getIconIds()); return names.find(n => ids.has(n) || ids.has('lucide-' + n)) || names[names.length - 1]; } catch { return names[0]; } }
 
 // ---------- dates in words (conversations 1 and 2): past dates for progress notes, coming dates for Due ----------
-function parsePast(s) {
+export function parsePast(s) {
   s = (s || '').trim().toLowerCase(); const now = moment().startOf('day'); let m;
   if (!s || s === 'today') return now;
   if (s === 'yesterday') return now.clone().subtract(1, 'day');
@@ -70,7 +68,7 @@ function parsePast(s) {
   const d = moment(s, ['YYYY-MM-DD', 'M/D/YYYY', 'M/D', 'D MMM', 'D MMM YYYY', 'MMM D', 'MMM D YYYY'], true);
   return d.isValid() ? d : null;
 }
-function parseDue(s) {
+export function parseDue(s) {
   s = (s || '').trim().toLowerCase();
   if (!s) return { empty: true };
   const now = moment().startOf('day'); let m;
@@ -85,13 +83,13 @@ function parseDue(s) {
   return d.isValid() ? { d } : { bad: true };
 }
 // meeting dates: words in both directions
-function parseWhen(s) { const t = (s || '').trim().toLowerCase(); if (!t) return { d: moment().startOf('day') }; if (t === 'yesterday' || /\bago$/.test(t)) { const d = parsePast(t); return d ? { d } : { bad: true }; } return parseDue(t); }
+export function parseWhen(s) { const t = (s || '').trim().toLowerCase(); if (!t) return { d: moment().startOf('day') }; if (t === 'yesterday' || /\bago$/.test(t)) { const d = parsePast(t); return d ? { d } : { bad: true }; } return parseDue(t); }
 
 // =====================================================================================================
 // The schema in code (step 1): research/objects/schema.json, written by generate.py and copied into the plugin
 // folder. The plugin refuses to start on a schema it cannot read.
 // =====================================================================================================
-class Schema {
+export class Schema {
   constructor(raw) {
     this.raw = raw;
     this.objects = raw.objects; this.relationships = raw.relationships; this.rules = raw.rules;
@@ -147,7 +145,7 @@ class Schema {
 // Links. Plugin-written links are [[ID|Title]]; a title holding ]] gets a bare [[ID]].
 // =====================================================================================================
 const LINK_RE = /^\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]\s*$/;
-function linkParts(value) {
+export function linkParts(value) {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string') return { bad: true, text: JSON.stringify(value) };
   const m = value.match(LINK_RE);

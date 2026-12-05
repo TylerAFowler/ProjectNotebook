@@ -1,8 +1,16 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // Step 6, tasks. Derived values (parents, owners, order, "2/4", "next:", split / block, waiting on / blocked by, list
 // membership, next action) and every write a task has, each one transaction. Methods are mixed into the plugin.
 // =====================================================================================================
-const TaskModel = {
+import { Notice, TFile } from 'obsidian';
+import { PAGES, TYPE_LABEL, today, esc, plural, cap } from './00-head';
+import { Refused, Tx, TxRunner } from './20-tx';
+import { D, StoreView } from './30-rules';
+import { PERSON_BODY } from './41-model-objects';
+import { ask, PickModal, MultiPickModal } from './70-forms';
+
+export const TaskModel = {
   // ---------- basics ----------
   sv() { return this.store.memo('sv', '', () => new StoreView(this.store)); },
   exists(id) { return this.store.exists(id); },

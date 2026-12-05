@@ -1,3 +1,4 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // Step 3: transactions. Every write the app makes goes through one: the action collects a change set (create, set a
 // property, edit the body, attach, detach, trash); the change set is checked against the constraints on an overlay
@@ -7,9 +8,16 @@
 // runs and its state after right after it. A failure rolls the done steps back; a journal left open by a crash is
 // rolled back at the next start. Finished journals are the Undo history (step 4).
 // =====================================================================================================
-class Refused extends Error { constructor(problems) { super(problems.map(p => p.message).join(' ')); this.problems = problems; } }
+import { Notice, moment, stringifyYaml, normalizePath, TFile, FileSystemAdapter } from 'obsidian';
+import * as nodeCrypto from 'crypto';
+import * as nodePath from 'path';
+import * as nodeOs from 'os';
+import * as nodeFs from 'fs';
+import { nowStamp, sleep, plural, fmPart } from './00-head';
 
-class Tx {
+export class Refused extends Error { constructor(problems) { super(problems.map(p => p.message).join(' ')); this.problems = problems; } }
+
+export class Tx {
   constructor(P, title, opts = {}) {
     this.P = P; this.S = P.store; this.title = title; this.opts = opts;
     this.changes = new Map(); // id -> { id, path, kind: create|modify|trash, link: bool, fm (create), fmOps: [], bodyOps: [], body (create) }
@@ -145,7 +153,7 @@ class TxView {
 // The journal: %LOCALAPPDATA%\ProjectNotebook\<vault> on Windows (Local, not Roaming), $XDG_STATE_HOME (default
 // ~/.local/state) elsewhere. Per device, never synced. <vault> = the vault's folder name + a hash of its full path.
 // =====================================================================================================
-class Journal {
+export class Journal {
   constructor(P) {
     this.P = P;
     const base = P.app.vault.adapter instanceof FileSystemAdapter ? P.app.vault.adapter.getBasePath() : P.app.vault.getName();
@@ -186,7 +194,7 @@ class Journal {
 }
 
 // ---------- running a transaction ----------
-const TxRunner = {
+export const TxRunner = {
   // read straight from disk: the adapter's async read waits behind Obsidian's indexing of the notes just written, which
   // made each step of a 3,000-note change cost ~40 ms in reads alone
   // a progress notice for a big action ("n of N notes"); prog(null) closes it

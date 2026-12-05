@@ -1,7 +1,14 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // Our note view: Obsidian's own note view with only the tab text changed
 // =====================================================================================================
-class TitledView extends MarkdownView {
+import { Notice, moment, MarkdownRenderChild, MarkdownView, editorLivePreviewField, editorInfoField } from 'obsidian';
+import { StateField, RangeSetBuilder } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view';
+import { norm, VIEW, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, plural, cap, nearView } from './00-head';
+import { TextPrompt, LogModal, TaskForm } from './70-forms';
+
+export class TitledView extends MarkdownView {
   constructor(leaf, P) {
     super(leaf); this.P = P;
     // the header's title box and the inline title change the TITLE, not the file name (capture phase on our own
@@ -50,9 +57,9 @@ function linkTo(P, parent, id, text, cls = '') {
 // labels (the Archive page, and archived pages, where archived is the normal state)
 const DRAW = { arch: null };
 function linksTo(P, parent, ids, empty = '—') { if (!ids.length) { parent.appendText(empty); return; } ids.forEach((id, i) => { if (i) parent.appendText(', '); linkTo(P, parent, id); }); }
-const fmtDate = d => d ? moment(String(d)).format('ddd D MMM YYYY') : '';
-const shortDate = d => d ? moment(String(d)).format('D MMM') : '';
-function btn(parent, text, fn, cls = '') { const b = parent.createEl('button', { text, cls }); b.onclick = e => { e.preventDefault(); e.stopPropagation(); fn(e); }; return b; }
+export const fmtDate = d => d ? moment(String(d)).format('ddd D MMM YYYY') : '';
+export const shortDate = d => d ? moment(String(d)).format('D MMM') : '';
+export function btn(parent, text, fn, cls = '') { const b = parent.createEl('button', { text, cls }); b.onclick = e => { e.preventDefault(); e.stopPropagation(); fn(e); }; return b; }
 
 // =====================================================================================================
 // Step 11: what the plugin draws. An object's note holds one ```pn-view``` block and a fixed page one ```pn-page```
@@ -60,7 +67,7 @@ function btn(parent, text, fn, cls = '') { const b = parent.createEl('button', {
 // A Block is a list of parts; each part works out a small spec and is redrawn only when the spec changes. Task lists
 // are TaskList children with their own drill-down.
 // =====================================================================================================
-class Block extends MarkdownRenderChild {
+export class Block extends MarkdownRenderChild {
   constructor(P, el, sourcePath, mode, cfg) { super(el); this.P = P; this.app = P.app; this.mode = mode; this.cfg = cfg || {}; this.id = sourcePath.split('/').pop().replace(/\.md$/, ''); this.parts = []; this.lists = []; this.showOther = new Map(); }
   // the page's state: an object's own; a view is active, apart from the Archive page
   pageArch() { return this.mode === 'view' ? this.P.archived(this.id) : this.P.pageKeyOf(this.id) === 'archive'; }
@@ -538,7 +545,7 @@ class TaskList extends MarkdownRenderChild {
 }
 
 // ---------- Live Preview: the heading that repeats the title is left out on the note's own page ----------
-function headingHideField(P) {
+export function headingHideField(P) {
   const build = state => {
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
     const info = state.field(editorInfoField, false); if (!(info instanceof TitledView)) return Decoration.none;
@@ -556,7 +563,7 @@ function headingHideField(P) {
   return StateField.define({ create: build, update: (v, tr) => build(tr.state), provide: f => EditorView.decorations.from(f) });
 }
 // ---------- Live Preview: bare [[ID]] shown as the title while the cursor is elsewhere ----------
-function livePreviewTitles(P) {
+export function livePreviewTitles(P) {
   class TitleWidget extends WidgetType {
     constructor(text, target) { super(); this.text = text; this.target = target; }
     eq(o) { return o.text === this.text && o.target === this.target; }

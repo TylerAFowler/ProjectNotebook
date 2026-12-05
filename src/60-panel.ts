@@ -1,13 +1,18 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // The Navigator (NavigatorView): Home, pins, Current (one up from where you are), Recent
 // (one entry per hierarchy), areas, then the views. Containment only; arrow = expand, name = open; titles, never
 // IDs. Current, Recent and the parent you came through are kept per device (P.nav, nav-<device>.json).
 // =====================================================================================================
+import { ItemView, setIcon, Menu } from 'obsidian';
+import { PANEL, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, cap, iconOr } from './00-head';
+import { shortDate, btn } from './50-views';
+
 const TOPS = [['projects', 'Projects', ['briefcase', 'folder']], ['meetings', 'Meetings', ['calendar']], ['people', 'People', ['users', 'user']], ['knowledge', 'Knowledge', ['library', 'book']], ['warnings', 'Warnings', ['alert-circle', 'inbox']], ['archive', 'Archive', ['archive', 'box']]];
 const MEETINGS_IN_PANEL = 10;
 // Current's fixed groups: an area's and a project's, in order
 const CUR_GROUPS = { Area: [['projects', 'Projects'], ['routine', 'Routine work'], ['meetings', 'Meetings'], ['knowledge', 'Knowledge']], Project: [['tasks', 'Tasks'], ['meetings', 'Meetings'], ['knowledge', 'Knowledge'], ['people', 'People']] };
-class NavPanel extends ItemView {
+export class NavPanel extends ItemView {
   constructor(leaf, P) { super(leaf); this.P = P; this.lastActive = undefined; this.ctx = {}; }
   getViewType() { return PANEL; }
   getDisplayText() { return 'Project Notebook'; }

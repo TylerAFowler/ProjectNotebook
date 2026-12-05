@@ -3,15 +3,21 @@ The plugin in the example vaults (examples/*/.obsidian/plugins/project-notebook/
 not need this folder to run: their main.js is the whole plugin.
 
 FILES (paths from the repository root)
-src/00-head.js ... src/80-plugin.js   the plugin in ten parts, joined in name order into main.js:
-  00 shared helpers and the schema reader, 10 the store (relationships, accessors), 20 actions (change sets, journal,
-  Undo / Redo), 30 rules (constraints, expectations, Warnings), 40 and 41 what each type does, 50 pages and lists,
-  60 the Navigator, 70 forms and dialogs, 80 the plugin itself (start-up, commands, events)
+src/00-head.ts ... src/80-plugin.ts   the plugin in ten TypeScript modules; src/80-plugin.ts is the entry point that
+  esbuild bundles into main.js. 00 shared helpers and the schema reader, 10 the store (relationships, accessors),
+  20 actions (change sets, journal, Undo / Redo), 30 rules (constraints, expectations, Warnings), 40 and 41 what each
+  type does, 50 pages and lists, 60 the Navigator, 70 forms and dialogs, 80 the plugin itself (start-up, commands,
+  events)
+src/obsidian-1.15.1.d.ts              types only: the parts of Obsidian 1.15.1's API that the official types package
+                                      (obsidian 1.14.4) lacks; delete it when moving to the 1.16 types
 manifest.json, styles.css             the plugin's manifest and stylesheet, used as they are
 schema.json                           the object definitions as data (generated from the design notes, which are not
                                       in this repository); the plugin reads it at start-up
 versions.json                         plugin version -> lowest Obsidian version it needs
-build.mjs                             joins the parts into main.js (not committed) and checks it with node --check
+build.mjs                             bundles src/ into main.js (not committed) with esbuild
+package.json, package-lock.json       the build tools (TypeScript, esbuild, Obsidian's types); npm install puts them in
+                                      node_modules/ (not committed)
+tsconfig.json                         the type check settings (npm run typecheck)
 
 tools/demo.js                         makes the demo vault (examples/demo_vault/) through the plugin's own functions: run it
                                       in Obsidian's developer console on a vault just set up with __pn.runSetup('Sam
@@ -19,6 +25,8 @@ tools/demo.js                         makes the demo vault (examples/demo_vault/
 tools/mkdemo.mjs                      the same, driven from outside; needs a test driver that is not in this repository
 
 TO CHANGE THE PLUGIN
-Edit src/, then from the repository root: node build.mjs examples/empty_vault examples/demo_vault examples/sample_vault
-(Node.js 18 or later). That builds main.js and installs main.js, manifest.json, styles.css and schema.json into each
-vault named. The test scripts that checked it are not in this repository.
+Once, from the repository root (Node.js 18 or later): npm install
+Then edit src/, and from the repository root: node build.mjs examples/empty_vault examples/demo_vault examples/sample_vault
+That builds main.js and installs main.js, manifest.json, styles.css and schema.json into each vault named. esbuild only
+removes the types; npm run typecheck checks them. Parts that start with a // @ts-nocheck line are not typed yet and
+are skipped by the check. The test scripts that checked it are not in this repository.

@@ -2,7 +2,7 @@
   "id": "project-notebook",
   "name": "Project Notebook",
   "version": "0.4.0",
-  "minAppVersion": "1.13.0",
+  "minAppVersion": "1.15.1",
   "description": "Keep track of many projects at once: areas, projects, tasks, meetings, people and knowledge. Every page is drawn for you; changes go through forms, can be undone, and are checked for consistency.",
   "author": "Tyler Fowler",
   "authorUrl": "https://github.com/TylerAFowler",

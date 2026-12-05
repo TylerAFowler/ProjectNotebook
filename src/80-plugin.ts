@@ -1,7 +1,21 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // The plugin: wiring, events, commands, setup, the integrity check, panel state, our note view, drill-down memory
 // =====================================================================================================
-class ProjectNotebook extends Plugin {
+import { Plugin, Notice, Menu, parseYaml, stringifyYaml, normalizePath, TFile, MarkdownView } from 'obsidian';
+import { Transaction } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { arr, norm, DEFAULTS, VIEW, PANEL, PREVIEW_CLOSE_MS, STATE_DIR, PAGES, BUILT, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, REL_LABEL, sleep, esc, plural, cap, fmPart, iconOr, Schema } from './00-head';
+import { Store } from './10-store';
+import { Tx, Journal, TxRunner } from './20-tx';
+import { StoreView, Rules } from './30-rules';
+import { TaskModel } from './40-model-tasks';
+import { PERSON_BODY, bodyFor, ObjectModel } from './41-model-objects';
+import { TitledView, Block, headingHideField, livePreviewTitles } from './50-views';
+import { NavPanel } from './60-panel';
+import { TextPrompt, PickModal, MultiPickModal, ReportModal, HistoryModal, LogModal, TaskForm, NoteForm, SetupModal, Settings, TitleLinkSuggest, NavigationPalette, ActionPalette } from './70-forms';
+
+export default class ProjectNotebook extends Plugin {
   async onload() {
     this.settings = Object.assign({}, DEFAULTS, await this.loadData());
     window.__pn = this;
@@ -499,4 +513,3 @@ class ProjectNotebook extends Plugin {
   }
 }
 Object.assign(ProjectNotebook.prototype, TaskModel, ObjectModel);
-module.exports = ProjectNotebook;

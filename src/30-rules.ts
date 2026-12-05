@@ -1,3 +1,4 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // Step 5: rules. A Rule has an id (the schema's), a type and a check. Constraints are checked in every transaction
 // before any write and block it (never muted). Expectations never block: an action started from a form that would
@@ -6,9 +7,13 @@
 // .project-notebook/exceptions.json (one list for the vault) and clear by themselves when the check passes again.
 // Generic code never names a type except through the schema's relationship ends and interfaces.
 // =====================================================================================================
+import { moment } from 'obsidian';
+import { norm, STATE_DIR, HANGING, BUILT, TYPE_LABEL, today } from './00-head';
+import { ask } from './70-forms';
+
 
 // The vault as it is now, with the same reading interface as a transaction's overlay view
-class StoreView {
+export class StoreView {
   constructor(S) { this.S = S; this.schema = S.schema; }
   exists(id) { return this.S.exists(id); }
   fm(id) { return this.S.fm(id); }
@@ -20,7 +25,7 @@ class StoreView {
 }
 
 // derived values every rule and view uses, on any view (store or transaction)
-const D = {
+export const D = {
   isTask: (v, id) => v.nameOf(id) === 'Task',
   done: (v, id) => v.fm(id)?.done === true,
   parent: (v, id) => v.target('SubtaskOf', id),
@@ -205,7 +210,7 @@ const EXPECTATIONS = {
   },
 };
 
-class Rules {
+export class Rules {
   constructor(P, schema) {
     this.P = P; this.list = [];
     for (const [id, def] of Object.entries(schema.rules)) {

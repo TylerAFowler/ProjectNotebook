@@ -1,11 +1,17 @@
+// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // Steps 6 to 9 for everything but tasks: titles, projects, areas, meetings, people, containers and the archive,
 // knowledge, related work. Each action is one transaction; questions are asked before it runs and gathered (merged by
 // count) when one action touches many objects. Methods are mixed into the plugin.
 // =====================================================================================================
-const PERSON_BODY = '```pn-view\n```\n\n## Notes\n';
+import { Notice, TFile } from 'obsidian';
+import { arr, norm, HANGING, KNOWLEDGE, TYPE_LABEL, today, esc, plural } from './00-head';
+import { Tx, TxRunner } from './20-tx';
+import { ask, ArchiveDialog, PickModal, MultiPickModal } from './70-forms';
+
+export const PERSON_BODY = '```pn-view\n```\n\n## Notes\n';
 // what a new note's body holds below `# Title`: typed sections as headings, the drawn part as one pn-view block
-function bodyFor(name, about) {
+export function bodyFor(name, about) {
   const intro = about ? about.trim() + '\n' : '';
   switch (name) {
     case 'Project': return `## What it is\n${intro}\n\`\`\`pn-view\n\`\`\`\n`;
@@ -20,7 +26,7 @@ function bodyFor(name, about) {
   return intro;
 }
 
-const ObjectModel = {
+export const ObjectModel = {
   // ---------- titles (one function for every way a title changes) ----------
   aliasesAfter(al, old, t) { const a = arr(al).map(String); const i = a.indexOf(old); if (i >= 0) a[i] = t; else if (!a.includes(t)) a.push(t); return a.filter((x, j) => a.indexOf(x) === j); },
   // inside a transaction: the title, aliases, the `# heading` while it still matches, and link words everywhere
