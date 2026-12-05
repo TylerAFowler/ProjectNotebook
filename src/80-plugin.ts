@@ -14,7 +14,7 @@ import type { CreateChange, Problem } from './20-tx';
 import { StoreView, Rules } from './30-rules';
 import { TaskModel } from './40-model-tasks';
 import { PERSON_BODY, bodyFor, ObjectModel } from './41-model-objects';
-import { TitledView, Block, headingHideField, livePreviewTitles } from './50-views';
+import { TitledView, Block, headingHideField, livePreviewTitles, redrawLivePreviewTitles } from './50-views';
 import type { LiveChild, MaybeFileView } from './50-views';
 import { NavPanel } from './60-panel';
 import { TextPrompt, PickModal, MultiPickModal, ReportModal, HistoryModal, LogModal, TaskForm, NoteForm, SetupModal, Settings, TitleLinkSuggest, NavigationPalette, ActionPalette } from './70-forms';
@@ -236,7 +236,7 @@ class ProjectNotebook extends Plugin implements Host {
     this.bump();
     const id = f.basename, fm = this.store.fm(id);
     if (!fm || !this.nameOf(id)) return;
-    // a title changed: by us (the tab follows) or outside our forms (aliases, heading and links follow)
+    // a title changed: by us (the tab follows) or outside our forms (aliases and heading follow)
     if (fm.title != null) {
       const t = String(fm.title), old = this.titles.get(id); this.titles.set(id, t);
       if (old !== undefined && old !== t && t.trim()) { if (this.ownWrite(f.path)) this.refreshViews(id, t); else await this.afterOutsideTitle(id, old, t); }
@@ -394,6 +394,7 @@ class ProjectNotebook extends Plugin implements Host {
     }
     undocumented('U1', this.app.workspace).updateTitle?.();
     this.app.workspace.iterateAllLeaves(l => { const v = l.view; if (v instanceof MarkdownView && v.getMode() === 'preview' && v.file !== f) v.previewMode.rerender(true); });
+    redrawLivePreviewTitles();
   }
 
   // ---------- drill-down memory with Back and Forward ----------
@@ -453,13 +454,23 @@ class ProjectNotebook extends Plugin implements Host {
     if (restored.length) this.updateLive(c => restored.some(p => c.stateKey?.()?.startsWith(p)));
   }
 
-  // ---------- Reading view: the heading that repeats the title hidden; "+ Add progress note" under Log ----------
+  // ---------- Reading view: bare links show the title; the heading that repeats the title hidden; "+ Add progress note" under Log ----------
   postProcess(el: HTMLElement, ctx: MarkdownPostProcessorContext) {
+    for (const a of el.querySelectorAll<HTMLElement>('a.internal-link[data-href]')) this.titleLink(a);
     const id = ctx.sourcePath.split('/').pop()!.replace(/\.md$/, ''), t = this.fm(id)?.title;
     if (t != null) for (const h of el.querySelectorAll('h1')) if (h.textContent!.trim() === String(t).trim()) h.addClass('pn-title-h1');
     if (!this.isTask(id)) return;
     const lh = [...el.querySelectorAll('h2')].find(h => h.textContent!.trim() === 'Log');
     if (lh && !el.querySelector('.pn-addlog')) { const b = createEl('button', { cls: 'pn-addlog', text: '+ Add progress note' }); b.onclick = e => { e.preventDefault(); new LogModal(this, id).open(); }; lh.insertAdjacentElement('afterend', b); }
+  }
+  // §4a U14: Obsidian draws a bare [[ID]] as the ID (and [[ID#Heading]] as "ID > Heading"); those words become the
+  // title. Words typed by hand ([[ID|this task]]) are left as written.
+  titleLink(a: HTMLElement) {
+    const href = a.getAttribute('data-href') || '', i = href.indexOf('#'), path = i < 0 ? href : href.slice(0, i), sub = i < 0 ? '' : href.slice(i + 1);
+    const words = (a.textContent || '').trim(), target = path.split('/').pop()!;
+    if (words !== href && words !== path && !(sub && words === `${path} > ${sub}`)) return;
+    const t = this.titleOf(target); if (t === target) return;
+    a.setText(sub ? `${t} › ${sub}` : t);
   }
   // a link picked in Obsidian's own [[ list by an ALIAS gets the title as its words (setting)
   aliasPickListener() {

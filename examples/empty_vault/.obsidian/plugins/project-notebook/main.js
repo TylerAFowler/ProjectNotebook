@@ -631,7 +631,7 @@ ${body}`, fmOps: [], bodyOps: [] });
       c.maintenance = false;
     }
   }
-  // edits that only keep links right (link words after a title change, a deleted person's name): allowed on archived
+  // edits that only keep links right (a deleted person's name): allowed on archived
   // notes (C-archived-read-only). Any other edit to the same note in the transaction makes it a content change.
   maintain(id) {
     const c = this.changes.get(id) || this.change(id);
@@ -697,9 +697,7 @@ ${body}`, fmOps: [], bodyOps: [] });
     return t != null && String(t).trim() ? String(t) : id;
   }
   link(id) {
-    if (this.S.schema.isSingleton(id) || this.P.pageKeyOf(id)) return `[[${id}]]`;
-    const t = this.titleOf(id);
-    return t.includes("]]") || t === id ? `[[${id}]]` : `[[${id}|${t}]]`;
+    return `[[${id}]]`;
   }
   // ---------- relationships ----------
   attach(rel, from, to, attrs = {}) {
@@ -2434,6 +2432,11 @@ function headingHideField(P) {
   };
   return import_state.StateField.define({ create: build, update: (v, tr) => build(tr.state), provide: (f) => import_view.EditorView.decorations.from(f) });
 }
+var titlesChanged = import_state.StateEffect.define();
+var lpViews = /* @__PURE__ */ new Set();
+function redrawLivePreviewTitles() {
+  for (const v of lpViews) v.dispatch({ effects: titlesChanged.of(null) });
+}
 function livePreviewTitles(P) {
   class TitleWidget extends import_view.WidgetType {
     constructor(text, target) {
@@ -2468,17 +2471,22 @@ function livePreviewTitles(P) {
         if (sel.from <= e && sel.to >= s) continue;
         const id = m[1].split("/").pop();
         if (!P.exists(id) || P.fm(id)?.title == null) continue;
-        b.add(s, e, import_view.Decoration.replace({ widget: new TitleWidget(P.titleOf(id) + (m[2] ? " \u203A " + m[2].slice(1) : ""), m[1] + (m[2] || "")) }));
+        b.add(s + 2, e - 2, import_view.Decoration.replace({ widget: new TitleWidget(P.titleOf(id) + (m[2] ? " \u203A " + m[2].slice(1) : ""), m[1] + (m[2] || "")) }));
       }
     }
     return b.finish();
   };
   return import_view.ViewPlugin.fromClass(class {
     constructor(v) {
+      this.view = v;
+      lpViews.add(v);
       this.decorations = build(v);
     }
     update(u) {
-      if (u.docChanged || u.viewportChanged || u.selectionSet) this.decorations = build(u.view);
+      if (u.docChanged || u.viewportChanged || u.selectionSet || u.transactions.some((tr) => tr.effects.some((e) => e.is(titlesChanged)))) this.decorations = build(u.view);
+    }
+    destroy() {
+      lpViews.delete(this.view);
     }
   }, { decorations: (v) => v.decorations });
 }
@@ -4421,7 +4429,8 @@ var ObjectModel = {
     else if (!a.includes(t)) a.push(t);
     return a.filter((x, j) => a.indexOf(x) === j);
   },
-  // inside a transaction: the title, aliases, the `# heading` while it still matches, and link words everywhere
+  // inside a transaction: the title, aliases and the `# heading` while it still matches. Links elsewhere are a bare
+  // [[ID]] and draw the title, so nothing else is written.
   // (the default for `old` is set in the body: TypeScript cannot type `this` in a mixed-in method's default parameter)
   retitleIn(tx, id, t, old, titleDone = false) {
     if (old === void 0) old = this.titleOf(id);
@@ -4434,26 +4443,6 @@ var ObjectModel = {
     tx.body(id, (b) => b.replace(/^# (.*)$/m, (all, h) => h.trim() === old ? `# ${t}` : all));
     const c = tx.changes.get(id);
     if (c) c.newTitle = t;
-    const f = this.fileOf(id);
-    if (!f) return true;
-    const re = new RegExp(`\\[\\[${esc(id)}(#[^|\\]]*)?${old.includes("]]") ? "(?:\\|" + esc(old) + ")?" : "\\|" + esc(old)}\\]\\]`, "g");
-    const rep = (all, sub) => t.includes("]]") ? `[[${id}${sub || ""}]]` : `[[${id}${sub || ""}|${t}]]`;
-    for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) {
-      if (!targets[f.path] || src === f.path) continue;
-      const sf = this.app.vault.getAbstractFileByPath(src);
-      if (!(sf instanceof import_obsidian6.TFile)) continue;
-      const fm = this.app.metadataCache.getFileCache(sf)?.frontmatter || {}, hit = (v) => typeof v === "string" && v.search(re) >= 0;
-      if (Object.values(fm).some((v) => hit(v) || Array.isArray(v) && v.some(hit))) tx.maintain(sf.basename).fmFn(sf.basename, (m) => {
-        for (const k of Object.keys(m)) {
-          const v = m[k];
-          if (typeof v === "string") m[k] = v.replace(re, rep);
-          else if (Array.isArray(v)) m[k] = v.map((x) => typeof x === "string" ? x.replace(re, rep) : x);
-        }
-      });
-      const links = this.app.metadataCache.getFileCache(sf)?.links || [];
-      if (links.some((l) => l.original.search(re) >= 0 || l.original.includes(id) && re.test(l.original))) tx.maintain(sf.basename).body(sf.basename, (b) => b.replace(re, rep));
-      re.lastIndex = 0;
-    }
     return true;
   },
   async changeTitle(id, t) {
@@ -4943,8 +4932,7 @@ var TaskModel = {
     return f instanceof import_obsidian7.TFile ? f.basename : null;
   },
   linkText(id) {
-    const t = this.titleOf(id);
-    return this.pageKeyOf(id) || this.store.schema.singletons[id] ? `[[${id}]]` : t.includes("]]") || t === id ? `[[${id}]]` : `[[${id}|${t}]]`;
+    return `[[${id}]]`;
   },
   // a reference as the views draw it: { id, text, state: ok | deleted | missing }
   ref(e) {
@@ -6549,6 +6537,7 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
       const v = l.view;
       if (v instanceof import_obsidian9.MarkdownView && v.getMode() === "preview" && v.file !== f) v.previewMode.rerender(true);
     });
+    redrawLivePreviewTitles();
   }
   // ---------- drill-down memory with Back and Forward ----------
   leafId(leaf) {
@@ -6698,8 +6687,9 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
     }
     if (restored.length) this.updateLive((c) => restored.some((p) => c.stateKey?.()?.startsWith(p)));
   }
-  // ---------- Reading view: the heading that repeats the title hidden; "+ Add progress note" under Log ----------
+  // ---------- Reading view: bare links show the title; the heading that repeats the title hidden; "+ Add progress note" under Log ----------
   postProcess(el, ctx) {
+    for (const a of el.querySelectorAll("a.internal-link[data-href]")) this.titleLink(a);
     const id = ctx.sourcePath.split("/").pop().replace(/\.md$/, ""), t = this.fm(id)?.title;
     if (t != null) {
       for (const h of el.querySelectorAll("h1")) if (h.textContent.trim() === String(t).trim()) h.addClass("pn-title-h1");
@@ -6714,6 +6704,16 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
       };
       lh.insertAdjacentElement("afterend", b);
     }
+  }
+  // §4a U14: Obsidian draws a bare [[ID]] as the ID (and [[ID#Heading]] as "ID > Heading"); those words become the
+  // title. Words typed by hand ([[ID|this task]]) are left as written.
+  titleLink(a) {
+    const href = a.getAttribute("data-href") || "", i = href.indexOf("#"), path = i < 0 ? href : href.slice(0, i), sub = i < 0 ? "" : href.slice(i + 1);
+    const words = (a.textContent || "").trim(), target = path.split("/").pop();
+    if (words !== href && words !== path && !(sub && words === `${path} > ${sub}`)) return;
+    const t = this.titleOf(target);
+    if (t === target) return;
+    a.setText(sub ? `${t} \u203A ${sub}` : t);
   }
   // a link picked in Obsidian's own [[ list by an ALIAS gets the title as its words (setting)
   aliasPickListener() {

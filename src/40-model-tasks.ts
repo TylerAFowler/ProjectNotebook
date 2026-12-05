@@ -39,7 +39,7 @@ export const TaskModel = {
   // the plugin's own pages are views, not objects: their titles are fixed; Knowledge is one
   isViewPage(id: string | null | undefined) { return !!id && PAGES.some(p => this.page(p.key) === id); },
   page(key: string): string | null { const p = PAGES.find(x => x.key === key); const f = p && this.app.vault.getAbstractFileByPath(p.file); return f instanceof TFile ? f.basename : null; },
-  linkText(id: string) { const t = this.titleOf(id); return this.pageKeyOf(id) || (this.store.schema.singletons as Record<string, unknown>)[id] ? `[[${id}]]` : t.includes(']]') || t === id ? `[[${id}]]` : `[[${id}|${t}]]`; },
+  linkText(id: string) { return `[[${id}]]`; },
   // a reference as the views draw it: { id, text, state: ok | deleted | missing }
   ref(e: Edge | null | undefined) { if (!e) return null; if (e.to && this.store.exists(e.to)) return { id: e.to, text: this.label(e.to), state: 'ok' }; if (e.to && this.trash.has(e.to)) return { id: e.to, text: `${this.trashTitle(e.to) || e.text}`, state: 'deleted' }; return { id: e.to, text: e.text || e.to || '?', state: 'missing' }; },
   // ---------- tasks ----------

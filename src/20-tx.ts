@@ -73,7 +73,7 @@ export class Tx {
   }
   // a property edit as a function (relinking: every value of the note)
   fmFn(id: string, fn: FmOp) { const c = this.changes.get(id) || this.change(id); if (c.kind === 'create') fn(c.fm); else if (c.kind === 'modify') { c.fmOps.push(fn); c.maintenance = false; } }
-  // edits that only keep links right (link words after a title change, a deleted person's name): allowed on archived
+  // edits that only keep links right (a deleted person's name): allowed on archived
   // notes (C-archived-read-only). Any other edit to the same note in the transaction makes it a content change.
   maintain(id: string): { fmFn(i: string, fn: FmOp): void; body(i: string, fn: BodyOp): void } {
     const c = this.changes.get(id) || this.change(id); if (c.kind !== 'modify') return this;
@@ -101,7 +101,7 @@ export class Tx {
   }
   // the title as this transaction leaves it
   titleOf(id: string): string { const c = this.changes.get(id); if (c?.kind === 'create') return c.fm.title != null ? String(c.fm.title) : id; const t = c?.newTitle ?? this.S.fm(id)?.title; return t != null && String(t).trim() ? String(t) : id; }
-  link(id: string) { if (this.S.schema.isSingleton(id) || this.P.pageKeyOf(id)) return `[[${id}]]`; const t = this.titleOf(id); return t.includes(']]') || t === id ? `[[${id}]]` : `[[${id}|${t}]]`; }
+  link(id: string) { return `[[${id}]]`; }
   // ---------- relationships ----------
   attach(rel: RelName, from: string, to: string, attrs: Partial<Props> = {}) {
     const r = this.S.schema.relationships[rel];

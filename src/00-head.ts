@@ -244,7 +244,7 @@ export class Schema {
 }
 
 // =====================================================================================================
-// Links. Plugin-written links are [[ID|Title]]; a title holding ]] gets a bare [[ID]].
+// Links. Plugin-written links are a bare [[ID]]: titles are drawn from the ID, so a rename writes only the renamed note.
 // =====================================================================================================
 const LINK_RE = /^\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]\s*$/;
 export type LinkParts = { bad: true; text: string } | { bad?: undefined; target: string; text: string; raw: string; isLink: boolean };

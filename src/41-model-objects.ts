@@ -5,7 +5,6 @@
 // =====================================================================================================
 import { Notice, TFile } from 'obsidian';
 import { arr, norm, HANGING, KNOWLEDGE, TYPE_LABEL, today, esc, plural } from './00-head';
-import type { Fm } from './00-head';
 import { Tx, TxRunner } from './20-tx';
 import { ask, ArchiveDialog, PickModal, MultiPickModal } from './70-forms';
 import type { FormV, PersonRef } from './70-forms';
@@ -38,7 +37,8 @@ export function bodyFor(name: string, about: string | undefined) {
 export const ObjectModel = {
   // ---------- titles (one function for every way a title changes) ----------
   aliasesAfter(al: unknown, old: string, t: string) { const a = arr(al).map(String); const i = a.indexOf(old); if (i >= 0) a[i] = t; else if (!a.includes(t)) a.push(t); return a.filter((x, j) => a.indexOf(x) === j); },
-  // inside a transaction: the title, aliases, the `# heading` while it still matches, and link words everywhere
+  // inside a transaction: the title, aliases and the `# heading` while it still matches. Links elsewhere are a bare
+  // [[ID]] and draw the title, so nothing else is written.
   // (the default for `old` is set in the body: TypeScript cannot type `this` in a mixed-in method's default parameter)
   retitleIn(tx: Tx, id: string, t: string, old?: string, titleDone = false) {
     if (old === undefined) old = this.titleOf(id);
@@ -47,18 +47,6 @@ export const ObjectModel = {
     tx.fmFn(id, m => { m.aliases = this.aliasesAfter(m.aliases, old, t); });
     tx.body(id, b => b.replace(/^# (.*)$/m, (all: string, h: string) => h.trim() === old ? `# ${t}` : all));
     const c = tx.changes.get(id); if (c) c.newTitle = t;
-    const f = this.fileOf(id); if (!f) return true;
-    const re = new RegExp(`\\[\\[${esc(id)}(#[^|\\]]*)?${old.includes(']]') ? '(?:\\|' + esc(old) + ')?' : '\\|' + esc(old)}\\]\\]`, 'g');
-    const rep = (all: string, sub: string | undefined) => t.includes(']]') ? `[[${id}${sub || ''}]]` : `[[${id}${sub || ''}|${t}]]`;
-    for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) {
-      if (!targets[f.path] || src === f.path) continue;
-      const sf = this.app.vault.getAbstractFileByPath(src); if (!(sf instanceof TFile)) continue;
-      const fm: Fm = this.app.metadataCache.getFileCache(sf)?.frontmatter || {}, hit = (v: unknown) => typeof v === 'string' && v.search(re) >= 0;
-      if (Object.values(fm).some(v => hit(v) || (Array.isArray(v) && v.some(hit)))) tx.maintain(sf.basename).fmFn(sf.basename, m => { for (const k of Object.keys(m)) { const v = m[k]; if (typeof v === 'string') m[k] = v.replace(re, rep); else if (Array.isArray(v)) m[k] = (v as unknown[]).map(x => typeof x === 'string' ? x.replace(re, rep) : x); } });
-      const links = this.app.metadataCache.getFileCache(sf)?.links || [];
-      if (links.some(l => l.original.search(re) >= 0 || (l.original.includes(id) && re.test(l.original)))) tx.maintain(sf.basename).body(sf.basename, b => b.replace(re, rep));
-      re.lastIndex = 0;
-    }
     return true;
   },
   async changeTitle(id: string, t: string): Promise<boolean> {

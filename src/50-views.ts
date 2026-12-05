@@ -3,7 +3,7 @@
 // =====================================================================================================
 import { Notice, MarkdownRenderChild, MarkdownView, editorLivePreviewField, editorInfoField } from 'obsidian';
 import type { App, TFile, View, WorkspaceLeaf, ViewStateResult } from 'obsidian';
-import { StateField, RangeSetBuilder } from '@codemirror/state';
+import { StateField, StateEffect, RangeSetBuilder } from '@codemirror/state';
 import type { EditorState } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
@@ -610,6 +610,10 @@ export function headingHideField(P: PN) {
   return StateField.define<DecorationSet>({ create: build, update: (v, tr) => build(tr.state), provide: f => EditorView.decorations.from(f) });
 }
 // ---------- Live Preview: bare [[ID]] shown as the title while the cursor is elsewhere ----------
+// A rename writes only the renamed note, so open editors are told to redraw (redrawLivePreviewTitles).
+const titlesChanged = StateEffect.define<null>();
+const lpViews = new Set<EditorView>();
+export function redrawLivePreviewTitles() { for (const v of lpViews) v.dispatch({ effects: titlesChanged.of(null) }); }
 export function livePreviewTitles(P: PN) {
   class TitleWidget extends WidgetType {
     declare text: string; declare target: string;
@@ -627,10 +631,17 @@ export function livePreviewTitles(P: PN) {
       for (const m of text.matchAll(/\[\[([^\]|#\n]+)(#[^\]|\n]+)?\]\]/g)) {
         const s = from + m.index, e = s + m[0].length; if (sel.from <= e && sel.to >= s) continue;
         const id = m[1]!.split('/').pop()!; if (!P.exists(id) || P.fm(id)?.title == null) continue;
-        b.add(s, e, Decoration.replace({ widget: new TitleWidget(P.titleOf(id) + (m[2] ? ' › ' + m[2].slice(1) : ''), m[1]! + (m[2] || '')) }));
+        // only the text inside the brackets: Obsidian hides the [[ ]] itself, and a widget overlapping its hidden brackets
+        // is dropped when the editor redraws it with a new title (seen in 1.15.1 after a rename)
+        b.add(s + 2, e - 2, Decoration.replace({ widget: new TitleWidget(P.titleOf(id) + (m[2] ? ' › ' + m[2].slice(1) : ''), m[1]! + (m[2] || '')) }));
       }
     }
     return b.finish();
   };
-  return ViewPlugin.fromClass(class { declare decorations: DecorationSet; constructor(v: EditorView) { this.decorations = build(v); } update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet) this.decorations = build(u.view); } }, { decorations: v => v.decorations });
+  return ViewPlugin.fromClass(class {
+    declare decorations: DecorationSet; declare view: EditorView;
+    constructor(v: EditorView) { this.view = v; lpViews.add(v); this.decorations = build(v); }
+    update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet || u.transactions.some(tr => tr.effects.some(e => e.is(titlesChanged)))) this.decorations = build(u.view); }
+    destroy() { lpViews.delete(this.view); }
+  }, { decorations: v => v.decorations });
 }
