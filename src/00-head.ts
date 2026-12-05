@@ -19,6 +19,16 @@ import type {
 export const moment = obsidianMoment as unknown as typeof Moment;
 export type MomentT = Moment.Moment;
 
+// Undocumented Obsidian members, each approved one by one and checked after every Obsidian update (U1, U16: the rows
+// of that checklist).
+// Only these may be used, only through undocumented('<row>', obj), and each is optional: Obsidian may remove it, so
+// every use must be guarded (`?.`) and the plugin carries on without it.
+interface Undocumented {
+  U1: { updateTitle?(): void };   // Workspace: refresh the window title
+  U16: { hide?(): void };         // HoverPopover: close a link preview
+}
+export const undocumented = <R extends keyof Undocumented>(row: R, o: object) => o as Undocumented[R];
+
 // A note's properties as read from Obsidian: anything a person may have typed, so every value is checked before use
 export type Fm = Record<string, unknown>;
 
@@ -102,7 +112,7 @@ export function nearView(el: HTMLElement) {
   const r = el.getBoundingClientRect(), h = el.ownerDocument.defaultView?.innerHeight || 0;
   return r.height > 0 && r.bottom > -400 && r.top < h + 400;
 }
-export function iconOr(...names: string[]) { try { const ids = new Set(getIconIds()); return names.find(n => ids.has(n) || ids.has('lucide-' + n)) || names[names.length - 1]; } catch { return names[0]; } }
+export function iconOr(...names: [string, ...string[]]): string { try { const ids = new Set(getIconIds()); return names.find(n => ids.has(n) || ids.has('lucide-' + n)) || names[names.length - 1]!; } catch { return names[0]; } }
 
 // ---------- dates in words (conversations 1 and 2): past dates for progress notes, coming dates for Due ----------
 export function parsePast(s: string | null | undefined): MomentT | null {

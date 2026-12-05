@@ -1,21 +1,35 @@
-// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // Our note view: Obsidian's own note view with only the tab text changed
 // =====================================================================================================
 import { Notice, MarkdownRenderChild, MarkdownView, editorLivePreviewField, editorInfoField } from 'obsidian';
+import type { App, TFile, View, WorkspaceLeaf, ViewStateResult } from 'obsidian';
 import { StateField, RangeSetBuilder } from '@codemirror/state';
+import type { EditorState } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view';
+import type { DecorationSet, ViewUpdate } from '@codemirror/view';
+import type { ObjectName } from './schema-types';
+import type ProjectNotebook from './80-plugin';
+import type { Rules } from './30-rules';
+type Expectation = Rules['expectationsList'][number];
 import { moment, norm, VIEW, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, plural, cap, nearView } from './00-head';
 import { TextPrompt, LogModal, TaskForm } from './70-forms';
 
+type PN = ProjectNotebook;
+// a view that may show a file (FileView and its kind; other views have none)
+export type MaybeFileView = View & { file?: TFile | null };
+// what the plugin keeps redrawing: the blocks and the task lists in them
+export type LiveChild = Block | TaskList;
+type TitleBoxEvent = Event & { target: HTMLElement };
+
 export class TitledView extends MarkdownView {
-  constructor(leaf, P) {
+  declare P: PN; declare _done: boolean;
+  constructor(leaf: WorkspaceLeaf, P: PN) {
     super(leaf); this.P = P;
     // the header's title box and the inline title change the TITLE, not the file name (capture phase on our own
     // view's container). Only for notes with a `title`.
-    const isTitleBox = e => e.target instanceof HTMLElement && (e.target.classList.contains('view-header-title') || e.target.classList.contains('inline-title'));
+    const isTitleBox = (e: Event): e is TitleBoxEvent => e.target instanceof HTMLElement && (e.target.classList.contains('view-header-title') || e.target.classList.contains('inline-title'));
     const wants = () => this.file && P.fm(this.file.basename)?.title != null && !P.isViewPage(this.file.basename) && this.getMode() !== 'preview';
-    const commit = async el => { const t = el.innerText.replace(/\s+/g, ' ').trim(); const cur = this.getDisplayText(); if (t && t !== cur) { P.note('title-box', { id: this.file.basename, t }); await P.changeTitle(this.file.basename, t); } else el.innerText = cur; };
+    const commit = async (el: HTMLElement) => { const t = el.innerText.replace(/\s+/g, ' ').trim(); const cur = this.getDisplayText(); if (t && t !== cur) { P.note('title-box', { id: this.file!.basename, t }); await P.changeTitle(this.file!.basename, t); } else el.innerText = cur; };
     this.containerEl.addEventListener('keydown', e => {
       if (!isTitleBox(e) || !wants()) return;
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this._done = true; commit(e.target).then(() => { e.target.blur(); this._done = false; }); }
@@ -35,17 +49,17 @@ export class TitledView extends MarkdownView {
     for (const ev of ['beforeinput', 'paste', 'drop', 'cut']) this.containerEl.addEventListener(ev, e => { if (isTitleBox(e) && fixed()) { e.preventDefault(); e.stopPropagation(); } }, true);
     this.containerEl.addEventListener('blur', e => { if (!isTitleBox(e) || !fixed()) return; e.stopPropagation(); e.target.innerText = this.getDisplayText(); }, true);
   }
-  async onLoadFile(file) { await super.onLoadFile(file); this.containerEl.toggleClass('pn-fixed-title', this.P.isViewPage(file.basename)); }
+  async onLoadFile(file: TFile) { await super.onLoadFile(file); this.containerEl.toggleClass('pn-fixed-title', this.P.isViewPage(file.basename)); }
   getViewType() { return VIEW; }
   getDisplayText() { const t = this.file && this.P.fm(this.file.basename)?.title; return t != null && String(t).trim() ? String(t) : super.getDisplayText(); }
-  async setState(state, result) { const swap = !!state?.pnSwap; await super.setState(state, result); if (swap && result) result.history = false; }
+  async setState(state: unknown, result: ViewStateResult) { const swap = !!(state as { pnSwap?: boolean } | null)?.pnSwap; await super.setState(state, result); if (swap && result) result.history = false; }
 }
 
 // ---------- small drawing helpers ----------
-function linkTo(P, parent, id, text, cls = '') {
+function linkTo(P: PN, parent: HTMLElement, id: string | null | undefined, text?: string | null, cls = '') {
   if (!id || !P.exists(id)) {
-    const inT = id && P.trash.has(id), s = parent.createSpan({ cls: 'pn-plain ' + cls, text: `${text || P.trashTitle(id) || id || '?'}${inT ? ' (deleted)' : ''}` });
-    if (inT) { const b = s.createEl('a', { cls: 'pn-restore', text: ' Restore' }); b.onclick = e => { e.preventDefault(); P.restoreId(id); }; }
+    const inT = id && P.trash.has(id), s = parent.createSpan({ cls: 'pn-plain ' + cls, text: `${text || P.trashTitle(id!) || id || '?'}${inT ? ' (deleted)' : ''}` });
+    if (inT) { const b = s.createEl('a', { cls: 'pn-restore', text: ' Restore' }); b.onclick = e => { e.preventDefault(); P.restoreId(id!); }; }
     return s;
   }
   const a = parent.createEl('a', { cls: 'internal-link ' + cls, text: text ?? P.label(id), attr: { 'data-href': id } });
@@ -55,11 +69,11 @@ function linkTo(P, parent, id, text, cls = '') {
 }
 // the state of the page being drawn (references show their target's state from where you are). null: no
 // labels (the Archive page, and archived pages, where archived is the normal state)
-const DRAW = { arch: null };
-function linksTo(P, parent, ids, empty = '—') { if (!ids.length) { parent.appendText(empty); return; } ids.forEach((id, i) => { if (i) parent.appendText(', '); linkTo(P, parent, id); }); }
-export const fmtDate = d => d ? moment(String(d)).format('ddd D MMM YYYY') : '';
-export const shortDate = d => d ? moment(String(d)).format('D MMM') : '';
-export function btn(parent, text, fn, cls = '') { const b = parent.createEl('button', { text, cls }); b.onclick = e => { e.preventDefault(); e.stopPropagation(); fn(e); }; return b; }
+const DRAW = { arch: null as boolean | null };
+function linksTo(P: PN, parent: HTMLElement, ids: string[], empty = '—') { if (!ids.length) { parent.appendText(empty); return; } ids.forEach((id, i) => { if (i) parent.appendText(', '); linkTo(P, parent, id); }); }
+export const fmtDate = (d: unknown) => d ? moment(String(d)).format('ddd D MMM YYYY') : '';
+export const shortDate = (d: unknown) => d ? moment(String(d)).format('D MMM') : '';
+export function btn(parent: HTMLElement, text: string, fn: (e: MouseEvent) => unknown, cls = '') { const b = parent.createEl('button', { text, cls }); b.onclick = e => { e.preventDefault(); e.stopPropagation(); fn(e); }; return b; }
 
 // =====================================================================================================
 // Step 11: what the plugin draws. An object's note holds one ```pn-view``` block and a fixed page one ```pn-page```
@@ -67,54 +81,65 @@ export function btn(parent, text, fn, cls = '') { const b = parent.createEl('but
 // A Block is a list of parts; each part works out a small spec and is redrawn only when the spec changes. Task lists
 // are TaskList children with their own drill-down.
 // =====================================================================================================
+interface PartOpts { cls?: string; h3?: boolean }
+// a part's spec is any JSON-able value; it is drawn again only when it changes
+interface Part<S = unknown> { wrap: HTMLDivElement; h: HTMLElement | null; body: HTMLDivElement; spec: () => S | null | undefined; draw(s: S, el: HTMLDivElement, part: Part<S>): void; sig: string | null; shown: Set<string>; opts: PartOpts }
+// the filters of a fixed page (each page uses some)
+interface PageState { q?: string; area?: string; scope?: string; kind?: string; home?: string; arch: boolean }
 export class Block extends MarkdownRenderChild {
-  constructor(P, el, sourcePath, mode, cfg) { super(el); this.P = P; this.app = P.app; this.mode = mode; this.cfg = cfg || {}; this.id = sourcePath.split('/').pop().replace(/\.md$/, ''); this.parts = []; this.lists = []; this.showOther = new Map(); }
+  declare P: PN; declare app: App; declare mode: 'view' | 'page'; declare cfg: Record<string, unknown>; declare id: string; declare parts: Part[];
+  declare lists: { tl: TaskList; wrap: HTMLDivElement; opts: { hideEmpty?: boolean } }[]; declare showOther: Map<string, boolean>;
+  declare root: HTMLDivElement; declare io: IntersectionObserver; declare dirty: boolean; declare state: PageState;
+  constructor(P: PN, el: HTMLElement, sourcePath: string, mode: 'view' | 'page', cfg?: Record<string, unknown> | null) { super(el); this.P = P; this.app = P.app; this.mode = mode; this.cfg = cfg || {}; this.id = sourcePath.split('/').pop()!.replace(/\.md$/, ''); this.parts = []; this.lists = []; this.showOther = new Map(); }
   // the page's state: an object's own; a view is active, apart from the Archive page
   pageArch() { return this.mode === 'view' ? this.P.archived(this.id) : this.P.pageKeyOf(this.id) === 'archive'; }
   onload() {
     const P = this.P; P.live.add(this);
     this.root = this.containerEl.createDiv({ cls: 'pn-block' }); this.root.dataset.id = this.id;
-    try { (this.mode === 'page' ? PageLayouts : ViewLayouts)(this); } catch (e) { console.error(e); this.root.createDiv({ cls: 'pn-err', text: 'This page could not be drawn: ' + e.message }); }
+    try { (this.mode === 'page' ? PageLayouts : ViewLayouts)(this); } catch (e) { console.error(e); this.root.createDiv({ cls: 'pn-err', text: 'This page could not be drawn: ' + (e as Error).message }); }
     this.io = new IntersectionObserver(es => { if (this.dirty && es.some(e => e.isIntersecting)) this.update(); }, { rootMargin: '400px' });
     this.io.observe(this.root); this.register(() => this.io.disconnect());
     this.update(true);
   }
   onunload() { this.P.live.delete(this); }
-  stateKey() { return null; }
+  stateKey(): string | null { return null; }
   // a part: a heading (optional) and a body redrawn from its spec
-  part(heading, spec, draw, opts = {}) {
+  part<S>(heading: string | null, spec: () => S | null | undefined, draw: (s: S, el: HTMLDivElement, part: Part<S>) => void, opts: PartOpts = {}) {
     const wrap = this.root.createDiv({ cls: 'pn-part' + (opts.cls ? ' ' + opts.cls : '') });
     const h = heading ? wrap.createEl(opts.h3 ? 'h3' : 'h2', { cls: 'pn-h', text: heading }) : null;
-    const body = wrap.createDiv(); const p = { wrap, h, body, spec, draw, sig: null, shown: new Set(), opts }; this.parts.push(p); return p;
+    const body = wrap.createDiv(); const p: Part<S> = { wrap, h, body, spec, draw, sig: null, shown: new Set(), opts }; this.parts.push(p as Part); return p;
   }
-  list(heading, cfg, opts = {}) {
+  list(heading: string | null, cfg: ListCfg, opts: { hideEmpty?: boolean } = {}) {
     const wrap = this.root.createDiv({ cls: 'pn-part' });
     if (heading) wrap.createEl('h2', { cls: 'pn-h', text: heading });
     const tl = new TaskList(this.P, wrap.createDiv(), cfg, this.id);
     if (opts.hideEmpty) tl.parentBlock = () => wrap.toggle(!!tl.rowCount || !!tl.stack.length);
     this.addChild(tl); this.lists.push({ tl, wrap, opts }); return tl;
   }
-  update(force) {
+  update(force?: boolean) {
     if (!force && !nearView(this.root)) { this.dirty = true; return; }
     this.dirty = false;
     if (this.mode === 'view' && !this.P.exists(this.id)) return;
     DRAW.arch = this.pageArch() ? null : false;
     for (const p of this.parts) {
-      let s; try { s = p.spec(); } catch (e) { console.error(e); s = { err: e.message }; }
+      let s: unknown; try { s = p.spec(); } catch (e) { console.error(e); s = { err: (e as Error).message }; }
       if (s === null || s === undefined) { p.wrap.hide(); p.sig = null; continue; }
       p.wrap.show();
       const sig = JSON.stringify(s); if (sig === p.sig) continue; p.sig = sig;
       p.body.empty(); p.shown = new Set();
-      if (s.err) { p.body.createDiv({ cls: 'pn-err', text: s.err }); continue; }
-      try { p.draw(s, p.body, p); } catch (e) { console.error(e); p.body.createDiv({ cls: 'pn-err', text: e.message }); }
+      if ((s as { err?: string }).err) { p.body.createDiv({ cls: 'pn-err', text: (s as { err: string }).err }); continue; }
+      try { p.draw(s, p.body, p); } catch (e) { console.error(e); p.body.createDiv({ cls: 'pn-err', text: (e as Error).message }); }
     }
     DRAW.arch = null;
   }
-  wouldShow(id) { return this.parts.some(p => p.shown.has(id)) || this.lists.some(l => l.tl.wouldShow(id)); }
+  wouldShow(id: string): boolean { return this.parts.some(p => p.shown.has(id)) || this.lists.some(l => l.tl.wouldShow(id)); }
 }
 
 // a table of notes: cols = header labels; rows = [{ id, cells: [ {id,text} | string ] }]
-function drawTable(P, el, cols, rows, part) {
+type LinkCell = { id: string; text?: string };
+type Cell = string | undefined | LinkCell | { btn: string; fn: () => unknown };
+interface Row { id: string; cells: Cell[]; cls?: string }
+function drawTable(P: PN, el: HTMLElement, cols: string[], rows: Row[], part?: { shown: Set<string> }) {
   const tb = el.createEl('table', { cls: 'pn-ntable' });
   const hr = tb.createEl('thead').createEl('tr'); for (const c of cols) hr.createEl('th', { text: c });
   const bd = tb.createEl('tbody');
@@ -123,27 +148,28 @@ function drawTable(P, el, cols, rows, part) {
     if (r.cls) tr.addClass(r.cls);
     for (const c of r.cells) {
       const td = tr.createEl('td');
-      if (c && typeof c === 'object' && c.btn) btn(td, c.btn, c.fn, 'pn-tbtn');
-      else if (c && typeof c === 'object') linkTo(P, td, c.id, c.text);
-      else td.setText(c ?? '');
+      if (c && typeof c === 'object' && 'btn' in c && c.btn) btn(td, c.btn, c.fn, 'pn-tbtn');
+      else if (c && typeof c === 'object') linkTo(P, td, (c as LinkCell).id, (c as LinkCell).text);
+      else td.setText((c as string | undefined) ?? '');
     }
   }
   return tb;
 }
 // "Show archived" on a section rows whose state differs from the page's are hidden unless switched on
-function archSplit(B, key, ids) {
+interface ArchSplit { ids: string[]; hidden: number; show: boolean }
+function archSplit(B: Block, key: string, ids: string[]): ArchSplit {
   const P = B.P, arch = B.pageArch(), show = !!B.showOther.get(key), same = ids.filter(x => !P.nameOf(x) || P.archived(x) === arch);
   return { ids: show ? ids : same, hidden: ids.length - same.length, show };
 }
-function archSwitch(B, key, el, a) {
+function archSwitch(B: Block, key: string, el: HTMLElement, a: Omit<ArchSplit, 'ids'>) {
   if (!a.hidden) return;
   const lab = el.createDiv().createEl('label', { cls: 'pn-donesw pn-archsw' }), cb = lab.createEl('input', { type: 'checkbox' }); cb.checked = a.show;
   lab.appendText(` ${B.pageArch() ? 'Show active' : 'Show archived'} (${a.hidden})`); cb.onchange = () => { B.showOther.set(key, cb.checked); B.update(true); };
 }
-function emptyHint(P, el, text, label, fn) { const d = el.createDiv({ cls: 'pn-empty' }); d.appendText(text + ' '); if (label) { const a = d.createEl('a', { text: label }); a.onclick = e => { e.preventDefault(); fn(); }; } return d; }
+function emptyHint(P: PN, el: HTMLElement, text: string, label?: string, fn?: () => unknown) { const d = el.createDiv({ cls: 'pn-empty' }); d.appendText(text + ' '); if (label) { const a = d.createEl('a', { text: label }); a.onclick = e => { e.preventDefault(); fn!(); }; } return d; }
 
 // ---------- the object pages ----------
-function ViewLayouts(B) {
+function ViewLayouts(B: Block) {
   const P = B.P, id = B.id, name = P.nameOf(id);
   if (!name) { B.root.createDiv({ cls: 'pn-err', text: 'This block belongs on a Project Notebook note.' }); return; }
   // the line under the title: where it is, the facts, the actions (every type)
@@ -166,7 +192,7 @@ function ViewLayouts(B) {
     return;
   }
   if (name === 'Meeting') {
-    B.part('Attendance', () => ({ rows: P.attendance(id).map(a => [a.person, P.label(a.person), a.status]), locked: P.isMeetingLocked(id) }), (s, el) => {
+    B.part('Attendance', () => ({ rows: P.attendance(id).map((a): [string, string, string] => [a.person, P.label(a.person), a.status]), locked: P.isMeetingLocked(id) }), (s, el) => {
       const tb = el.createEl('table', { cls: 'pn-ntable' });
       for (const [pid, , st] of s.rows) {
         const tr = tb.createEl('tr'); linkTo(P, tr.createEl('td'), pid); tr.createEl('td', { text: st });
@@ -187,15 +213,15 @@ function ViewLayouts(B) {
     B.list('Open tasks they own', { list: 'personOwns', show: 'open' });
     B.list('Tasks to tell them about', { list: 'personNotify', show: 'open' }, { hideEmpty: true });
     B.part('Meetings', () => { const all = P.store.sources('Attendance', id).filter(m => P.attended(m).includes(id)).sort((a, b) => String(P.fm(b).date || '').localeCompare(String(P.fm(a).date || ''))), a = archSplit(B, 'meetings', all), ms = a.ids.slice(0, 20); return all.length ? { a, rows: ms.map(m => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }] })) } : null; }, (s, el, part) => { if (s.rows.length) drawTable(P, el, ['Date', 'Meeting'], s.rows, part); archSwitch(B, 'meetings', el, s.a); });
-    B.part('Projects', () => { const inv = P.store.sources('ProjectPerson', id), seen = new Set(); for (const t of P.tasks()) if (!P.isDone(t) && (P.ownersOf(t).includes(id) || P.notifyOf(t).includes(id))) for (const h of P.containersOf(t)) seen.add(h); const all = P.byTitle([...new Set([...inv, ...seen])].filter(h => P.nameOf(h) === 'Project')), a = archSplit(B, 'projects', all); return all.length ? { a, rows: a.ids.map(p => ({ id: p, cells: [{ id: p }, inv.includes(p) ? 'involved' : 'seen through tasks'] })) } : null; }, (s, el, part) => { if (s.rows.length) drawTable(P, el, ['Project', 'How'], s.rows, part); archSwitch(B, 'projects', el, s.a); });
+    B.part('Projects', () => { const inv = P.store.sources('ProjectPerson', id), seen = new Set<string>(); for (const t of P.tasks()) if (!P.isDone(t) && (P.ownersOf(t).includes(id) || P.notifyOf(t).includes(id))) for (const h of P.containersOf(t)) seen.add(h); const all = P.byTitle([...new Set([...inv, ...seen])].filter(h => P.nameOf(h) === 'Project')), a = archSplit(B, 'projects', all); return all.length ? { a, rows: a.ids.map((p): Row => ({ id: p, cells: [{ id: p }, inv.includes(p) ? 'involved' : 'seen through tasks'] })) } : null; }, (s, el, part) => { if (s.rows.length) drawTable(P, el, ['Project', 'How'], s.rows, part); archSwitch(B, 'projects', el, s.a); });
     return;
   }
   // knowledge items: the facts line is all
 }
-function meetingsPart(B, host) {
+function meetingsPart(B: Block, host: string) {
   const P = B.P;
   B.part('Meetings', () => { const a = archSplit(B, 'meetings', P.meetingsOf(host)), ms = a.ids, now = today(); return { a, up: ms.filter(m => String(P.fm(m).date || '') >= now).reverse(), past: ms.filter(m => String(P.fm(m).date || '') < now).slice(0, 10), more: Math.max(0, ms.filter(m => String(P.fm(m).date || '') < now).length - 10) }; }, (s, el, part) => {
-    const row = m => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }, String(P.store.sources('TaskFromMeeting', m).filter(t => !P.isDone(t)).length || '')] });
+    const row = (m: string): Row => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }, String(P.store.sources('TaskFromMeeting', m).filter(t => !P.isDone(t)).length || '')] });
     if (!s.up.length && !s.past.length) emptyHint(P, el, 'No meetings yet.', '+ New meeting', () => P.openNewForm('Meeting', { homes: [host] }));
     if (s.up.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Coming up' }); drawTable(P, el, ['Date', 'Meeting', 'Open action items'], s.up.map(row), part); }
     if (s.past.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Past' }); drawTable(P, el, ['Date', 'Meeting', 'Open action items'], s.past.map(row), part); if (s.more) el.createDiv({ cls: 'pn-sub', text: `and ${s.more} older (Meetings page)` }); }
@@ -203,24 +229,24 @@ function meetingsPart(B, host) {
     if (s.up.length || s.past.length) btn(el, '+ New meeting', () => P.openNewForm('Meeting', { homes: [host] }), 'pn-add');
   });
 }
-function knowledgePart(B, host) {
+function knowledgePart(B: Block, host: string) {
   const P = B.P;
   B.part('Knowledge', () => { const k = P.knowledgeOf(host), a = archSplit(B, 'knowledge', k.items), r = archSplit(B, 'knowledge', k.related); return { a: { hidden: a.hidden + r.hidden, show: a.show }, items: a.ids, rel: r.ids }; }, (s, el, part) => {
     if (!s.items.length && !s.rel.length) emptyHint(P, el, 'No knowledge yet.');
-    if (s.items.length) { const ul = el.createEl('ul'); for (const i of s.items) { const li = ul.createEl('li'); linkTo(P, li, i); li.createSpan({ cls: 'pn-sub', text: ' ' + KNOWLEDGE_LABEL[P.nameOf(i)] }); part.shown.add(i); } }
-    if (s.rel.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Related knowledge' }); const ul = el.createEl('ul'); for (const i of s.rel) { const li = ul.createEl('li'); linkTo(P, li, i); li.createSpan({ cls: 'pn-sub', text: ' ' + KNOWLEDGE_LABEL[P.nameOf(i)] + ' · related' }); part.shown.add(i); } }
+    if (s.items.length) { const ul = el.createEl('ul'); for (const i of s.items) { const li = ul.createEl('li'); linkTo(P, li, i); li.createSpan({ cls: 'pn-sub', text: ' ' + KNOWLEDGE_LABEL[P.nameOf(i)!] }); part.shown.add(i); } }
+    if (s.rel.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Related knowledge' }); const ul = el.createEl('ul'); for (const i of s.rel) { const li = ul.createEl('li'); linkTo(P, li, i); li.createSpan({ cls: 'pn-sub', text: ' ' + KNOWLEDGE_LABEL[P.nameOf(i)!] + ' · related' }); part.shown.add(i); } }
     archSwitch(B, 'knowledge', el, s.a);
     btn(el, '+ Add knowledge', e => P.knowledgeMenu(e, { homes: [host] }), 'pn-add');
   });
 }
-function projectRow(P, p, area, related) {
+function projectRow(P: PN, p: string, area: string | null, related?: boolean): Row {
   const open = P.tasks().filter(t => P.containersOf(t).includes(p) && !P.isDone(t)), due = open.map(t => String(P.fm(t).due || '')).filter(Boolean).sort()[0], na = P.nextAction(p);
-  const cells = [{ id: p }, P.areasOf(p).filter(a => a !== area).map(a => P.titleOf(a)).join(', '), na ? { id: na.id } : '', String(open.length || ''), due ? shortDate(due) + (due < today() ? ' (overdue)' : '') : ''];
+  const cells: Cell[] = [{ id: p }, P.areasOf(p).filter(a => a !== area).map(a => P.titleOf(a)).join(', '), na ? { id: na.id } : '', String(open.length || ''), due ? shortDate(due) + (due < today() ? ' (overdue)' : '') : ''];
   if (area) cells.splice(1, 0, related ? 'related' : 'in this area');
   return { id: p, cells, cls: P.archived(p) ? 'is-archived' : '' };
 }
-function projectTop(P, id) { const na = P.nextAction(id), fm = P.fm(id); return { na: na ? [na.id, P.titleOf(na.id), na.picked] : null, left: fm.left_off ? String(fm.left_off) : '', leftOn: fm.left_off_on ? String(fm.left_off_on) : '', arch: P.archived(id) }; }
-function drawProjectTop(P, id, s, el) {
+function projectTop(P: PN, id: string) { const na = P.nextAction(id), fm = P.fm(id); return { na: na ? [na.id, P.titleOf(na.id), na.picked] as [string, string, boolean] : null, left: fm.left_off ? String(fm.left_off) : '', leftOn: fm.left_off_on ? String(fm.left_off_on) : '', arch: P.archived(id) }; }
+function drawProjectTop(P: PN, id: string, s: ReturnType<typeof projectTop>, el: HTMLElement) {
   const a = el.createDiv(); a.createSpan({ cls: 'pn-k', text: 'Next action: ' });
   if (s.na) { linkTo(P, a, s.na[0], s.na[1]); a.createSpan({ cls: 'pn-sub', text: s.na[2] ? '  (picked)' : '  (worked out from the order)' }); } else a.appendText('nothing open');
   btn(a, s.na?.[2] ? 'Change or clear' : 'Pick', () => P.pickNextAction(id), 'pn-tbtn');
@@ -229,51 +255,57 @@ function drawProjectTop(P, id, s, el) {
   if (!s.arch) btn(b, 'Write', () => new TextPrompt(P, `Where I left off: ${P.titleOf(id)}`, s.left, v => P.writeLeftOff(id, v)).open(), 'pn-tbtn');
 }
 // the facts line for every type, plus the actions
-function factsSpec(P, id) {
-  const n = P.nameOf(id), fm = P.fm(id), s = { n, arch: P.archived(id), own: P.ownMark(id) };
+interface Facts {
+  n: ObjectName | null; arch: boolean; own: boolean; holders?: string[]; homes?: string[]; derived?: boolean; anc?: string[]; gone?: [string, string];
+  owners?: string[]; notify?: string[]; related?: string[]; meeting?: string | null; count?: string; pos?: string; sb?: string | null; status?: string;
+  due?: string; wait?: [string, string] | null; rel?: [string | null, string][]; areas?: string[]; relAreas?: string[]; scope?: string; started?: string;
+  startedSet?: boolean; date?: string; time?: string; locked?: boolean; you?: boolean; bits?: string[]; for?: string[]; url?: string; path?: string; rev?: string;
+}
+function factsSpec(P: PN, id: string) {
+  const n = P.nameOf(id), fm = P.fm(id), s: Facts = { n, arch: P.archived(id), own: P.ownMark(id) };
   if (s.arch && !s.own) s.holders = P.parentsOf(id);
   if (n === 'Task') {
     const homes = P.containersOf(id), pe = P.store.outEdges('SubtaskOf', id)[0];
     s.homes = homes; s.derived = !P.parentOf(id) && !P.store.targets('TaskIn', id).length && homes.length > 0; s.anc = P.ancestors(id).reverse();
-    if (pe && !P.exists(pe.to)) s.gone = [pe.to, P.titleOf(pe.to, pe.text)];
+    if (pe && !P.exists(pe.to)) s.gone = [pe.to!, P.titleOf(pe.to!, pe.text)];
     s.owners = P.ownersOf(id); s.notify = P.notifyOf(id); s.related = P.store.targets('RelatedTo', id);
     s.meeting = P.store.target('TaskFromMeeting', id); const c = P.counts(id); s.count = c.total ? `${c.done}/${c.total} subtasks done` : '';
     const pos = P.positions(id); s.pos = pos.map(x => `step ${x.n} of ${x.of}${pos.length > 1 ? ' in ' + P.titleOf(x.owner) : ''}`).join(' · ');
-    s.sb = P.splitOrBlock(id); s.status = fm.done ? (fm.status === 'cancelled' ? 'cancelled' : 'done') : (fm.status || 'open');
+    s.sb = P.splitOrBlock(id); s.status = fm.done ? (fm.status === 'cancelled' ? 'cancelled' : 'done') : (fm.status || 'open') as string;
     s.due = fm.due ? String(fm.due) : ''; s.wait = P.waitLabel(id); s.rel = P.store.outEdges('RelatedTo', id).filter(e => !P.exists(e.to)).map(e => [e.to, e.text]);
-  } else if (n === 'Project') { s.areas = P.areasOf(id); s.relAreas = P.relatedAreasOf(id); s.scope = fm.scope || 'work'; s.started = String(fm.started || String(fm.created || '').slice(0, 10)); s.startedSet = !!fm.started; }
+  } else if (n === 'Project') { s.areas = P.areasOf(id); s.relAreas = P.relatedAreasOf(id); s.scope = (fm.scope || 'work') as string; s.started = String(fm.started || String(fm.created || '').slice(0, 10)); s.startedSet = !!fm.started; }
   else if (n === 'Meeting') { s.date = String(fm.date || ''); s.time = fm.time ? String(fm.time) : ''; s.homes = P.ownParentsOf(id); s.related = P.store.targets('RelatedTo', id); s.locked = P.isMeetingLocked(id); }
   else if (n === 'Person') { s.you = P.isYou(id); s.bits = ['role', 'org', 'email', 'phone'].map(k => fm[k] ? String(fm[k]) : '').filter(Boolean); }
-  else if (KNOWLEDGE.includes(n)) { s.homes = P.ownParentsOf(id); s.for = P.store.targets('KnowledgeFor', id); s.url = fm.url ? String(fm.url) : ''; s.path = fm.path ? String(fm.path) : ''; s.rev = fm.last_reviewed ? String(fm.last_reviewed) : ''; }
+  else if ((KNOWLEDGE as readonly unknown[]).includes(n)) { s.homes = P.ownParentsOf(id); s.for = P.store.targets('KnowledgeFor', id); s.url = fm.url ? String(fm.url) : ''; s.path = fm.path ? String(fm.path) : ''; s.rev = fm.last_reviewed ? String(fm.last_reviewed) : ''; }
   return s;
 }
-function drawFacts(P, id, s, box) {
+function drawFacts(P: PN, id: string, s: Facts, box: HTMLElement) {
   const n = s.n, line = box.createDiv({ cls: 'pn-crumbs' }), meta = box.createDiv({ cls: 'pn-pagemeta' });
-  const bit = (label, fn) => { const sp = meta.createSpan({ cls: 'pn-bit' }); if (label) sp.createSpan({ cls: 'pn-k', text: label + ' ' }); fn(sp); };
-  line.createSpan({ cls: 'pn-type', text: cap(TYPE_LABEL[n]) });
+  const bit = (label: string | null, fn: (sp: HTMLSpanElement) => void) => { const sp = meta.createSpan({ cls: 'pn-bit' }); if (label) sp.createSpan({ cls: 'pn-k', text: label + ' ' }); fn(sp); };
+  line.createSpan({ cls: 'pn-type', text: cap(TYPE_LABEL[n!]!) });
   if (s.arch) { const t = line.createSpan({ cls: 'pn-tag is-archived', text: 'archived' }); if (s.holders) t.setAttr('title', `Archived because ${s.holders.map(h => P.titleOf(h)).join(', ')} ${s.holders.length === 1 ? 'is' : 'are'} archived`); }
   if (n === 'Task') {
-    if (s.homes.length) { line.appendText(' in '); s.homes.forEach((h, i) => { if (i) line.appendText(', '); linkTo(P, line, h); }); if (s.derived) line.createSpan({ cls: 'pn-sub', text: ' (from the meeting)' }); }
-    for (const a of s.anc) { line.appendText(' › '); linkTo(P, line, a); }
+    if (s.homes!.length) { line.appendText(' in '); s.homes!.forEach((h, i) => { if (i) line.appendText(', '); linkTo(P, line, h); }); if (s.derived) line.createSpan({ cls: 'pn-sub', text: ' (from the meeting)' }); }
+    for (const a of s.anc!) { line.appendText(' › '); linkTo(P, line, a); }
     if (s.gone) { line.appendText(' › '); linkTo(P, line, s.gone[0], s.gone[1]); }
-    if (!s.homes.length && !s.gone) line.createSpan({ cls: 'pn-sub', text: ' · no project or area (Warnings)' });
-    bit('Status:', sp => sp.appendText(s.status)); bit('Owners:', sp => linksTo(P, sp, s.owners, 'nobody'));
-    if (s.notify.length) bit('Notify when done:', sp => linksTo(P, sp, s.notify));
+    if (!s.homes!.length && !s.gone) line.createSpan({ cls: 'pn-sub', text: ' · no project or area (Warnings)' });
+    bit('Status:', sp => sp.appendText(s.status!)); bit('Owners:', sp => linksTo(P, sp, s.owners!, 'nobody'));
+    if (s.notify!.length) bit('Notify when done:', sp => linksTo(P, sp, s.notify!));
     if (s.meeting) bit('From:', sp => linkTo(P, sp, s.meeting));
-    if (s.related.length || s.rel.length) bit('Related to:', sp => { linksTo(P, sp, s.related, ''); for (const [x, t] of s.rel) { sp.appendText(' '); linkTo(P, sp, x, t); } });
+    if (s.related!.length || s.rel!.length) bit('Related to:', sp => { linksTo(P, sp, s.related!, ''); for (const [x, t] of s.rel!) { sp.appendText(' '); linkTo(P, sp, x, t); } });
     if (s.due) bit('Due:', sp => sp.appendText(fmtDate(s.due)));
     if (s.sb) bit(null, sp => sp.appendText(s.sb === 'block' ? 'blocks the parent' : 'split of the work'));
-    if (s.wait) bit(null, sp => sp.createSpan({ cls: 'pn-tag ' + (s.wait[0] === 'blocked by' ? 'is-blocked' : 'is-wait'), text: s.wait.join(' ') }));
-    if (s.count) bit(null, sp => sp.appendText(s.count)); if (s.pos) bit(null, sp => sp.appendText(s.pos));
+    if (s.wait) bit(null, sp => sp.createSpan({ cls: 'pn-tag ' + (s.wait![0] === 'blocked by' ? 'is-blocked' : 'is-wait'), text: s.wait!.join(' ') }));
+    if (s.count) bit(null, sp => sp.appendText(s.count!)); if (s.pos) bit(null, sp => sp.appendText(s.pos!));
   }
-  if (n === 'Project') { bit('Areas:', sp => linksTo(P, sp, s.areas, 'none')); if (s.relAreas.length) bit('Related areas:', sp => linksTo(P, sp, s.relAreas)); bit('Scope:', sp => sp.appendText(s.scope)); bit('Started:', sp => sp.appendText(fmtDate(s.started) + (s.startedSet ? '' : ' (created)'))); }
-  if (n === 'Meeting') { bit(null, sp => sp.appendText(`${fmtDate(s.date)}${s.time ? ' ' + s.time : ''}`)); bit('In:', sp => linksTo(P, sp, s.homes, 'no project or area')); if (s.related.length) bit('Related to:', sp => linksTo(P, sp, s.related)); bit(null, sp => sp.appendText(s.locked ? 'planned (record opens on the day)' : 'held')); }
-  if (n === 'Person') { if (s.you) bit(null, sp => sp.createSpan({ cls: 'pn-tag', text: 'You' })); if (s.bits.length) bit(null, sp => sp.appendText(s.bits.join(' · '))); }
-  if (KNOWLEDGE.includes(n)) {
-    bit('In:', sp => linksTo(P, sp, s.homes, 'no project or area'));
-    if (s.for.length) bit('Related to:', sp => linksTo(P, sp, s.for));
-    if (s.url) bit(null, sp => { const a = sp.createEl('a', { cls: 'external-link', text: s.url, href: s.url }); a.target = '_blank'; });
-    if (s.path) bit('Path:', sp => { sp.createEl('code', { text: s.path }); btn(sp, 'Copy', async () => { await navigator.clipboard.writeText(s.path); new Notice('Path copied'); }, 'pn-tbtn'); });
+  if (n === 'Project') { bit('Areas:', sp => linksTo(P, sp, s.areas!, 'none')); if (s.relAreas!.length) bit('Related areas:', sp => linksTo(P, sp, s.relAreas!)); bit('Scope:', sp => sp.appendText(s.scope!)); bit('Started:', sp => sp.appendText(fmtDate(s.started) + (s.startedSet ? '' : ' (created)'))); }
+  if (n === 'Meeting') { bit(null, sp => sp.appendText(`${fmtDate(s.date)}${s.time ? ' ' + s.time : ''}`)); bit('In:', sp => linksTo(P, sp, s.homes!, 'no project or area')); if (s.related!.length) bit('Related to:', sp => linksTo(P, sp, s.related!)); bit(null, sp => sp.appendText(s.locked ? 'planned (record opens on the day)' : 'held')); }
+  if (n === 'Person') { if (s.you) bit(null, sp => sp.createSpan({ cls: 'pn-tag', text: 'You' })); if (s.bits!.length) bit(null, sp => sp.appendText(s.bits!.join(' · '))); }
+  if ((KNOWLEDGE as readonly unknown[]).includes(n)) {
+    bit('In:', sp => linksTo(P, sp, s.homes!, 'no project or area'));
+    if (s.for!.length) bit('Related to:', sp => linksTo(P, sp, s.for!));
+    if (s.url) bit(null, sp => { const a = sp.createEl('a', { cls: 'external-link', text: s.url!, href: s.url! }); a.target = '_blank'; });
+    if (s.path) bit('Path:', sp => { sp.createEl('code', { text: s.path! }); btn(sp, 'Copy', async () => { await navigator.clipboard.writeText(s.path!); new Notice('Path copied'); }, 'pn-tbtn'); });
     if (s.rev) bit('Last reviewed:', sp => sp.appendText(fmtDate(s.rev)));
   }
   // archived: read-only for our actions, so no Edit or progress note; Restore instead. Making new things inside it and
@@ -284,22 +316,22 @@ function drawFacts(P, id, s, box) {
   if (n === 'Project' || n === 'Area') { btn(act, '+ Task', () => new TaskForm(P, { homes: [id] }).open()); btn(act, '+ Meeting', () => P.openNewForm('Meeting', { homes: [id] })); if (n === 'Area') btn(act, '+ Project', () => P.openNewForm('Project', { areas: [id] })); btn(act, '+ Knowledge', e => P.knowledgeMenu(e, { homes: [id] })); }
   if (n === 'Meeting') btn(act, '+ Action item', () => new TaskForm(P, { meeting: id }).open());
   if (n === 'Person' && !s.you) btn(act, '+ Task for them', () => new TaskForm(P, { owners: [id] }).open());
-  if (KNOWLEDGE.includes(n)) btn(act, 'Related to…', () => P.pickKnowledgeFor(id));
+  if ((KNOWLEDGE as readonly unknown[]).includes(n)) btn(act, 'Related to…', () => P.pickKnowledgeFor(id));
   btn(act, '⋯', e => P.objectMenu(id, e));
 }
 
 // ---------- the fixed pages (views: never archived) ----------
 // a filter bar with "Include archive" (the archive check box of a view)
-function includeArchive(B, bar) { const lab = bar.createEl('label', { cls: 'pn-donesw' }), cb = lab.createEl('input', { type: 'checkbox' }); lab.appendText(' Include archive'); cb.onchange = () => { B.state.arch = cb.checked; B.update(true); }; }
-function PageLayouts(B) {
+function includeArchive(B: Block, bar: HTMLElement) { const lab = bar.createEl('label', { cls: 'pn-donesw' }), cb = lab.createEl('input', { type: 'checkbox' }); lab.appendText(' Include archive'); cb.onchange = () => { B.state.arch = cb.checked; B.update(true); }; }
+function PageLayouts(B: Block) {
   const P = B.P, key = P.pageKeyOf(B.id);
   if (key === 'home') {
     B.part(null, () => (P.settings.setupDone ? null : { setup: true }), (s, el) => emptyHint(P, el, 'Project Notebook is not set up yet.', 'Set it up', () => P.openSetup()));
-    B.part('Work projects', () => { const ps = P.containers(['Project']).filter(p => P.isWorkProject(p)); return { rows: ps.map(p => { const na = P.nextAction(p), fm = P.fm(p); return { id: p, cells: [{ id: p }, na ? { id: na.id } : '—', fm.left_off ? `${fm.left_off}${fm.left_off_on ? ' (' + shortDate(fm.left_off_on) + ')' : ''}` : ''] }; }) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No projects yet.', '+ New project', () => P.openNewForm('Project', {})); else drawTable(P, el, ['Project', 'Next action', 'Where I left off'], s.rows, part); });
+    B.part('Work projects', () => { const ps = P.containers(['Project']).filter(p => P.isWorkProject(p)); return { rows: ps.map((p): Row => { const na = P.nextAction(p), fm = P.fm(p); return { id: p, cells: [{ id: p }, na ? { id: na.id } : '—', fm.left_off ? `${fm.left_off}${fm.left_off_on ? ' (' + shortDate(fm.left_off_on) + ')' : ''}` : ''] }; }) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No projects yet.', '+ New project', () => P.openNewForm('Project', {})); else drawTable(P, el, ['Project', 'Next action', 'Where I left off'], s.rows, part); });
     B.list('Mine', { list: 'mine', show: 'open', empty: 'Nothing here yet.' });
     B.list('Waiting on others', { list: 'waiting', show: 'open' }, { hideEmpty: true });
     B.list('Others waiting on me', { list: 'waitingOnMe', show: 'open' }, { hideEmpty: true });
-    B.part('Upcoming meetings', () => { const now = today(), work = m => { const hs = P.ownParentsOf(m); return !hs.length || hs.some(h => P.isWorkProject(h)); }, ms = P.ofName('Meeting').filter(m => String(P.fm(m).date || '') >= now && work(m)).sort((a, b) => String(P.fm(a).date).localeCompare(String(P.fm(b).date))).slice(0, 10); return { rows: ms.map(m => ({ id: m, cells: [fmtDate(P.fm(m).date) + (P.fm(m).time ? ' ' + P.fm(m).time : ''), { id: m }, P.ownParentsOf(m).map(h => P.titleOf(h)).join(', ')] })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No meetings coming up.', '+ New meeting', () => P.openNewForm('Meeting', {})); else drawTable(P, el, ['When', 'Meeting', 'Projects and areas'], s.rows, part); });
+    B.part('Upcoming meetings', () => { const now = today(), work = (m: string) => { const hs = P.ownParentsOf(m); return !hs.length || hs.some(h => P.isWorkProject(h)); }, ms = P.ofName('Meeting').filter(m => String(P.fm(m).date || '') >= now && work(m)).sort((a, b) => String(P.fm(a).date).localeCompare(String(P.fm(b).date))).slice(0, 10); return { rows: ms.map((m): Row => ({ id: m, cells: [fmtDate(P.fm(m).date) + (P.fm(m).time ? ' ' + P.fm(m).time : ''), { id: m }, P.ownParentsOf(m).map(h => P.titleOf(h)).join(', ')] })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No meetings coming up.', '+ New meeting', () => P.openNewForm('Meeting', {})); else drawTable(P, el, ['When', 'Meeting', 'Projects and areas'], s.rows, part); });
     B.part(null, () => ({ n: P.rules.warningsCount() }), (s, el) => { const d = el.createDiv({ cls: 'pn-warnlink' }); const pg = P.page('warnings'); d.appendText('Warnings: '); if (pg) linkTo(P, d, pg, plural(s.n, 'thing') + ' to sort'); else d.appendText(String(s.n)); });
     return;
   }
@@ -308,8 +340,8 @@ function PageLayouts(B) {
     B.list('Tasks with no project or area', { list: 'noHome', show: 'open' }, { hideEmpty: true });
     B.list('Tasks with no owner', { list: 'noOwner', show: 'open' }, { hideEmpty: true });
     for (const rule of ['E-project-in-area', 'E-knowledge-has-home', 'E-meeting-has-home', 'E-series-has-home', 'E-issue-has-home', 'E-requirement-has-home', 'E-unique-title']) {
-      const r = P.rules.byId(rule); if (!r) continue;
-      B.part(r.label, () => { const sec = P.rules.warnings().find(x => x.rule === rule); if (!sec || !sec.ids.length) return null; return { rows: P.byTitle(sec.ids).map(x => ({ id: x, cells: [{ id: x }, cap(TYPE_LABEL[P.nameOf(x)]), { btn: 'Leave it as it is', fn: () => { P.rules.addException(rule, x); P.store.v++; P.bump(); } }] })) }; }, (s, el, part) => drawTable(P, el, ['Item', 'Type', 'Action'], s.rows, part));
+      const r = P.rules.byId(rule) as Expectation | undefined; if (!r) continue; // the Warnings sections are expectations
+      B.part(r.label, () => { const sec = P.rules.warnings().find(x => x.rule === rule); if (!sec || !sec.ids.length) return null; return { rows: P.byTitle(sec.ids).map((x): Row => ({ id: x, cells: [{ id: x }, cap(TYPE_LABEL[P.nameOf(x)!]!), { btn: 'Leave it as it is', fn: () => { P.rules.addException(rule, x); P.store.v++; P.bump(); } }] })) }; }, (s, el, part) => drawTable(P, el, ['Item', 'Type', 'Action'], s.rows, part));
     }
     return;
   }
@@ -321,7 +353,7 @@ function PageLayouts(B) {
     const ar = bar.createEl('select', { cls: 'dropdown' }); const fillAreas = () => { const cur = ar.value; ar.empty(); ar.createEl('option', { text: 'Every area', value: '' }); ar.createEl('option', { text: 'No area', value: '-' }); for (const a of P.containers(['Area'])) ar.createEl('option', { text: P.titleOf(a), value: a }); ar.value = cur; }; fillAreas(); ar.onfocus = fillAreas; ar.onchange = () => { B.state.area = ar.value; B.update(true); };
     const sc = bar.createEl('select', { cls: 'dropdown' }); for (const [v, t] of [['', 'Work and personal'], ['work', 'Work'], ['personal', 'Personal']]) sc.createEl('option', { text: t, value: v }); sc.onchange = () => { B.state.scope = sc.value; B.update(true); };
     includeArchive(B, bar);
-    B.part(null, () => { const st = B.state, q = norm(st.q); const ps = P.containers(['Project'], st.arch).filter(p => (!q || norm(P.titleOf(p)).includes(q)) && (!st.scope || (P.fm(p).scope || 'work') === st.scope) && (!st.area || (st.area === '-' ? !P.areasOf(p).length : P.areasOf(p).includes(st.area)))); return { rows: ps.map(p => { const r = projectRow(P, p, null); r.cells.splice(2, 0, P.fm(p).scope || 'work'); return r; }), any: P.ofName('Project', true).length }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No projects yet.'); else drawTable(P, el, ['Project', 'Areas', 'Scope', 'Next action', 'Open tasks', 'Next due'], s.rows, part); });
+    B.part(null, () => { const st = B.state, q = norm(st.q); const ps = P.containers(['Project'], st.arch).filter(p => (!q || norm(P.titleOf(p)).includes(q)) && (!st.scope || (P.fm(p).scope || 'work') === st.scope) && (!st.area || (st.area === '-' ? !P.areasOf(p).length : P.areasOf(p).includes(st.area)))); return { rows: ps.map(p => { const r = projectRow(P, p, null); r.cells.splice(2, 0, (P.fm(p).scope || 'work') as string); return r; }), any: P.ofName('Project', true).length }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No projects yet.'); else drawTable(P, el, ['Project', 'Areas', 'Scope', 'Next action', 'Open tasks', 'Next due'], s.rows, part); });
     return;
   }
   if (key === 'meetings') {
@@ -329,13 +361,13 @@ function PageLayouts(B) {
     const bar = B.root.createDiv({ cls: 'pn-topbar' }); btn(bar, '+ New meeting', () => P.openNewForm('Meeting', { fromAll: true }), 'pn-add');
     const fi = bar.createEl('input', { type: 'text', cls: 'pn-filter', attr: { placeholder: 'Filter meetings' } }); fi.oninput = () => { B.state.q = fi.value; B.update(true); };
     includeArchive(B, bar);
-    B.part(null, () => { const q = norm(B.state.q), now = today(), where = m => P.ownParentsOf(m).map(h => P.titleOf(h)).join(', '); const ms = P.ofName('Meeting', B.state.arch).filter(m => !q || norm(P.titleOf(m) + ' ' + where(m) + ' ' + (P.fm(m).date || '')).includes(q)).sort((a, b) => String(P.fm(b).date || '').localeCompare(String(P.fm(a).date || ''))); const row = m => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }, where(m), String(P.store.sources('TaskFromMeeting', m).filter(t => !P.isDone(t)).length || '')] }); return { up: ms.filter(m => String(P.fm(m).date || '') >= now).reverse().map(row), past: ms.filter(m => String(P.fm(m).date || '') < now).map(row), any: P.ofName('Meeting', true).length }; }, (s, el, part) => { const cols = ['Date', 'Meeting', 'Projects and areas', 'Open action items']; if (!s.up.length && !s.past.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No meetings yet.'); if (s.up.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Coming up' }); drawTable(P, el, cols, s.up, part); } if (s.past.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Past' }); drawTable(P, el, cols, s.past, part); } });
+    B.part(null, () => { const q = norm(B.state.q), now = today(), where = (m: string) => P.ownParentsOf(m).map(h => P.titleOf(h)).join(', '); const ms = P.ofName('Meeting', B.state.arch).filter(m => !q || norm(P.titleOf(m) + ' ' + where(m) + ' ' + (P.fm(m).date || '')).includes(q)).sort((a, b) => String(P.fm(b).date || '').localeCompare(String(P.fm(a).date || ''))); const row = (m: string): Row => ({ id: m, cells: [fmtDate(P.fm(m).date), { id: m }, where(m), String(P.store.sources('TaskFromMeeting', m).filter(t => !P.isDone(t)).length || '')] }); return { up: ms.filter(m => String(P.fm(m).date || '') >= now).reverse().map(row), past: ms.filter(m => String(P.fm(m).date || '') < now).map(row), any: P.ofName('Meeting', true).length }; }, (s, el, part) => { const cols = ['Date', 'Meeting', 'Projects and areas', 'Open action items']; if (!s.up.length && !s.past.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No meetings yet.'); if (s.up.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Coming up' }); drawTable(P, el, cols, s.up, part); } if (s.past.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Past' }); drawTable(P, el, cols, s.past, part); } });
     return;
   }
   if (key === 'people') {
     B.state = { arch: false };
     const bar = B.root.createDiv({ cls: 'pn-topbar' }); btn(bar, '+ New person', () => P.openNewForm('Person', {}), 'pn-add'); includeArchive(B, bar);
-    B.part(null, () => { const owns = new Map(), notif = new Map(), inc = (m, k) => m.set(k, (m.get(k) || 0) + 1); for (const t of P.tasks()) { if (P.isDone(t) || P.archived(t)) continue; for (const p of P.ownersOf(t)) inc(owns, p); for (const p of P.notifyOf(t)) inc(notif, p); } return { rows: P.people(B.state.arch).map(p => ({ id: p, cells: [{ id: p, text: P.isYou(p) ? `${P.titleOf(p)} (You)` : P.titleOf(p) }, [P.fm(p).role, P.fm(p).org].filter(Boolean).join(', '), String(owns.get(p) || ''), String(notif.get(p) || '')], cls: P.archived(p) ? 'is-archived' : '' })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No people yet.', '+ New person', () => P.openNewForm('Person', {})); else drawTable(P, el, ['Person', 'Role', 'Open tasks they own', 'Open tasks to tell them about'], s.rows, part); });
+    B.part(null, () => { const owns = new Map<string, number>(), notif = new Map<string, number>(), inc = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) || 0) + 1); for (const t of P.tasks()) { if (P.isDone(t) || P.archived(t)) continue; for (const p of P.ownersOf(t)) inc(owns, p); for (const p of P.notifyOf(t)) inc(notif, p); } return { rows: P.people(B.state.arch).map((p): Row => ({ id: p, cells: [{ id: p, text: P.isYou(p) ? `${P.titleOf(p)} (You)` : P.titleOf(p) }, [P.fm(p).role, P.fm(p).org].filter(Boolean).join(', '), String(owns.get(p) || ''), String(notif.get(p) || '')], cls: P.archived(p) ? 'is-archived' : '' })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, 'No people yet.', '+ New person', () => P.openNewForm('Person', {})); else drawTable(P, el, ['Person', 'Role', 'Open tasks they own', 'Open tasks to tell them about'], s.rows, part); });
     return;
   }
   if (key === 'knowledge') {
@@ -347,11 +379,11 @@ function PageLayouts(B) {
     const kd = bar.createEl('select', { cls: 'dropdown' }); kd.createEl('option', { text: 'Every kind', value: '' }); for (const k of KNOWLEDGE) kd.createEl('option', { text: KNOWLEDGE_LABEL[k], value: k }); kd.onchange = () => { B.state.kind = kd.value; B.update(true); };
     const hd = bar.createEl('select', { cls: 'dropdown' }); const fill = () => { const cur = hd.value; hd.empty(); hd.createEl('option', { text: 'Every project and area', value: '' }); hd.createEl('option', { text: 'No project or area', value: '-' }); for (const h of P.containers(['Project', 'Area'])) hd.createEl('option', { text: P.titleOf(h), value: h }); hd.value = cur; }; fill(); hd.onfocus = fill; hd.onchange = () => { B.state.home = hd.value; B.update(true); };
     includeArchive(B, bar);
-    B.part(null, () => { const st = B.state, q = norm(st.q); const ks = P.knowledgeAll(st.arch).filter(k => (!q || norm(P.titleOf(k)).includes(q)) && (!st.kind || P.nameOf(k) === st.kind) && (!st.home || (st.home === '-' ? !P.ownParentsOf(k).length : [...P.ownParentsOf(k), ...P.store.targets('KnowledgeFor', k)].includes(st.home)))); return { rows: ks.map(k => ({ id: k, cells: [{ id: k }, KNOWLEDGE_LABEL[P.nameOf(k)], P.ownParentsOf(k).map(h => P.titleOf(h)).join(', '), P.store.targets('KnowledgeFor', k).map(h => P.titleOf(h)).join(', ')], cls: P.archived(k) ? 'is-archived' : '' })), any: P.knowledgeAll(true).length }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No knowledge yet.'); else drawTable(P, el, ['Item', 'Kind', 'Projects and areas', 'Related to'], s.rows, part); });
+    B.part(null, () => { const st = B.state, q = norm(st.q); const ks = P.knowledgeAll(st.arch).filter(k => (!q || norm(P.titleOf(k)).includes(q)) && (!st.kind || P.nameOf(k) === st.kind) && (!st.home || (st.home === '-' ? !P.ownParentsOf(k).length : [...P.ownParentsOf(k), ...P.store.targets('KnowledgeFor', k)].includes(st.home)))); return { rows: ks.map((k): Row => ({ id: k, cells: [{ id: k }, KNOWLEDGE_LABEL[P.nameOf(k)!], P.ownParentsOf(k).map(h => P.titleOf(h)).join(', '), P.store.targets('KnowledgeFor', k).map(h => P.titleOf(h)).join(', ')], cls: P.archived(k) ? 'is-archived' : '' })), any: P.knowledgeAll(true).length }; }, (s, el, part) => { if (!s.rows.length) emptyHint(P, el, s.any ? 'Nothing matches.' : 'No knowledge yet.'); else drawTable(P, el, ['Item', 'Kind', 'Projects and areas', 'Related to'], s.rows, part); });
     return;
   }
   if (key === 'archive') {
-    B.part(null, () => { const ids = P.store.sources('ArchivedIn', 'Archive'); const by = {}; for (const x of ids) { const n = P.nameOf(x); (by[n] = by[n] || []).push(x); } return { groups: Object.entries(by).map(([n, xs]) => [n, P.byTitle(xs)]) }; }, (s, el, part) => { if (!s.groups.length) { el.createDiv({ cls: 'pn-empty', text: 'Nothing is archived. Archive a project, area, person or knowledge item from its ⋯ menu.' }); return; } el.createDiv({ cls: 'pn-sub', text: 'What was archived on its own. Things archived because all their parents are archived are shown under those parents.' }); for (const [n, xs] of s.groups) { el.createDiv({ cls: 'pn-ngroup', text: n === 'Person' ? 'People' : cap(TYPE_LABEL[n]) + 's' }); drawTable(P, el, ['Item', 'Action'], xs.map(x => ({ id: x, cells: [{ id: x }, { btn: 'Restore…', fn: () => P.restore(x) }] })), part); } });
+    B.part(null, () => { const ids = P.store.sources('ArchivedIn', 'Archive'); const by: Record<string, string[]> = {}; for (const x of ids) { const n = P.nameOf(x)!; (by[n] = by[n] || []).push(x); } return { groups: Object.entries(by).map(([n, xs]): [string, string[]] => [n, P.byTitle(xs)]) }; }, (s, el, part) => { if (!s.groups.length) { el.createDiv({ cls: 'pn-empty', text: 'Nothing is archived. Archive a project, area, person or knowledge item from its ⋯ menu.' }); return; } el.createDiv({ cls: 'pn-sub', text: 'What was archived on its own. Things archived because all their parents are archived are shown under those parents.' }); for (const [n, xs] of s.groups) { el.createDiv({ cls: 'pn-ngroup', text: n === 'Person' ? 'People' : cap(TYPE_LABEL[n]!) + 's' }); drawTable(P, el, ['Item', 'Action'], xs.map((x): Row => ({ id: x, cells: [{ id: x }, { btn: 'Restore…', fn: () => P.restore(x) }] })), part); } });
     return;
   }
   B.root.createDiv({ cls: 'pn-err', text: `Unknown page "${key}".` });
@@ -361,8 +393,23 @@ function PageLayouts(B) {
 // The task list, by ID. Lists: home (a project's or area's top-level tasks), subtasks, meeting,
 // personOwns, personNotify, related, mine, waiting, waitingOnMe, noHome, noOwner.
 // =====================================================================================================
-class TaskList extends MarkdownRenderChild {
-  constructor(P, el, cfg, hostId) {
+export interface ListCfg { list: string; name?: string; show?: string; empty?: string }
+// a piece the list shows: [key, signature, build]; it is built again only when the signature changes
+type Wanted = [key: string, sig: string, build: () => HTMLElement];
+interface Built { sig: string; el: HTMLElement }
+interface RowOpts { list: string; host: string | null; drilled: boolean; full: string[] | null }
+interface RowSpec {
+  id: string; title: string; done: boolean; kids: number; step: boolean; arrows: boolean; status: string; num?: number; count?: string; next?: string;
+  ctx?: [string, boolean, boolean?]; restore?: string; proj?: string; arch?: boolean; owners?: [string, boolean]; block?: boolean; notify?: string;
+  wait?: string; blocked?: boolean; due?: [string, boolean]; na?: boolean;
+}
+export class TaskList extends MarkdownRenderChild {
+  declare P: PN; declare app: App; declare cfg: ListCfg; declare host: string | null; declare list: string; declare name: string; declare show: string;
+  declare root: HTMLDivElement; declare rowEls: Map<string, Built>; declare rowsBox: HTMLDivElement | null; declare stack: string[]; declare rowCount: number;
+  declare local: { stack: string[]; showDone: Map<string, boolean> }; declare leaf: WorkspaceLeaf | null; declare leafPath: string | null; declare showOther: boolean;
+  declare stats: { updates: number; built: number; reused: number; removed: number; ms: number }; declare io: IntersectionObserver; declare dirty: boolean;
+  declare unloaded: boolean; declare parentBlock?: () => void; declare rowIds?: Set<string>; declare headStore?: Map<string, Built>; declare tailStore?: Map<string, Built>;
+  constructor(P: PN, el: HTMLElement, cfg: ListCfg, hostId: string | null) {
     super(el); this.P = P; this.app = P.app; this.cfg = cfg; this.host = hostId || null;
     this.list = cfg.list; this.name = cfg.name || cfg.list;
     this.show = cfg.show || (['home', 'subtasks', 'meeting'].includes(cfg.list) ? 'all' : 'open');
@@ -383,30 +430,30 @@ class TaskList extends MarkdownRenderChild {
   onunload() { this.unloaded = true; this.P.live.delete(this); }
   findLeaf() {
     if (!this.root.isConnected) return false;
-    let found = null; this.app.workspace.iterateAllLeaves(l => { if (!found && l.view?.containerEl?.contains(this.root)) found = l; });
-    const path = found?.view?.file?.path || null;
+    let found = null as WorkspaceLeaf | null; this.app.workspace.iterateAllLeaves(l => { if (!found && l.view?.containerEl?.contains(this.root)) found = l; });
+    const path = (found?.view as MaybeFileView | undefined)?.file?.path || null;
     if (found === this.leaf && path === this.leafPath) return false;
     this.leaf = found; this.leafPath = path; return true;
   }
-  wouldShow(id) { const lv = this.levelId(); return lv ? this.P.parentOf(id) === lv : this.rowIds?.has(id) || (this.P.inList(id, this.list, this.host) && !this.P.archived(id)); }
-  stateKey() { return this.leaf && this.leafPath ? `${this.P.leafId(this.leaf)}|${this.leafPath}|${this.host || ''}#${this.name}` : null; }
+  wouldShow(id: string): boolean { const lv = this.levelId(); return lv ? this.P.parentOf(id) === lv : this.rowIds?.has(id) || (this.P.inList(id, this.list, this.host) && !this.P.archived(id)); }
+  stateKey(): string | null { return this.leaf && this.leafPath ? `${this.P.leafId(this.leaf)}|${this.leafPath}|${this.host || ''}#${this.name}` : null; }
   getStack() { const k = this.stateKey(); return (k ? this.P.drill.get(k) : this.local.stack) || []; }
-  setStack(s) { const k = this.stateKey(); if (k) { if (s.length) this.P.drill.set(k, s); else this.P.drill.delete(k); } else this.local.stack = s; this.refreshSame(); this.root.firstElementChild?.scrollIntoView({ block: 'nearest' }); }
-  levelId() { return this.stack.length ? this.stack[this.stack.length - 1] : ''; }
-  getShowDone(level) { const k = this.stateKey(), v = k ? this.P.showDone.get(k + '|' + level) : this.local.showDone.get(level); return v === undefined ? this.show !== 'open' : v; }
-  setShowDone(level, on) { const k = this.stateKey(); if (k) this.P.showDone.set(k + '|' + level, on); else this.local.showDone.set(level, on); this.refreshSame(); }
+  setStack(s: string[]) { const k = this.stateKey(); if (k) { if (s.length) this.P.drill.set(k, s); else this.P.drill.delete(k); } else this.local.stack = s; this.refreshSame(); this.root.firstElementChild?.scrollIntoView({ block: 'nearest' }); }
+  levelId() { return this.stack.length ? this.stack[this.stack.length - 1]! : ''; }
+  getShowDone(level: string) { const k = this.stateKey(), v = k ? this.P.showDone.get(k + '|' + level) : this.local.showDone.get(level); return v === undefined ? this.show !== 'open' : v; }
+  setShowDone(level: string, on: boolean) { const k = this.stateKey(); if (k) this.P.showDone.set(k + '|' + level, on); else this.local.showDone.set(level, on); this.refreshSame(); }
   refreshSame() { const k = this.stateKey(); this.update(true); if (k) this.P.updateLive(c => c !== this && c.stateKey?.() === k); }
-  update(force) {
+  update(force?: boolean) {
     if (!force && !nearView(this.root)) { this.dirty = true; this.P.stats.skipped = (this.P.stats.skipped || 0) + 1; return; }
     this.dirty = false;
-    const t0 = performance.now(); let m;
-    try { m = this.compute(); } catch (e) { console.error(e); m = { head: [['err', 'err:' + e.message, () => createDiv({ cls: 'pn-err', text: 'Task list failed: ' + e.message })]], rows: [], tail: [] }; }
+    const t0 = performance.now(); let m: { head: Wanted[]; rows: Wanted[]; tail: Wanted[] };
+    try { m = this.compute(); } catch (e) { console.error(e); m = { head: [['err', 'err:' + (e as Error).message, () => createDiv({ cls: 'pn-err', text: 'Task list failed: ' + (e as Error).message })]], rows: [], tail: [] }; }
     this.patch(m);
     this.stats.updates++; this.stats.ms = performance.now() - t0; this.P.stats.updates++; this.P.stats.computeMs += this.stats.ms;
     this.parentBlock?.();
   }
-  place(parent, wanted, store, firstAnchor) {
-    const S = this.stats, G = this.P.stats; let prev = firstAnchor; const keep = new Set();
+  place(parent: HTMLElement, wanted: Wanted[], store: Map<string, Built>, firstAnchor: HTMLElement | null) {
+    const S = this.stats, G = this.P.stats; let prev: HTMLElement | null = firstAnchor; const keep = new Set<string>();
     for (const [key, sig, build] of wanted) {
       keep.add(key); let cur = store.get(key);
       if (!cur || cur.sig !== sig) { const el = build(); if (cur) cur.el.replaceWith(el); cur = { sig, el }; store.set(key, cur); S.built++; G.built++; } else { S.reused++; G.reused++; }
@@ -415,7 +462,7 @@ class TaskList extends MarkdownRenderChild {
     for (const [key, cur] of [...store]) if (!keep.has(key)) { cur.el.remove(); store.delete(key); S.removed++; G.removed++; }
     return prev;
   }
-  patch(m) {
+  patch(m: { head: Wanted[]; rows: Wanted[]; tail: Wanted[] }) {
     if (!this.rowsBox) this.rowsBox = this.root.createDiv({ cls: 'pn-rows' });
     const headStore = this.headStore || (this.headStore = new Map()), tailStore = this.tailStore || (this.tailStore = new Map());
     const lastHead = this.place(this.root, m.head, headStore, null);
@@ -426,12 +473,12 @@ class TaskList extends MarkdownRenderChild {
   compute() {
     const P = this.P, list = this.list, host = this.host && P.exists(this.host) ? this.host : null;
     const stack = this.stack = this.getStack().filter(s => P.exists(s));
-    const level = stack.length ? stack[stack.length - 1] : null;
+    const level = stack.length ? stack[stack.length - 1]! : null;
     const isHomeList = list === 'home' && host, barFor = level || (list === 'subtasks' && host) || (isHomeList ? host : null);
     const finished = barFor ? this.getShowDone(level || '') : null;
-    const showOk = t => barFor ? (finished || !P.isDone(t)) : (this.show === 'all' || (this.show === 'open' ? !P.isDone(t) : P.isDone(t)));
-    const head = [], tail = [];
-    let rows;
+    const showOk = (t: string) => barFor ? (finished || !P.isDone(t)) : (this.show === 'all' || (this.show === 'open' ? !P.isDone(t) : P.isDone(t)));
+    const head: Wanted[] = [], tail: Wanted[] = [];
+    let rows: string[] | undefined;
     if (stack.length) {
       const rootText = host ? P.titleOf(host) : `All: ${this.name}`, items = stack.map(s => P.titleOf(s));
       head.push(['crumb', JSON.stringify([rootText, items, stack]), () => {
@@ -442,7 +489,7 @@ class TaskList extends MarkdownRenderChild {
     }
     if (level) rows = P.children(level).filter(showOk);
     else if (list === 'subtasks' && host) rows = P.children(host).filter(showOk);
-    else if (isHomeList) rows = P.topTasksOf(host).filter(showOk);
+    else if (isHomeList) rows = P.topTasksOf(host!).filter(showOk);
     // a list shows things in the page's own state; "Show archived" (or "Show active") brings the rest
     const pageArch = !!host && !!P.nameOf(host) && P.archived(host);
     let hidden = 0;
@@ -458,7 +505,7 @@ class TaskList extends MarkdownRenderChild {
       head.push(['bar', JSON.stringify([barFor, c.done, c.total, ordered, finished]), () => {
         const hdr = createDiv({ cls: 'pn-levelbar' }); hdr.createSpan({ text: `${c.done}/${c.total} done` });
         const sw = hdr.createEl('label', { cls: 'pn-ordsw' }); const cb = sw.createEl('input', { type: 'checkbox' }); cb.checked = ordered; sw.appendText(' In order'); cb.onchange = () => P.setOrdered(barFor, cb.checked);
-        const dw = hdr.createEl('label', { cls: 'pn-donesw' }); const dc = dw.createEl('input', { type: 'checkbox' }); dc.checked = finished; dw.appendText(' Show finished'); dc.onchange = () => this.setShowDone(lv, dc.checked);
+        const dw = hdr.createEl('label', { cls: 'pn-donesw' }); const dc = dw.createEl('input', { type: 'checkbox' }); dc.checked = finished!; dw.appendText(' Show finished'); dc.onchange = () => this.setShowDone(lv, dc.checked);
         return hdr;
       }]);
     }
@@ -466,15 +513,15 @@ class TaskList extends MarkdownRenderChild {
     const stepParent = level || (list === 'subtasks' ? host : null);
     head.push(['top', JSON.stringify([addText, level, host, stepParent]), () => {
       const top = createDiv({ cls: 'pn-topbar' });
-      if (addText) btn(top, addText, () => new TaskForm(P, level ? { parent: level } : P.contextOf(host)).open(), 'pn-add');
+      if (addText) btn(top, addText, () => new TaskForm(P, level ? { parent: level } : P.contextOf(host!)).open(), 'pn-add');
       if (stepParent) {
         // a one-line shortcut on the same create code as the form
         const si = top.createEl('input', { type: 'text', cls: 'pn-stepbox', attr: { placeholder: 'Add a step: type and press Enter' } });
-        si.onkeydown = async e => { if (e.key === 'Enter' && si.value.trim()) { e.preventDefault(); const t = si.value.trim(); si.value = ''; try { const id = await P.createTask({ title: t, parent: stepParent, kind: 'step', owners: P.stepOwner(stepParent) }); if (id) P.afterCreate(id); else si.value = t; } catch (err) { si.value = t; new Notice('Not done: ' + err.message); } } };
+        si.onkeydown = async e => { if (e.key === 'Enter' && si.value.trim()) { e.preventDefault(); const t = si.value.trim(); si.value = ''; try { const id = await P.createTask({ title: t, parent: stepParent, kind: 'step', owners: P.stepOwner(stepParent) }); if (id) P.afterCreate(id); else si.value = t; } catch (err) { si.value = t; new Notice('Not done: ' + (err as Error).message); } } };
       }
       return top;
     }]);
-    const out = [], full = ordered ? (P.isTask(barFor) ? P.children(barFor) : P.topTasksOf(barFor)) : null, o = { list, host, drilled: !!level, full };
+    const out: Wanted[] = [], full = ordered ? (P.isTask(barFor as string) ? P.children(barFor as string) : P.topTasksOf(barFor as string)) : null, o: RowOpts = { list, host, drilled: !!level, full };
     for (const t of rows) { const s = this.rowSpec(t, o); out.push([t, JSON.stringify(s), () => this.buildRow(s)]); }
     this.rowCount = rows.length; this.rowIds = new Set(rows);
     if (!rows.length) { const t = level ? 'No subtasks here.' : this.cfg.empty || 'No tasks.'; tail.push(['empty', t, () => createDiv({ cls: 'pn-empty', text: t })]); }
@@ -485,14 +532,14 @@ class TaskList extends MarkdownRenderChild {
     }]);
     return { head, rows: out, tail };
   }
-  rowSpec(t, o) {
+  rowSpec(t: string, o: RowOpts) {
     const P = this.P, fm = P.fm(t), kids = P.children(t), done = kids.filter(k => P.isDone(k)).length;
-    const s = { id: t, title: P.titleOf(t), done: P.isDone(t), kids: kids.length, step: fm.kind === 'step', arrows: !!o.full, status: fm.status || '' };
+    const s: RowSpec = { id: t, title: P.titleOf(t), done: P.isDone(t), kids: kids.length, step: fm.kind === 'step', arrows: !!o.full, status: (fm.status || '') as string };
     if (o.full) s.num = o.full.indexOf(t) + 1;
     if (kids.length) s.count = `${done}/${kids.length}`;
     const nx = P.nextStep(t); if (nx && !s.done) s.next = P.titleOf(nx);
     const pe = P.store.outEdges('SubtaskOf', t)[0];
-    if (pe && !P.exists(pe.to)) { const inT = P.trash.has(pe.to); s.ctx = [`↑ ${P.titleOf(pe.to, pe.text)}${inT ? ' (deleted)' : ''}`, false, true]; if (inT) s.restore = pe.to; }
+    if (pe && !P.exists(pe.to)) { const inT = P.trash.has(pe.to!); s.ctx = [`↑ ${P.titleOf(pe.to!, pe.text)}${inT ? ' (deleted)' : ''}`, false, true]; if (inT) s.restore = pe.to!; }
     else if (!o.drilled && o.list !== 'subtasks') { const p = P.parentOf(t); if (p) s.ctx = [`↑ ${P.titleOf(p)}${P.isDone(p) ? ' (done)' : ''}`, false]; }
     const homes = P.containersOf(t).filter(h => !(o.list === 'home' && o.host === h));
     if (homes.length && !o.drilled && o.list !== 'subtasks') s.proj = homes.map(h => P.titleOf(h)).join(', ');
@@ -507,7 +554,7 @@ class TaskList extends MarkdownRenderChild {
     if (o.host && P.nameOf(o.host) === 'Project' && P.nextAction(o.host)?.id === t) s.na = true;
     return s;
   }
-  buildRow(s) {
+  buildRow(s: RowSpec) {
     const P = this.P, id = s.id;
     const r = createDiv({ cls: 'pn-row' + (s.done ? ' is-done' : '') + (s.kids ? ' has-kids' : '') + (s.step ? ' is-step' : '') }); r.dataset.id = id;
     const ch = r.createSpan({ cls: 'pn-chev' + (s.kids ? '' : ' is-empty'), text: s.kids ? '›' : '' });
@@ -519,7 +566,7 @@ class TaskList extends MarkdownRenderChild {
     if (s.na) r.createSpan({ cls: 'pn-tag is-next', text: 'next action' });
     if (s.count) r.createSpan({ cls: 'pn-count', text: s.count });
     if (s.next) r.createSpan({ cls: 'pn-next', text: `next: ${s.next}` });
-    if (s.ctx) { const c = r.createSpan({ cls: 'pn-ctx' + (s.ctx[1] ? ' is-bad' : '') + (s.ctx[2] ? ' pn-plain' : ''), text: s.ctx[0] }); if (s.restore) { const b = c.createEl('a', { cls: 'pn-restore', text: ' Restore' }); b.onclick = e => { e.preventDefault(); P.restoreId(s.restore); }; } }
+    if (s.ctx) { const c = r.createSpan({ cls: 'pn-ctx' + (s.ctx[1] ? ' is-bad' : '') + (s.ctx[2] ? ' pn-plain' : ''), text: s.ctx[0] }); if (s.restore) { const b = c.createEl('a', { cls: 'pn-restore', text: ' Restore' }); b.onclick = e => { e.preventDefault(); P.restoreId(s.restore!); }; } }
     if (s.proj) r.createSpan({ cls: 'pn-proj', text: s.proj });
     if (s.arch) r.createSpan({ cls: 'pn-sub pn-archlabel', text: '(archived)' });
     if (s.owners) r.createSpan({ cls: 'pn-owners' + (s.owners[1] ? ' is-none' : ''), text: s.owners[0] });
@@ -530,23 +577,23 @@ class TaskList extends MarkdownRenderChild {
     const sel = r.createEl('select', { cls: 'dropdown pn-status', attr: { 'aria-label': 'Status' } });
     for (const x of ['—', ...P.settings.statuses]) sel.createEl('option', { text: x, value: x });
     sel.value = s.status && P.settings.statuses.includes(s.status) ? s.status : '—';
-    sel.onchange = async () => { if (!P.exists(id)) return; await P.setStatus(id, sel.value); const st = P.fm(id)?.status; sel.value = st && P.settings.statuses.includes(st) ? st : '—'; };
+    sel.onchange = async () => { if (!P.exists(id)) return; await P.setStatus(id, sel.value); const st = P.fm(id)?.status; sel.value = st && P.settings.statuses.includes(st as string) ? st as string : '—'; };
     if (s.arrows) { const up = r.createEl('a', { cls: 'pn-mv', text: '↑' }); up.onclick = () => this.move(id, -1); const dn = r.createEl('a', { cls: 'pn-mv', text: '↓' }); dn.onclick = () => this.move(id, 1); }
     const ed = r.createEl('a', { cls: 'pn-edit', text: '✎', attr: { 'aria-label': 'Edit task' } }); ed.onclick = () => { if (P.exists(id)) new TaskForm(P, {}, id).open(); };
     const more = r.createEl('a', { cls: 'pn-more', text: '⋯', attr: { 'aria-label': 'More' } }); more.onclick = ev => { if (P.exists(id)) P.objectMenu(id, ev); };
     return r;
   }
-  async move(id, delta) {
+  async move(id: string, delta: number) {
     const P = this.P, via = this.list === 'home' ? this.host : null, { owner, list } = P.siblingsOf(id, via); if (!owner) return;
     const i = list.indexOf(id), j = i + delta; if (i < 0 || j < 0 || j >= list.length) return;
-    const lv = this.levelId(); if (P.isDone(list[j]) && !this.getShowDone(lv)) this.setShowDone(lv, true);
+    const lv = this.levelId(); if (P.isDone(list[j]!) && !this.getShowDone(lv)) this.setShowDone(lv, true);
     await P.moveInOrder(id, delta, via);
   }
 }
 
 // ---------- Live Preview: the heading that repeats the title is left out on the note's own page ----------
-export function headingHideField(P) {
-  const build = state => {
+export function headingHideField(P: PN) {
+  const build = (state: EditorState) => {
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
     const info = state.field(editorInfoField, false); if (!(info instanceof TitledView)) return Decoration.none;
     const t = info.file && P.fm(info.file.basename)?.title; if (t == null) return Decoration.none;
@@ -560,29 +607,30 @@ export function headingHideField(P) {
     }
     return Decoration.none;
   };
-  return StateField.define({ create: build, update: (v, tr) => build(tr.state), provide: f => EditorView.decorations.from(f) });
+  return StateField.define<DecorationSet>({ create: build, update: (v, tr) => build(tr.state), provide: f => EditorView.decorations.from(f) });
 }
 // ---------- Live Preview: bare [[ID]] shown as the title while the cursor is elsewhere ----------
-export function livePreviewTitles(P) {
+export function livePreviewTitles(P: PN) {
   class TitleWidget extends WidgetType {
-    constructor(text, target) { super(); this.text = text; this.target = target; }
-    eq(o) { return o.text === this.text && o.target === this.target; }
+    declare text: string; declare target: string;
+    constructor(text: string, target: string) { super(); this.text = text; this.target = target; }
+    eq(o: TitleWidget) { return o.text === this.text && o.target === this.target; }
     toDOM() { const s = createSpan({ cls: 'cm-hmd-internal-link pn-lp-title' }); const a = s.createEl('a', { cls: 'internal-link', text: this.text, href: '#' }); a.onclick = e => { e.preventDefault(); P.app.workspace.openLinkText(this.target, '', e.ctrlKey || e.metaKey); }; return s; }
     ignoreEvent() { return false; }
   }
-  const build = view => {
-    const b = new RangeSetBuilder();
+  const build = (view: EditorView) => {
+    const b = new RangeSetBuilder<Decoration>();
     if (!view.state.field(editorLivePreviewField)) return b.finish();
     const sel = view.state.selection.main;
     for (const { from, to } of view.visibleRanges) {
       const text = view.state.doc.sliceString(from, to);
       for (const m of text.matchAll(/\[\[([^\]|#\n]+)(#[^\]|\n]+)?\]\]/g)) {
         const s = from + m.index, e = s + m[0].length; if (sel.from <= e && sel.to >= s) continue;
-        const id = m[1].split('/').pop(); if (!P.exists(id) || P.fm(id)?.title == null) continue;
-        b.add(s, e, Decoration.replace({ widget: new TitleWidget(P.titleOf(id) + (m[2] ? ' › ' + m[2].slice(1) : ''), m[1] + (m[2] || '')) }));
+        const id = m[1]!.split('/').pop()!; if (!P.exists(id) || P.fm(id)?.title == null) continue;
+        b.add(s, e, Decoration.replace({ widget: new TitleWidget(P.titleOf(id) + (m[2] ? ' › ' + m[2].slice(1) : ''), m[1]! + (m[2] || '')) }));
       }
     }
     return b.finish();
   };
-  return ViewPlugin.fromClass(class { constructor(v) { this.decorations = build(v); } update(u) { if (u.docChanged || u.viewportChanged || u.selectionSet) this.decorations = build(u.view); } }, { decorations: v => v.decorations });
+  return ViewPlugin.fromClass(class { declare decorations: DecorationSet; constructor(v: EditorView) { this.decorations = build(v); } update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet) this.decorations = build(u.view); } }, { decorations: v => v.decorations });
 }

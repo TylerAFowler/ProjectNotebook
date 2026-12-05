@@ -1,23 +1,62 @@
-// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // The plugin: wiring, events, commands, setup, the integrity check, panel state, our note view, drill-down memory
 // =====================================================================================================
 import { Plugin, Notice, Menu, parseYaml, stringifyYaml, normalizePath, TFile, MarkdownView } from 'obsidian';
+import type { WorkspaceLeaf, MarkdownPostProcessorContext, HoverPopover, HoverParent, Hotkey } from 'obsidian';
 import { Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { arr, norm, DEFAULTS, VIEW, PANEL, PREVIEW_CLOSE_MS, STATE_DIR, PAGES, BUILT, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, REL_LABEL, sleep, esc, plural, cap, fmPart, iconOr, Schema } from './00-head';
+import { arr, norm, DEFAULTS, VIEW, PANEL, PREVIEW_CLOSE_MS, STATE_DIR, PAGES, BUILT, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, REL_LABEL, sleep, esc, plural, cap, fmPart, iconOr, undocumented, Schema } from './00-head';
+import type { Host, Settings as PnSettings, SchemaJson } from './00-head';
 import { Store } from './10-store';
+import type { Edge } from './10-store';
 import { Tx, Journal, TxRunner } from './20-tx';
+import type { CreateChange, Problem } from './20-tx';
 import { StoreView, Rules } from './30-rules';
 import { TaskModel } from './40-model-tasks';
 import { PERSON_BODY, bodyFor, ObjectModel } from './41-model-objects';
 import { TitledView, Block, headingHideField, livePreviewTitles } from './50-views';
+import type { LiveChild, MaybeFileView } from './50-views';
 import { NavPanel } from './60-panel';
 import { TextPrompt, PickModal, MultiPickModal, ReportModal, HistoryModal, LogModal, TaskForm, NoteForm, SetupModal, Settings, TitleLinkSuggest, NavigationPalette, ActionPalette } from './70-forms';
+import type { NewContext, PersonRef, ReportRow, FormName } from './70-forms';
 
-export default class ProjectNotebook extends Plugin {
+declare global { interface Window { __pn?: ProjectNotebook } }
+// the Navigator's per-device state (nav-<device>.json)
+export interface NavState { current: string | null; last: string | null; came: Record<string, string>; recent: { id: string; h: string }[]; groups: Record<string, boolean>; recentArch: boolean }
+// one entry of the ⋯ menu and the Action palette; `group` 2 = after the separator
+export interface PageAction { title: string; fn: () => unknown; group: number }
+export interface GlobalCommand { id: string; title: string; fn: () => unknown }
+// a page left in a leaf, with the drill-down levels of its lists (Back and Forward put them back)
+interface Leaving { path: string; states: Record<string, string[]> }
+type Timer = ReturnType<typeof setTimeout>;
+
+// The plugin. TaskModel and ObjectModel (40, 41) are mixed into its prototype (end of file); the interface below
+// gives the class their members.
+interface ProjectNotebook extends ModelMembers {}
+type ModelMembers = typeof TaskModel & typeof ObjectModel;
+class ProjectNotebook extends Plugin implements Host {
+  // set in onload (the plugin does nothing before it); `declare` so nothing is emitted for them
+  declare settings: PnSettings; declare schema: Schema; declare store: Store; declare rules: Rules; declare journal: Journal;
+  declare schemaProblems: string[];
+  declare Tx: typeof Tx; declare TxRunner: typeof TxRunner; declare StoreView: typeof StoreView; // for the check scripts
+  declare log: { t: number; ev: string; extra: unknown }[]; declare lastInput: number;
+  declare ownWrites: Map<string, number>; declare titles: Map<string, string>; declare waiters: Map<string, ((indexed: boolean) => void)[]>;
+  declare drill: Map<string, string[]>; declare history: Map<number, Leaving[]>; declare fwd: Map<number, Leaving[]>;
+  declare leafFile: Map<number, string | null>; declare leafIds: WeakMap<WorkspaceLeaf, number>; declare nextLeafId: number;
+  declare backAt: number; declare fwdAt: number; declare navWhy: string;
+  declare live: Set<LiveChild>; declare showDone: Map<string, boolean>;
+  declare stats: { updates: number; built: number; reused: number; removed: number; computeMs: number; skipped?: number; panelRenders?: number };
+  declare panels: Set<NavPanel>; declare pins: string[]; declare expanded: Map<string, boolean>; declare autoOpen: Set<string>;
+  declare trash: Map<string, string>; declare trashTitles: Map<string, string | null>; declare nav: NavState;
+  declare swapping: WeakSet<WorkspaceLeaf>; declare swapTries: WeakMap<WorkspaceLeaf, number>;
+  declare debug: { failAtStep: number; pauseAtStep: number; pauseMs: number };
+  declare device: string; declare busy: number; declare startMs: number;
+  declare refreshing: boolean; declare viewBroken: boolean; declare globalCommands: GlobalCommand[];
+  declare lastAsk: { title: string; text: string | DocumentFragment | null; buttons: string[] };
+  declare _busyT: ReturnType<typeof setInterval> | null; declare _raf: number | null; declare _lastEnd: number; declare _gap: number;
+  declare _sweepT: Timer; declare _panelRaf: number | null; declare _expT: Timer; declare _navT: Timer;
   async onload() {
-    this.settings = Object.assign({}, DEFAULTS, await this.loadData());
+    this.settings = Object.assign({}, DEFAULTS, await this.loadData() as Partial<PnSettings> | null);
     window.__pn = this;
     this.Tx = Tx; this.TxRunner = TxRunner; this.StoreView = StoreView; // for the check scripts
     this.log = []; this.lastInput = 0; this.ownWrites = new Map(); this.titles = new Map(); this.waiters = new Map();
@@ -26,18 +65,18 @@ export default class ProjectNotebook extends Plugin {
     this.panels = new Set(); this.pins = []; this.expanded = new Map(); this.autoOpen = new Set();
     this.trash = new Map(); this.trashTitles = new Map(); this.nav = { current: null, last: null, came: {}, recent: [], groups: {}, recentArch: false }; this.swapping = new WeakSet(); this.swapTries = new WeakMap();
     this.debug = { failAtStep: 0, pauseAtStep: 0, pauseMs: 0 };
-    this.device = this.app.loadLocalStorage('pn-device') || (() => { const d = 'dev-' + Math.random().toString(36).slice(2, 8); this.app.saveLocalStorage('pn-device', d); return d; })();
+    this.device = this.app.loadLocalStorage('pn-device') as string | null || (() => { const d = 'dev-' + Math.random().toString(36).slice(2, 8); this.app.saveLocalStorage('pn-device', d); return d; })();
     // step 1: the schema. A schema the plugin cannot read stops it here (nothing registered, nothing written)
-    let raw = null, problems = [];
-    try { raw = JSON.parse(await this.app.vault.adapter.read(normalizePath(`${this.manifest.dir}/schema.json`))); } catch (e) { problems = [`schema.json could not be read: ${e.message}`]; }
+    let raw: unknown = null, problems: string[] = [];
+    try { raw = JSON.parse(await this.app.vault.adapter.read(normalizePath(`${this.manifest.dir}/schema.json`))); } catch (e) { problems = [`schema.json could not be read: ${(e as Error).message}`]; }
     if (!problems.length) problems = Schema.check(raw);
     if (problems.length) { this.schemaProblems = problems; console.error('PN schema', problems); new Notice(`Project Notebook did not start: its schema.json is not usable.\n${problems.slice(0, 5).join('\n')}`, 0); return; }
-    this.schema = new Schema(raw);
+    this.schema = new Schema(raw as SchemaJson); // checked just above
     this.store = new Store(this, this.schema);
     this.rules = new Rules(this, this.schema);
-    try { this.journal = new Journal(this); } catch (e) { new Notice(`Project Notebook did not start: its Undo folder could not be made (${e.message}).`, 0); return; }
+    try { this.journal = new Journal(this); } catch (e) { new Notice(`Project Notebook did not start: its Undo folder could not be made (${(e as Error).message}).`, 0); return; }
     this.applyBodyClasses();
-    for (const t of ['pointerdown', 'keydown']) this.registerDomEvent(document, t, () => { this.lastInput = Date.now(); }, { capture: true });
+    for (const t of ['pointerdown', 'keydown'] as const) this.registerDomEvent(document, t, () => { this.lastInput = Date.now(); }, { capture: true });
     this.registerView(VIEW, leaf => new TitledView(leaf, this));
     this.registerView(PANEL, leaf => new NavPanel(leaf, this));
     this.app.workspace.onLayoutReady(() => this.start());
@@ -48,7 +87,7 @@ export default class ProjectNotebook extends Plugin {
     }));
     this.installNavTriggers();
     this.installPreviewCloser();
-    const block = mode => (src, el, ctx) => { let cfg = {}; try { cfg = parseYaml(src) || {}; } catch { } ctx.addChild(new Block(this, el, ctx.sourcePath, mode, cfg)); };
+    const block = (mode: 'view' | 'page') => (src: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => { let cfg: Record<string, unknown> = {}; try { cfg = parseYaml(src) || {}; } catch { } ctx.addChild(new Block(this, el, ctx.sourcePath, mode, cfg)); };
     this.registerMarkdownCodeBlockProcessor('pn-view', block('view'));
     this.registerMarkdownCodeBlockProcessor('pn-page', block('page'));
     this.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
@@ -87,19 +126,19 @@ export default class ProjectNotebook extends Plugin {
     else if (this.settings.homeAtStart) await this.openHomeAtStart();
     this.note('started', { ms: this.startMs, build: this.store.stats.buildMs, files: this.store.files.size });
   }
-  onunload() { document.body.removeClass('pn-broken-plain'); clearInterval(this._busyT); }
+  onunload() { document.body.removeClass('pn-broken-plain'); clearInterval(this._busyT!); }
   commands() {
     // the global commands are also listed in the Action palette, after the open page's actions
     this.globalCommands = [];
-    const cmd = (id, name, fn, hotkeys) => { this.addCommand({ id, name, callback: fn, ...(hotkeys ? { hotkeys } : {}) }); if (id !== 'do') this.globalCommands.push({ id, title: name, fn }); };
-    const onActive = (id, name, test, fn) => this.addCommand({ id, name, checkCallback: chk => { const a = this.mainFile()?.basename; if (!a || !test(a)) return false; if (!chk) fn(a); return true; } });
+    const cmd = (id: string, name: string, fn: () => unknown, hotkeys?: Hotkey[]) => { this.addCommand({ id, name, callback: fn, ...(hotkeys ? { hotkeys } : {}) }); if (id !== 'do') this.globalCommands.push({ id, title: name, fn }); };
+    const onActive = (id: string, name: string, test: (id: string) => boolean, fn: (id: string) => unknown) => this.addCommand({ id, name, checkCallback: chk => { const a = this.mainFile()?.basename; if (!a || !test(a)) return false; if (!chk) fn(a); return true; } });
     cmd('setup', 'Set up Project Notebook', () => this.openSetup());
     cmd('new-task', 'New task', () => new TaskForm(this, this.newContext('Task', this.mainFile()?.basename)).open());
     for (const n of BUILT.filter(n => n !== 'Task')) cmd('new-' + n.toLowerCase(), `New ${TYPE_LABEL[n]}`, () => this.openNewForm(n, this.newContext(n, this.mainFile()?.basename)));
     onActive('edit', 'Edit this note', id => !!this.nameOf(id), id => this.openEdit(id));
     onActive('add-subtask', 'Add subtask to this task', id => this.isTask(id), id => new TaskForm(this, { parent: id }).open());
     onActive('move-under', 'Move this task under…', id => this.isTask(id), id => this.pickParent(id));
-    onActive('related-to', 'Mark related to…', id => this.isTask(id) || KNOWLEDGE.includes(this.nameOf(id)), id => this.isTask(id) ? this.pickRelated(id) : this.pickKnowledgeFor(id));
+    onActive('related-to', 'Mark related to…', id => this.isTask(id) || (KNOWLEDGE as readonly unknown[]).includes(this.nameOf(id)), id => this.isTask(id) ? this.pickRelated(id) : this.pickKnowledgeFor(id));
     onActive('delete', 'Delete this note…', id => !!this.nameOf(id), id => this.deleteAny(id));
     onActive('archive', 'Archive or restore this note', id => !!this.nameOf(id) && (this.archived(id) || this.canOwnMark(id)), id => this.archived(id) ? this.restore(id) : this.archive(id));
     onActive('add-progress-note', 'Add progress note', id => this.isTask(id), id => new LogModal(this, id).open());
@@ -116,81 +155,82 @@ export default class ProjectNotebook extends Plugin {
   }
 
   // ---------- basics ----------
-  note(ev, extra) { this.log.push({ t: Date.now(), ev, extra }); if (this.log.length > 800) this.log.shift(); }
+  note(ev: string, extra?: unknown) { this.log.push({ t: Date.now(), ev, extra }); if (this.log.length > 800) this.log.shift(); }
   async save() { await this.saveData(this.settings); }
   applyBodyClasses() { document.body.toggleClass('pn-broken-plain', !this.settings.brokenLinkCreates); }
-  isLocal(path) { const own = this.ownWrites.get(path); return (own && Date.now() - own < 3000) || (Date.now() - this.lastInput < 3000 && document.hasFocus()); }
-  ownWrite(path) { const own = this.ownWrites.get(path); return !!own && Date.now() - own < 4000; }
-  mainFile() { return this.app.workspace.getMostRecentLeaf()?.view?.file || null; }
-  openId(id, newTab = false) { const f = this.fileOf(id); if (f) return this.app.workspace.getLeaf(newTab ? 'tab' : false).openFile(f); }
-  openEdit(id) { const n = this.nameOf(id); if (n === 'Task') new TaskForm(this, {}, id).open(); else if (n) new NoteForm(this, n, {}, id).open(); }
-  openNewForm(name, ctx = {}) { if (name === 'Task') new TaskForm(this, ctx).open(); else new NoteForm(this, name, ctx).open(); }
+  isLocal(path: string) { const own = this.ownWrites.get(path); return (own && Date.now() - own < 3000) || (Date.now() - this.lastInput < 3000 && document.hasFocus()); }
+  ownWrite(path: string) { const own = this.ownWrites.get(path); return !!own && Date.now() - own < 4000; }
+  mainFile() { return (this.app.workspace.getMostRecentLeaf()?.view as MaybeFileView | undefined)?.file || null; }
+  openId(id: string | null | undefined, newTab = false) { const f = this.fileOf(id); if (f) return this.app.workspace.getLeaf(newTab ? 'tab' : false).openFile(f); return undefined; }
+  openEdit(id: string) { const n = this.nameOf(id); if (n === 'Task') new TaskForm(this, {}, id).open(); else if (n) new NoteForm(this, n as FormName, {}, id).open(); }
+  openNewForm(name: string, ctx: NewContext = {}) { if (name === 'Task') new TaskForm(this, ctx).open(); else new NoteForm(this, name as FormName, ctx).open(); }
   openSetup() { new SetupModal(this).open(); }
-  awaitIndexed(path) { return new Promise(res => { const l = this.waiters.get(path) || []; l.push(res); this.waiters.set(path, l); }); }
-  resolveWaiters(path) { const w = this.waiters.get(path); if (w) { this.waiters.delete(path); for (const r of w) r(false); } }
-  choiceNotice(text, buttons, ms = 12000) {
+  awaitIndexed(path: string) { return new Promise<boolean>(res => { const l = this.waiters.get(path) || []; l.push(res); this.waiters.set(path, l); }); }
+  resolveWaiters(path: string) { const w = this.waiters.get(path); if (w) { this.waiters.delete(path); for (const r of w) r(false); } }
+  choiceNotice(text: string, buttons: [string, (() => unknown) | null][], ms = 12000) {
     const n = new Notice(createFragment(d => { d.createDiv({ text }); const row = d.createDiv({ cls: 'pn-notice-btns' }); for (const [label, fn] of buttons) { const b = row.createEl('button', { text: label }); b.onclick = async e => { e.stopPropagation(); n.hide(); if (fn) await fn(); }; } }), ms);
     this.note('notice', text); return n;
   }
   // what a new task takes from the note it is made from
-  contextOf(id) {
+  contextOf(id: string | null | undefined): NewContext {
     const n = id && this.nameOf(id);
-    if (n === 'Project' || n === 'Area') return { homes: [id] };
-    if (n === 'Meeting') return { meeting: id };
-    if (n === 'Person' && !this.isYou(id)) return { notify: [id] };
-    if (n === 'Task') return { parent: id };
+    if (n === 'Project' || n === 'Area') return { homes: [id!] };
+    if (n === 'Meeting') return { meeting: id! };
+    if (n === 'Person' && !this.isYou(id)) return { notify: [id!] };
+    if (n === 'Task') return { parent: id! };
     return {};
   }
   // what a new note takes from the page it is made from. From its type's "All" view (Projects, Meetings, General
   // Knowledge) it starts as an exception to its "…-has-home" expectation
-  newContext(name, id) {
+  newContext(name: string, id: string | null | undefined): NewContext {
     const n = id && this.nameOf(id), key = id && !n ? this.pageKeyOf(id) : null;
-    if (key) return (name === 'Project' && key === 'projects') || (name === 'Meeting' && key === 'meetings') || (KNOWLEDGE.includes(name) && key === 'knowledge') ? { fromAll: true } : {};
+    if (key) return (name === 'Project' && key === 'projects') || (name === 'Meeting' && key === 'meetings') || ((KNOWLEDGE as readonly string[]).includes(name) && key === 'knowledge') ? { fromAll: true } : {};
     if (!n) return {};
     if (name === 'Task') return this.contextOf(id);
-    const homes = n === 'Project' || n === 'Area' ? [id] : n === 'Task' || n === 'Meeting' ? this.upsOf(n === 'Task' ? (this.ancestors(id).slice(-1)[0] || id) : id).filter(h => !this.isTask(h)) : [];
+    const it = id!; // n is set, so id is
+    const homes = n === 'Project' || n === 'Area' ? [it] : n === 'Task' || n === 'Meeting' ? this.upsOf(n === 'Task' ? (this.ancestors(it).slice(-1)[0] || it) : it).filter(h => !this.isTask(h)) : [];
     if (name === 'Project') return { areas: homes.filter(h => this.nameOf(h) === 'Area') };
-    if (name === 'Meeting' || KNOWLEDGE.includes(name)) return { homes };
+    if (name === 'Meeting' || (KNOWLEDGE as readonly string[]).includes(name)) return { homes };
     return {};
   }
   // the step box: the parent's one owner; with several, You if you are one of them; else none
-  stepOwner(parent) { const o = this.ownersOf(parent); if (o.length === 1) return [o[0]]; const y = this.you(); return y && o.includes(y) ? [y] : []; }
-  newMenu(e) {
+  stepOwner(parent: string): string[] { const o = this.ownersOf(parent); if (o.length === 1) return [o[0]!]; const y = this.you(); return y && o.includes(y) ? [y] : []; }
+  newMenu(e: MouseEvent) {
     const m = new Menu(), cur = this.mainFile()?.basename;
-    for (const n of ['Task', 'Project', 'Area', 'Meeting', 'Person']) m.addItem(i => i.setTitle(cap(TYPE_LABEL[n])).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
-    m.addSeparator(); for (const n of KNOWLEDGE) m.addItem(i => i.setTitle(KNOWLEDGE_LABEL[n]).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
+    for (const n of ['Task', 'Project', 'Area', 'Meeting', 'Person']) m.addItem(i => i.setTitle(cap(TYPE_LABEL[n]!)).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
+    m.addSeparator(); for (const n of KNOWLEDGE) m.addItem(i => i.setTitle(KNOWLEDGE_LABEL[n]!).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
     m.showAtMouseEvent(e);
   }
-  knowledgeMenu(e, ctx) { if (!e) { this.openNewForm('Note', ctx); return; } const m = new Menu(); for (const n of KNOWLEDGE) m.addItem(i => i.setTitle(KNOWLEDGE_LABEL[n]).onClick(() => this.openNewForm(n, ctx))); m.showAtMouseEvent(e); }
-  pickPerson(title, fn) { new PickModal(this, this.people().map(id => ({ label: this.label(id), title: this.titleOf(id), id })), title, it => fn(it.isNew ? { name: it.value } : it.id), '+ New person').open(); }
-  pickPeople(project) {
+  knowledgeMenu(e: MouseEvent | null | undefined, ctx: NewContext) { if (!e) { this.openNewForm('Note', ctx); return; } const m = new Menu(); for (const n of KNOWLEDGE) m.addItem(i => i.setTitle(KNOWLEDGE_LABEL[n]!).onClick(() => this.openNewForm(n, ctx))); m.showAtMouseEvent(e); }
+  pickPerson(title: string, fn: (p: string | PersonRef) => unknown) { new PickModal(this, this.people().map(id => ({ label: this.label(id), title: this.titleOf(id), id })), title, it => fn(it.isNew ? { name: it.value } : it.id!), '+ New person').open(); }
+  pickPeople(project: string) {
     const cur = new Set(this.store.targets('ProjectPerson', project));
     new MultiPickModal(this, `People involved in ${this.titleOf(project)}`, this.people(), cur, async (picked, news) => { const tx = new Tx(this, `Involved people: ${this.titleOf(project)}`); for (const p of cur) if (!picked.has(p)) tx.detach('ProjectPerson', project, p); for (const p of picked) if (!cur.has(p)) tx.attach('ProjectPerson', project, p); for (const p of this.peopleIn(tx, news.map(name => ({ name })))) tx.attach('ProjectPerson', project, p); await this.runOrShow(tx); }, '+ New person').open();
   }
   // One list of a note's actions: the ⋯ menu and the Action palette both read it. `group` 2 = after the separator.
-  pageActions(id) {
-    const n = this.nameOf(id), out = [], add = (title, fn, group = 1) => out.push({ title, fn, group });
+  pageActions(id: string): PageAction[] {
+    const n = this.nameOf(id), out: PageAction[] = [], add = (title: string, fn: () => unknown, group = 1) => out.push({ title, fn, group });
     if (!n) return out;
     // archived: read-only for our actions; what only changes links stays (Move under…, Mark related to…, + Subtask)
     const arch = this.archived(id);
     if (!arch) add('Edit', () => this.openEdit(id));
     if (n === 'Task') { add('Add subtask', () => new TaskForm(this, { parent: id }).open()); if (!arch) { add('Add progress note', () => new LogModal(this, id).open()); add('Cancel it', () => this.requestDone(id, true, true)); } add('Move under…', () => this.pickParent(id)); if (this.parentOf(id)) add('Move to top level', () => this.moveUnder(id, null)); add('Mark related to…', () => this.pickRelated(id)); }
-    if (n === 'Project') { add('Set next action…', () => this.pickNextAction(id)); if (!arch) add('Write where I left off', () => new TextPrompt(this, `Where I left off: ${this.titleOf(id)}`, this.fm(id).left_off || '', v => this.writeLeftOff(id, v)).open()); add('Involved people…', () => this.pickPeople(id)); }
-    if (KNOWLEDGE.includes(n)) add('Mark related to…', () => this.pickKnowledgeFor(id));
+    if (n === 'Project') { add('Set next action…', () => this.pickNextAction(id)); if (!arch) add('Write where I left off', () => new TextPrompt(this, `Where I left off: ${this.titleOf(id)}`, (this.fm(id).left_off || '') as string, v => this.writeLeftOff(id, v)).open()); add('Involved people…', () => this.pickPeople(id)); }
+    if ((KNOWLEDGE as readonly unknown[]).includes(n)) add('Mark related to…', () => this.pickKnowledgeFor(id));
     if (this.schema.implements(n, 'IContainer')) add('Move contents to…', () => this.pickContainerFor(id, `Move the contents of ${this.titleOf(id)} to…`, t => this.moveContentsTo(id, t)));
     if (arch) add('Restore…', () => this.restore(id)); else if (this.canOwnMark(id)) add('Archive…', () => this.archive(id));
     const on = this.pins.includes(id); add(on ? 'Unpin from the Navigator' : 'Pin to the Navigator', () => this.togglePin(id), 2);
     if (!this.isYou(id)) add('Delete…', () => this.deleteAny(id), 2);
     return out;
   }
-  objectMenu(id, e) {
+  objectMenu(id: string, e: MouseEvent) {
     const m = new Menu(); let g = 1;
     for (const a of this.pageActions(id)) { if (a.group !== g) { m.addSeparator(); g = a.group; } m.addItem(i => i.setTitle(a.title).onClick(a.fn)); }
     m.showAtMouseEvent(e);
   }
 
   // ---------- change events ----------
-  async onChanged(f) {
+  async onChanged(f: TFile) {
     this.store.onChanged(f);
     const w = this.waiters.get(f.path); if (w) { this.waiters.delete(f.path); for (const r of w) r(true); }
     this.bump();
@@ -212,7 +252,7 @@ export default class ProjectNotebook extends Plugin {
   scheduleUpdate() {
     if (this._raf) return;
     // while an action writes, pages wait: redrawing them between its steps slowed a 3,000-note change by a quarter
-    if (this.busy) { if (!this._busyT) this._busyT = setInterval(() => { if (!this.busy) { clearInterval(this._busyT); this._busyT = null; this.scheduleUpdate(); } }, 200); return; }
+    if (this.busy) { if (!this._busyT) this._busyT = setInterval(() => { if (!this.busy) { clearInterval(this._busyT!); this._busyT = null; this.scheduleUpdate(); } }, 200); return; }
     // a redraw that took X ms waits 4X (at most 3 s) before the next: during a bulk arrival (sync, a copy) Obsidian
     // indexes twice as fast with fewer redraws of a big page; one change still redraws at once
     const run = () => { const t0 = performance.now(); this.updateLive(); this.renderPanels(); this._lastEnd = performance.now(); this._gap = Math.min(3000, 4 * (this._lastEnd - t0)); this._raf = null; clearTimeout(this._sweepT); this._sweepT = setTimeout(() => this.rules.sweep(), 1500); };
@@ -220,11 +260,11 @@ export default class ProjectNotebook extends Plugin {
     const go = () => { this._raf = window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 500 }) : window.requestAnimationFrame(run); };
     if (wait > 0) { this._raf = -1; setTimeout(go, wait); } else go();
   }
-  updateLive(filter) { for (const c of [...this.live]) { if (filter && !filter(c)) continue; try { c.update(); } catch (e) { console.error(e); } } }
-  async writeState(name, data) { const ad = this.app.vault.adapter; try { if (!(await ad.exists(STATE_DIR))) await ad.mkdir(STATE_DIR); await ad.write(`${STATE_DIR}/${name}`, JSON.stringify(data, null, 1)); } catch (e) { console.error(e); } }
+  updateLive(filter?: (c: LiveChild) => unknown) { for (const c of [...this.live]) { if (filter && !filter(c)) continue; try { c.update(); } catch (e) { console.error(e); } } }
+  async writeState(name: string, data: unknown) { const ad = this.app.vault.adapter; try { if (!(await ad.exists(STATE_DIR))) await ad.mkdir(STATE_DIR); await ad.write(`${STATE_DIR}/${name}`, JSON.stringify(data, null, 1)); } catch (e) { console.error(e); } }
 
   // ---------- step 10: setup, and the fixed pages kept ----------
-  pageText(p) { return `---\n${stringifyYaml({ type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title })}---\n\`\`\`pn-page\n\`\`\`\n`; }
+  pageText(p: typeof PAGES[number]) { return `---\n${stringifyYaml({ type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title })}---\n\`\`\`pn-page\n\`\`\`\n`; }
   missingPages() { return PAGES.filter(p => !(this.app.vault.getAbstractFileByPath(p.file) instanceof TFile)); }
   async ensurePages() {
     const miss = this.missingPages();
@@ -235,12 +275,12 @@ export default class ProjectNotebook extends Plugin {
     new Notice(`Project Notebook put back: ${miss.map(p => p.title).join(', ')}.`, 8000);
     this.note('pages-repaired', miss.map(p => p.file));
   }
-  async runSetup(name, areas) {
+  async runSetup(name: string, areas: string[]): Promise<boolean> {
     const tx = new Tx(this, this.settings.setupDone ? 'Set up again (repair)' : 'Set up Project Notebook', { raw: true });
     for (const p of this.missingPages()) { const id = tx.createAt(p.file, { type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title }, '```pn-page\n```\n'); }
     let you = this.you() ? null : tx.create('Person', name, {}, PERSON_BODY);
     const have = new Set(this.ofName('Area', true).map(a => norm(this.titleOf(a))));
-    const made = [];
+    const made: string[] = [];
     for (const a of areas) { if (have.has(norm(a))) continue; have.add(norm(a)); made.push(tx.create('Area', a, { ordered: true }, bodyFor('Area', ''))); }
     if (!tx.isEmpty()) { const r = await this.run(tx); if (!r?.ok) return false; }
     if (you) this.settings.you = you;
@@ -258,59 +298,59 @@ export default class ProjectNotebook extends Plugin {
 
   // ---------- the integrity check: every constraint over the whole vault ----------
   checkReferences() {
-    const t0 = performance.now(), rows = [], add = (id, rule, what, act) => rows.push({ id, rule, what, act });
+    const t0 = performance.now(), rows: ReportRow[] = [], add = (id: string, rule: string, what: string, act?: ReportRow['act']) => rows.push({ id, rule, what, act });
     const tx = new Tx(this, 'check'), v = tx.view(), objects = [...this.store.files.keys()].filter(id => this.nameOf(id) || this.isLinkNote(id));
-    const edges = []; for (const l of this.store.contrib.values()) edges.push(...l);
+    const edges: Edge[] = []; for (const l of this.store.contrib.values()) edges.push(...l);
     const ctx = { objects: objects.filter(id => this.nameOf(id)), newEdges: edges };
     // a missing note is reported once, with everything that points at it; the rules' own per-link rows are folded into it
-    for (const r of this.rules.constraintsList) { let ps = []; try { ps = r.check(v, tx, ctx); } catch (e) { console.error(e); } for (const p of ps) if (!p.missing) add(p.id, r.id, p.message); }
+    for (const r of this.rules.constraintsList) { let ps: Omit<Problem, 'rule'>[] = []; try { ps = r.check(v, tx, ctx); } catch (e) { console.error(e); } for (const p of ps) if (!p.missing) add(p.id, r.id, p.message); }
     for (const [id, paths] of this.store.dupIds) add(id, 'C-unique-id', `${paths.length} files share the ID ${id}: ${paths.join(', ')}`);
-    const missing = new Map();
+    const missing = new Map<string, { end: string | null; text: string; uses: string[] }>();
     for (const e of edges) {
-      const end = e.via && !this.exists(e.from) ? e.from : e.to === null ? null : (!this.exists(e.to) && !this.schema.singletons[e.to] ? e.to : undefined);
+      const end = e.via && !this.exists(e.from) ? e.from : e.to === null ? null : (!this.exists(e.to) && !(this.schema.singletons as Record<string, unknown>)[e.to] ? e.to : undefined);
       if (end === undefined) continue;
       const key = end || 'text:' + e.text, other = end === e.from ? e.to : (e.via ? this.store.resolve(this.fm(e.via)?.from)?.to || e.from : e.from);
       if (!missing.has(key)) missing.set(key, { end, text: e.text, uses: [] });
-      missing.get(key).uses.push(`${REL_LABEL[e.rel] || e.rel}: ${this.titleOf(other)}`);
+      missing.get(key)!.uses.push(`${REL_LABEL[e.rel] || e.rel}: ${this.titleOf(other as string)}`);
     }
     for (const [key, m] of missing) {
       const inT = m.end && this.trash.has(m.end), name = m.end ? this.titleOf(m.end, m.text) : `“${m.text}”`, uses = [...new Set(m.uses)];
-      rows.push({ id: key, label: `${name}${inT ? ' (deleted)' : ''}`, rule: 'C-link-ends-exist', what: `${inT ? 'In .trash' : 'Cannot be found'}; ${plural(uses.length, 'link')} still point${uses.length === 1 ? 's' : ''} at it: ${uses.slice(0, 8).join('; ')}${uses.length > 8 ? '; …' : ''}`, act: inT ? ['Restore', () => this.restoreId(m.end)] : null });
+      rows.push({ id: key, label: `${name}${inT ? ' (deleted)' : ''}`, rule: 'C-link-ends-exist', what: `${inT ? 'In .trash' : 'Cannot be found'}; ${plural(uses.length, 'link')} still point${uses.length === 1 ? 's' : ''} at it: ${uses.slice(0, 8).join('; ')}${uses.length > 8 ? '; …' : ''}`, act: inT ? ['Restore', () => this.restoreId(m.end!)] : null });
     }
-    for (const [src, m] of Object.entries(this.app.metadataCache.unresolvedLinks)) for (const target of Object.keys(m)) { const id = src.split('/').pop().replace(/\.md$/, ''); if (missing.has(target) || edges.some(e => (e.via || e.from) === id && (e.text === target || e.to === target))) continue; add(id, 'link', `[[${target}]] cannot be found`, this.trash.has(target) ? ['Restore', () => this.restoreId(target)] : null); }
+    for (const [src, m] of Object.entries(this.app.metadataCache.unresolvedLinks)) for (const target of Object.keys(m)) { const id = src.split('/').pop()!.replace(/\.md$/, ''); if (missing.has(target) || edges.some(e => (e.via || e.from) === id && (e.text === target || e.to === target))) continue; add(id, 'link', `[[${target}]] cannot be found`, this.trash.has(target) ? ['Restore', () => this.restoreId(target)] : null); }
     // a note of ours whose file name is not an ID (a copy made in Explorer, a renamed file): ignored by the plugin
     for (const f of this.app.vault.getMarkdownFiles()) { const ty = this.app.metadataCache.getFileCache(f)?.frontmatter?.type; if ((this.schema.nameOfType(ty) || ty === 'link') && !this.schema.idRe.test(f.basename)) { const orig = f.basename.match(/^(.+?) \d+$/)?.[1]; rows.push({ id: f.path, label: f.path, rule: 'C-unique-id', what: `Has type: ${ty} but its file name is not an ID${orig && this.exists(orig) ? ` (a copy of ${this.titleOf(orig)}?)` : ''}. Project Notebook ignores it; delete it, or keep it as a plain note.` }); } }
-    const seen = new Set(), out = rows.filter(r => { const k = r.id + r.rule + r.what; if (seen.has(k)) return false; seen.add(k); return true; });
+    const seen = new Set<string>(), out = rows.filter(r => { const k = r.id + r.rule + r.what; if (seen.has(k)) return false; seen.add(k); return true; });
     const ms = Math.round(performance.now() - t0);
     this.note('check-references', { rows: out.length, ms });
     new ReportModal(this, out, ms, objects.length).open();
     return out.map(r => ({ id: r.id, rule: r.rule, what: r.what, act: r.act?.[0] || null }));
   }
-  isLinkNote(id) { return this.store.isLinkNote(id); }
+  isLinkNote(id: string) { return this.store.isLinkNote(id); }
 
   // ---------- .trash (rule 8): display and Restore only ----------
   async refreshTrash() {
-    const ad = this.app.vault.adapter, out = new Map();
+    const ad = this.app.vault.adapter, out = new Map<string, string>();
     try {
       if (await ad.exists('.trash')) for (const p of (await ad.list('.trash')).files) {
-        const m = p.split('/').pop().match(/^(.+?)( \d+)?\.md$/); if (!m) continue;
-        if (!this.trashTitles.has(p)) { try { const fmTxt = (await ad.read(p)).match(/^---\n([\s\S]*?)\n---/); const y = fmTxt ? parseYaml(fmTxt[1]) : null; this.trashTitles.set(p, y?.title != null ? String(y.title) : null); } catch { this.trashTitles.set(p, null); } }
-        const prev = out.get(m[1]); if (!prev || (await ad.stat(p))?.mtime > (await ad.stat(prev))?.mtime) out.set(m[1], p);
+        const m = p.split('/').pop()!.match(/^(.+?)( \d+)?\.md$/); if (!m) continue;
+        if (!this.trashTitles.has(p)) { try { const fmTxt = (await ad.read(p)).match(/^---\n([\s\S]*?)\n---/); const y = fmTxt ? parseYaml(fmTxt[1]!) : null; this.trashTitles.set(p, y?.title != null ? String(y.title) : null); } catch { this.trashTitles.set(p, null); } }
+        const prev = out.get(m[1]!); if (!prev || ((await ad.stat(p))?.mtime as number) > ((await ad.stat(prev))?.mtime as number)) out.set(m[1]!, p);
       }
     } catch (e) { console.error(e); }
     this.trash = out; this.bump();
   }
-  trashTitle(id) { const p = this.trash.get(id); return p ? this.trashTitles.get(p) : null; }
-  pathForId(id) { const pre = String(id).match(/^([A-Z]+)-\d{8}/)?.[1]; if (pre === 'L') return `${this.schema.linkNotes.folder}/${id}.md`; const o = Object.values(this.schema.objects).find(x => x.prefix === pre + '-'); return o ? `${o.folder}/${id}.md` : `${id}.md`; }
-  async restoreId(id) {
+  trashTitle(id: string) { const p = this.trash.get(id); return p ? this.trashTitles.get(p) : null; }
+  pathForId(id: string) { const pre = String(id).match(/^([A-Z]+)-\d{8}/)?.[1]; if (pre === 'L') return `${this.schema.linkNotes.folder}/${id}.md`; const o = Object.values(this.schema.objects).find(x => x.prefix === pre + '-'); return o ? `${o.folder}/${id}.md` : `${id}.md`; }
+  async restoreId(id: string): Promise<{ ok: boolean }> {
     const ad = this.app.vault.adapter, origPath = this.pathForId(id), re = new RegExp(`^${esc(id)}( \\d+)?\\.md$`);
     const list = (await ad.exists('.trash')) ? (await ad.list('.trash')).files : [];
-    const cands = list.filter(p => re.test(p.split('/').pop()));
+    const cands = list.filter(p => re.test(p.split('/').pop()!));
     if (!cands.length) { new Notice(`Could not restore ${id}: not in .trash`); return { ok: false }; }
-    let best = cands[0], bm = -1; for (const c of cands) { const st = await ad.stat(c); if (st && st.mtime > bm) { bm = st.mtime; best = c; } }
+    let best = cands[0]!, bm = -1; for (const c of cands) { const st = await ad.stat(c); if (st && st.mtime > bm) { bm = st.mtime; best = c; } }
     if (await ad.exists(origPath)) { new Notice('Could not restore: a file with that name exists again'); return { ok: false }; }
     const tx = new Tx(this, `Restore ${this.trashTitle(id) || id}`, { raw: true });
-    tx.createAt(origPath, null, ''); const c = tx.changes.get(id); const text = await ad.read(best); const fp = fmPart(text);
+    tx.createAt(origPath, {}, ''); const c = tx.changes.get(id) as CreateChange; const text = await ad.read(best); const fp = fmPart(text);
     c.fm = fp ? parseYaml(fp.replace(/^---\n/, '').replace(/\n---\n?$/, '')) || {} : {}; c.body = text.slice(fp.length);
     const r = await this.runOrShow(tx); if (!r?.ok) return { ok: false };
     try { await ad.remove(best); } catch { }
@@ -319,12 +359,12 @@ export default class ProjectNotebook extends Plugin {
   }
 
   // ---------- our note view ----------
-  swapLeaves(why) {
+  swapLeaves(why: string) {
     if (!this.settings.ownView || this.viewBroken) return;
     const ws = this.app.workspace;
     ws.iterateAllLeaves(leaf => {
       const root = leaf.getRoot(); if (root === ws.leftSplit || root === ws.rightSplit) return;
-      const v = leaf.view; if (!v || v.getViewType() !== 'markdown' || !v.file || this.swapping.has(leaf)) return;
+      const v = leaf.view as MaybeFileView; if (!v || v.getViewType() !== 'markdown' || !v.file || this.swapping.has(leaf)) return;
       this.swapping.add(leaf);
       const st = leaf.getViewState();
       leaf.setViewState({ ...st, type: VIEW, state: { ...st.state, pnSwap: true } }, leaf.getEphemeralState())
@@ -332,17 +372,17 @@ export default class ProjectNotebook extends Plugin {
         .catch(e => this.viewFailed(e)).finally(() => this.swapping.delete(leaf));
     });
   }
-  viewFailed(e) { console.error('PN view', e); if (this.viewBroken) return; this.viewBroken = true; new Notice('Project Notebook: its note view did not open, so notes stay in Obsidian\'s own view until a restart.', 0); }
-  async setOwnView(on) {
+  viewFailed(e: unknown) { console.error('PN view', e); if (this.viewBroken) return; this.viewBroken = true; new Notice('Project Notebook: its note view did not open, so notes stay in Obsidian\'s own view until a restart.', 0); }
+  async setOwnView(on: boolean) {
     this.settings.ownView = on; await this.save();
     if (on) { this.viewBroken = false; this.swapLeaves('setting'); return; }
-    const leaves = []; this.app.workspace.iterateAllLeaves(l => { if (l.view?.getViewType() === VIEW) leaves.push(l); });
+    const leaves: WorkspaceLeaf[] = []; this.app.workspace.iterateAllLeaves(l => { if (l.view?.getViewType() === VIEW) leaves.push(l); });
     for (const l of leaves) { const st = l.getViewState(); await l.setViewState({ ...st, type: 'markdown', state: { ...st.state, pnSwap: undefined } }, l.getEphemeralState()); }
   }
-  async refreshViews(id, t) {
+  async refreshViews(id: string, t: string | null) {
     const f = this.fileOf(id); if (!f) return;
     for (let i = 0; i < 40 && t != null && this.titleOf(id) !== t; i++) await sleep(50);
-    const leaves = []; this.app.workspace.iterateAllLeaves(l => { if (l.view instanceof TitledView && l.view.file === f) leaves.push(l); });
+    const leaves: WorkspaceLeaf[] = []; this.app.workspace.iterateAllLeaves(l => { if (l.view instanceof TitledView && l.view.file === f) leaves.push(l); });
     for (const leaf of leaves) {
       try {
         const st = leaf.getViewState(), es = leaf.getEphemeralState(), active = this.app.workspace.getActiveViewOfType(TitledView)?.leaf === leaf;
@@ -352,16 +392,16 @@ export default class ProjectNotebook extends Plugin {
         if (active) this.app.workspace.setActiveLeaf(leaf, { focus: false });
       } catch (e) { console.error(e); }
     }
-    if (typeof this.app.workspace.updateTitle === 'function') this.app.workspace.updateTitle(); // approved, undocumented
+    undocumented('U1', this.app.workspace).updateTitle?.();
     this.app.workspace.iterateAllLeaves(l => { const v = l.view; if (v instanceof MarkdownView && v.getMode() === 'preview' && v.file !== f) v.previewMode.rerender(true); });
   }
 
   // ---------- drill-down memory with Back and Forward ----------
-  leafId(leaf) { if (!this.leafIds.has(leaf)) this.leafIds.set(leaf, this.nextLeafId++); return this.leafIds.get(leaf); }
+  leafId(leaf: WorkspaceLeaf) { if (!this.leafIds.has(leaf)) this.leafIds.set(leaf, this.nextLeafId++); return this.leafIds.get(leaf)!; }
   installNavTriggers() {
-    const mark = (dir, why) => { if (dir === 'back') this.backAt = Date.now(); else this.fwdAt = Date.now(); this.navWhy = why; };
-    this.registerDomEvent(document, 'click', e => { const b = e.target.closest?.('.view-header-nav-buttons button, .view-header-nav-buttons .clickable-icon'); if (!b) return; const i = [...b.parentElement.children].indexOf(b); if (i === 0) mark('back', 'header back arrow'); if (i === 1) mark('fwd', 'header forward arrow'); }, { capture: true });
-    const keyNav = where => e => { if (!e.altKey || e.shiftKey) return; if (e.key === 'ArrowLeft') mark('back', 'Alt+Left on ' + where); if (e.key === 'ArrowRight') mark('fwd', 'Alt+Right on ' + where); };
+    const mark = (dir: 'back' | 'fwd', why: string) => { if (dir === 'back') this.backAt = Date.now(); else this.fwdAt = Date.now(); this.navWhy = why; };
+    this.registerDomEvent(document, 'click', e => { const b = (e.target as Element).closest?.('.view-header-nav-buttons button, .view-header-nav-buttons .clickable-icon'); if (!b) return; const i = [...b.parentElement!.children].indexOf(b); if (i === 0) mark('back', 'header back arrow'); if (i === 1) mark('fwd', 'header forward arrow'); }, { capture: true });
+    const keyNav = (where: string) => (e: KeyboardEvent) => { if (!e.altKey || e.shiftKey) return; if (e.key === 'ArrowLeft') mark('back', 'Alt+Left on ' + where); if (e.key === 'ArrowRight') mark('fwd', 'Alt+Right on ' + where); };
     this.registerDomEvent(window, 'keydown', keyNav('window'), { capture: true });
     this.registerDomEvent(document, 'keydown', keyNav('document'), { capture: true });
     this.registerDomEvent(document, 'mouseup', e => { if (e.button === 3) mark('back', 'mouse back button'); if (e.button === 4) mark('fwd', 'mouse forward button'); }, { capture: true });
@@ -371,18 +411,19 @@ export default class ProjectNotebook extends Plugin {
   // has no public way to close it: we call its own hide() (undocumented) and leave everything else to Obsidian. A
   // preview typed in is left to Obsidian (open until a click elsewhere). If hide() is missing, Obsidian's timing applies.
   installPreviewCloser() {
-    let timer = 0, link = null;
-    const over = el => !!el?.closest?.('.hover-popover, .internal-link');
+    let timer = 0, link: Element | null = null;
+    const over = (el: EventTarget | null) => !!(el as Element | null)?.closest?.('.hover-popover, .internal-link');
     // the box spanning the link and its preview: crossing the gap between them, even diagonally, is not leaving
-    const between = e => { const ps = document.querySelectorAll('.hover-popover'); const p = ps[ps.length - 1]; if (!p || !link?.isConnected) return false; const a = link.getBoundingClientRect(), b = p.getBoundingClientRect(); return e.clientX >= Math.min(a.left, b.left) && e.clientX <= Math.max(a.right, b.right) && e.clientY >= Math.min(a.top, b.top) && e.clientY <= Math.max(a.bottom, b.bottom); };
+    const between = (e: MouseEvent) => { const ps = document.querySelectorAll('.hover-popover'); const p = ps[ps.length - 1]; if (!p || !link?.isConnected) return false; const a = link.getBoundingClientRect(), b = p.getBoundingClientRect(); return e.clientX >= Math.min(a.left, b.left) && e.clientX <= Math.max(a.right, b.right) && e.clientY >= Math.min(a.top, b.top) && e.clientY <= Math.max(a.bottom, b.bottom); };
     // a click inside turns a preview into an editor; only a preview a key was pressed in counts as being typed in
-    const typed = new WeakSet();
-    this.registerDomEvent(document, 'keydown', e => { const p = e.target?.closest?.('.hover-popover'); if (p) typed.add(p); }, { capture: true });
-    const typing = pop => !!pop.hoverEl && typed.has(pop.hoverEl);
-    const roots = () => { const out = []; this.app.workspace.iterateAllLeaves(l => { for (const o of [l, l.view, l.view?.previewMode, l.view?.editMode]) { const h = o?.hoverPopover; if (h && !out.includes(h)) out.push(h); } }); return out; };
-    const close = () => { timer = 0; for (const h of roots()) if (typeof h.hide === 'function' && h.hoverEl?.isConnected && !typing(h)) h.hide(); };
-    const onMove = e => {
-      const l = e.target?.closest?.('.internal-link'); if (l && !l.closest('.hover-popover')) link = l;
+    const typed = new WeakSet<Element>();
+    this.registerDomEvent(document, 'keydown', e => { const p = (e.target as Element | null)?.closest?.('.hover-popover'); if (p) typed.add(p); }, { capture: true });
+    const typing = (pop: HoverPopover) => !!pop.hoverEl && typed.has(pop.hoverEl);
+    // where an open preview is held (all public): the leaf, the view, Reading view, and the view's current mode
+    const roots = () => { const out: HoverPopover[] = []; this.app.workspace.iterateAllLeaves(l => { const v = l.view as Partial<Pick<MarkdownView, 'previewMode' | 'currentMode'>> | undefined; for (const o of [l, l.view, v?.previewMode, v?.currentMode] as (Partial<HoverParent> | null | undefined)[]) { const h = o?.hoverPopover; if (h && !out.includes(h)) out.push(h); } }); return out; };
+    const close = () => { timer = 0; for (const h of roots()) if (h.hoverEl?.isConnected && !typing(h)) undocumented('U16', h).hide?.(); };
+    const onMove = (e: MouseEvent) => {
+      const l = (e.target as Element | null)?.closest?.('.internal-link'); if (l && !l.closest('.hover-popover')) link = l;
       if (over(e.target) || between(e)) { if (timer) { window.clearTimeout(timer); timer = 0; } return; }
       if (!timer && document.querySelector('.hover-popover')) timer = window.setTimeout(close, PREVIEW_CLOSE_MS);
     };
@@ -392,20 +433,20 @@ export default class ProjectNotebook extends Plugin {
   }
   trackLeaves() {
     if (this.refreshing) return;
-    let changed = false; const restored = [];
+    let changed = false; const restored: string[] = [];
     const back = this.settings.restoreOnBack && (this.settings.restoreMode === 'pageJustLeft' || Date.now() - this.backAt < 1500);
     const fwd = this.settings.restoreOnBack && Date.now() - this.fwdAt < 1500;
     this.app.workspace.iterateRootLeaves(leaf => {
-      const id = this.leafId(leaf), file = leaf.view?.file?.path || null, prev = this.leafFile.get(id);
+      const id = this.leafId(leaf), file = (leaf.view as MaybeFileView | undefined)?.file?.path || null, prev = this.leafFile.get(id);
       if (file === prev) return;
       changed = true; this.leafFile.set(id, file);
       const hist = this.history.get(id) || []; this.history.set(id, hist);
       const fw = this.fwd.get(id) || []; this.fwd.set(id, fw);
-      let leaving = null;
-      if (prev) { const states = {}; for (const [k, v] of this.drill) if (k.startsWith(`${id}|${prev}|`)) { states[k] = v; this.drill.delete(k); } leaving = { path: prev, states }; for (const k of [...this.showDone.keys()]) if (k.startsWith(`${id}|${prev}|`)) this.showDone.delete(k); }
+      let leaving: Leaving | null = null;
+      if (prev) { const states: Record<string, string[]> = {}; for (const [k, v] of this.drill) if (k.startsWith(`${id}|${prev}|`)) { states[k] = v; this.drill.delete(k); } leaving = { path: prev, states }; for (const k of [...this.showDone.keys()]) if (k.startsWith(`${id}|${prev}|`)) this.showDone.delete(k); }
       let done = false;
-      if (fwd && file) for (let i = fw.length - 1; i >= 0; i--) if (fw[i].path === file) { for (const [k, v] of Object.entries(fw[i].states)) this.drill.set(k, v); fw.splice(i); if (leaving) { hist.push(leaving); if (hist.length > 30) hist.shift(); } restored.push(`${id}|${file}|`); done = true; break; }
-      if (!done && back && file) { const from = this.settings.restoreMode === 'pageJustLeft' ? Math.max(0, hist.length - 1) : 0; for (let i = hist.length - 1; i >= from; i--) if (hist[i].path === file) { for (const [k, v] of Object.entries(hist[i].states)) this.drill.set(k, v); const later = hist.splice(i).slice(1); fw.push(...(leaving ? [leaving] : []), ...later.reverse()); if (fw.length > 30) fw.splice(0, fw.length - 30); restored.push(`${id}|${file}|`); done = true; break; } }
+      if (fwd && file) for (let i = fw.length - 1; i >= 0; i--) if (fw[i]!.path === file) { for (const [k, v] of Object.entries(fw[i]!.states)) this.drill.set(k, v); fw.splice(i); if (leaving) { hist.push(leaving); if (hist.length > 30) hist.shift(); } restored.push(`${id}|${file}|`); done = true; break; }
+      if (!done && back && file) { const from = this.settings.restoreMode === 'pageJustLeft' ? Math.max(0, hist.length - 1) : 0; for (let i = hist.length - 1; i >= from; i--) if (hist[i]!.path === file) { for (const [k, v] of Object.entries(hist[i]!.states)) this.drill.set(k, v); const later = hist.splice(i).slice(1); fw.push(...(leaving ? [leaving] : []), ...later.reverse()); if (fw.length > 30) fw.splice(0, fw.length - 30); restored.push(`${id}|${file}|`); done = true; break; } }
       if (!done) { if (leaving) { hist.push(leaving); if (hist.length > 30) hist.shift(); } if (!fwd) fw.length = 0; }
     });
     if (changed) { this.backAt = 0; this.fwdAt = 0; }
@@ -413,18 +454,18 @@ export default class ProjectNotebook extends Plugin {
   }
 
   // ---------- Reading view: the heading that repeats the title hidden; "+ Add progress note" under Log ----------
-  postProcess(el, ctx) {
-    const id = ctx.sourcePath.split('/').pop().replace(/\.md$/, ''), t = this.fm(id)?.title;
-    if (t != null) for (const h of el.querySelectorAll('h1')) if (h.textContent.trim() === String(t).trim()) h.addClass('pn-title-h1');
+  postProcess(el: HTMLElement, ctx: MarkdownPostProcessorContext) {
+    const id = ctx.sourcePath.split('/').pop()!.replace(/\.md$/, ''), t = this.fm(id)?.title;
+    if (t != null) for (const h of el.querySelectorAll('h1')) if (h.textContent!.trim() === String(t).trim()) h.addClass('pn-title-h1');
     if (!this.isTask(id)) return;
-    const lh = [...el.querySelectorAll('h2')].find(h => h.textContent.trim() === 'Log');
+    const lh = [...el.querySelectorAll('h2')].find(h => h.textContent!.trim() === 'Log');
     if (lh && !el.querySelector('.pn-addlog')) { const b = createEl('button', { cls: 'pn-addlog', text: '+ Add progress note' }); b.onclick = e => { e.preventDefault(); new LogModal(this, id).open(); }; lh.insertAdjacentElement('afterend', b); }
   }
   // a link picked in Obsidian's own [[ list by an ALIAS gets the title as its words (setting)
   aliasPickListener() {
     return EditorView.updateListener.of(u => {
       if (!u.docChanged || this.settings.aliasPickObsidian) return;
-      const fixes = [];
+      const fixes: { from: number; to: number; insert: string }[] = [];
       for (const tr of u.transactions) {
         if (!(tr.annotation(Transaction.userEvent) || '').startsWith('input.autocomplete')) continue;
         tr.changes.iterChanges((fa, ta, fb, tb, ins) => {
@@ -432,8 +473,8 @@ export default class ProjectNotebook extends Plugin {
           const line = u.state.doc.lineAt(Math.min(fb, u.state.doc.length));
           for (const m of line.text.matchAll(/\[\[([^\]|#\n]+)(#[^\]|\n]*)?\|([^\]\n]+)\]\]/g)) {
             const s0 = line.from + m.index, e0 = s0 + m[0].length; if (e0 < fb || s0 > tb) continue;
-            const id = m[1].split('/').pop(), fm = this.fm(id); if (!fm || fm.title == null) continue;
-            const title = String(fm.title), words = m[3], al = arr(fm.aliases).map(String);
+            const id = m[1]!.split('/').pop()!, fm = this.fm(id); if (!fm || fm.title == null) continue;
+            const title = String(fm.title), words = m[3]!, al = arr(fm.aliases).map(String);
             if (words === title || !al.includes(words) || title.includes(']]')) continue;
             const ws = s0 + m[0].lastIndexOf('|' + words + ']]') + 1; fixes.push({ from: ws, to: ws + words.length, insert: title });
           }
@@ -446,14 +487,14 @@ export default class ProjectNotebook extends Plugin {
   // ---------- the Navigator's state, Home at start ----------
   async openHomeAtStart() {
     const h = this.fileOf(this.page('home')); if (!h) return;
-    let shown = null; this.app.workspace.iterateRootLeaves(l => { if (!shown && l.view?.file === h) shown = l; });
+    let shown = null as WorkspaceLeaf | null; this.app.workspace.iterateRootLeaves(l => { if (!shown && (l.view as MaybeFileView | undefined)?.file === h) shown = l; });
     if (shown) { this.app.workspace.setActiveLeaf(shown, { focus: true }); return; }
     const cur = this.app.workspace.getMostRecentLeaf();
-    await (cur && !cur.view?.file ? cur : this.app.workspace.getLeaf('tab')).openFile(h);
+    await (cur && !(cur.view as MaybeFileView | undefined)?.file ? cur : this.app.workspace.getLeaf('tab')).openFile(h);
   }
   async ensurePanel(reveal = false) {
     let leaf = this.app.workspace.getLeavesOfType(PANEL)[0];
-    if (!leaf) { leaf = this.app.workspace.getLeftLeaf(false); await leaf.setViewState({ type: PANEL, active: false }); reveal = true; }
+    if (!leaf) { leaf = this.app.workspace.getLeftLeaf(false)!; await leaf.setViewState({ type: PANEL, active: false }); reveal = true; }
     if (reveal) await this.app.workspace.revealLeaf(leaf);
     return leaf;
   }
@@ -461,41 +502,41 @@ export default class ProjectNotebook extends Plugin {
   async loadPanelState() {
     const ad = this.app.vault.adapter;
     try { this.pins = JSON.parse(await ad.read(`${STATE_DIR}/pins.json`)); } catch { this.pins = []; }
-    try { this.expanded = new Map(JSON.parse(await ad.read(`${STATE_DIR}/panel-${this.device}.json`)).open.map(k => [k, true])); } catch { this.expanded = new Map(); }
+    try { this.expanded = new Map(JSON.parse(await ad.read(`${STATE_DIR}/panel-${this.device}.json`)).open.map((k: string) => [k, true])); } catch { this.expanded = new Map(); }
     this.renderPanels();
   }
   savePins() { return this.writeState('pins.json', this.pins); }
   saveExpanded() { clearTimeout(this._expT); this._expT = setTimeout(() => this.writeState(`panel-${this.device}.json`, { open: [...this.expanded].filter(([k, v]) => v && !this.autoOpen.has(k)).map(([k]) => k) }), 400); }
-  async togglePin(id) { const on = this.pins.includes(id); this.pins = on ? this.pins.filter(p => p !== id) : [...this.pins, id]; await this.savePins(); this.renderPanels(); }
+  async togglePin(id: string) { const on = this.pins.includes(id); this.pins = on ? this.pins.filter(p => p !== id) : [...this.pins, id]; await this.savePins(); this.renderPanels(); }
   saveNav() { clearTimeout(this._navT); this._navT = setTimeout(() => this.writeState(`nav-${this.device}.json`, this.nav), 500); }
-  typeLabelOf(id) { const n = this.nameOf(id); return n === 'Task' && this.parentOf(id) ? 'subtask' : TYPE_LABEL[n] || ''; }
+  typeLabelOf(id: string) { const n = this.nameOf(id); return n === 'Task' && this.parentOf(id) ? 'subtask' : TYPE_LABEL[n as string] || ''; }
   // what is one up from a note: a subtask's parent task; a task's projects and areas; a project's areas; a
   // meeting's or a knowledge item's projects and areas. Areas and people are at the top
-  upsOf(id) {
+  upsOf(id: string): string[] {
     const n = this.nameOf(id);
     if (n === 'Task') { const p = this.parentOf(id); return p ? [p] : this.containersOf(id); }
     if (n === 'Project') return this.areasOf(id).filter(a => this.exists(a));
-    if (n === 'Meeting' || KNOWLEDGE.includes(n)) return this.ownParentsOf(id);
+    if (n === 'Meeting' || (KNOWLEDGE as readonly unknown[]).includes(n)) return this.ownParentsOf(id);
     return [];
   }
   // several parents: the one you came through; else the one you last came through (per item, per device); else none
-  pickUp(id, via) {
-    const ups = this.upsOf(id); if (ups.length === 1) return ups[0];
+  pickUp(id: string, via?: string | null): string | null {
+    const ups = this.upsOf(id); if (ups.length === 1) return ups[0]!;
     if (via && ups.includes(via)) return via;
     const c = this.nav.came[id]; return c && ups.includes(c) ? c : null;
   }
   // Current: one up from the note, itself when it is at the top or its parent is not known
-  upOf(id, via) { return this.pickUp(id, via) || id; }
+  upOf(id: string, via?: string | null) { return this.pickUp(id, via) || id; }
   // the hierarchy a note is in, for Recent: its smallest container (the project; the area for routine work)
-  hierOf(id) {
+  hierOf(id: string): string {
     const n = this.nameOf(id);
-    if (n === 'Task') { const a = this.ancestors(id), top = a.length ? a[a.length - 1] : id; return this.pickUp(top) || top; }
-    if (n === 'Meeting' || KNOWLEDGE.includes(n)) return this.pickUp(id) || id;
+    if (n === 'Task') { const a = this.ancestors(id), top = a.length ? a[a.length - 1]! : id; return this.pickUp(top) || top; }
+    if (n === 'Meeting' || (KNOWLEDGE as readonly unknown[]).includes(n)) return this.pickUp(id) || id;
     return id;
   }
   // a note of ours was opened: Current moves one up from it, the note left goes to Recent when it was in another
   // hierarchy. Opening a view (or any other note) changes nothing
-  onOpenNav(f) {
+  onOpenNav(f: TFile | null) {
     const id = f?.basename; if (!id || !this.nameOf(id)) return;
     const nav = this.nav, prev = nav.last && this.exists(nav.last) && this.nameOf(nav.last) ? nav.last : null;
     if (prev === id) return;
@@ -513,3 +554,4 @@ export default class ProjectNotebook extends Plugin {
   }
 }
 Object.assign(ProjectNotebook.prototype, TaskModel, ObjectModel);
+export default ProjectNotebook;

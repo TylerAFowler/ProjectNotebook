@@ -31,7 +31,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/80-plugin.ts
 var plugin_exports = {};
 __export(plugin_exports, {
-  default: () => ProjectNotebook
+  default: () => plugin_default
 });
 module.exports = __toCommonJS(plugin_exports);
 var import_obsidian9 = require("obsidian");
@@ -41,6 +41,7 @@ var import_view2 = require("@codemirror/view");
 // src/00-head.ts
 var import_obsidian = require("obsidian");
 var moment = import_obsidian.moment;
+var undocumented = (row, o) => o;
 var SCHEMA_VERSION = 1;
 var DEFAULTS = {
   you: "",
@@ -1463,7 +1464,7 @@ function drawTable(P, el, cols, rows, part) {
     if (r.cls) tr.addClass(r.cls);
     for (const c of r.cells) {
       const td = tr.createEl("td");
-      if (c && typeof c === "object" && c.btn) btn(td, c.btn, c.fn, "pn-tbtn");
+      if (c && typeof c === "object" && "btn" in c && c.btn) btn(td, c.btn, c.fn, "pn-tbtn");
       else if (c && typeof c === "object") linkTo(P, td, c.id, c.text);
       else td.setText(c ?? "");
     }
@@ -3638,7 +3639,7 @@ function renderRow(P, it, el) {
   }
   const fm = P.fm(it.id);
   const tl = el.createDiv({ cls: "pn-jb-title" });
-  (0, import_obsidian5.renderMatches)(tl, P.titleOf(it.id), it.matches);
+  (0, import_obsidian5.renderMatches)(tl, P.titleOf(it.id), it.matches ?? null);
   if (fm.done === true) tl.createSpan({ cls: "pn-jb-done", text: " \u2713 done" });
   if (it.arch) tl.createSpan({ cls: "pn-jb-done", text: " (archived)" });
   el.createDiv({ cls: "pn-jb-sub", text: [TYPE_LABEL[P.nameOf(it.id)], it.proj && it.proj !== it.id ? P.titleOf(it.proj) : null, it.recent ? "recent" : null].filter(Boolean).join(" \xB7 ") });
@@ -3767,7 +3768,7 @@ var ActionPalette = class extends import_obsidian5.SuggestModal {
   }
   getSuggestions(q) {
     if (!q.trim()) return [...this.page, ...this.cmds];
-    const fz = (0, import_obsidian5.prepareFuzzySearch)(q.trim()), hit = (list) => list.map((a) => ({ a, r: fz(a.title) })).filter((x) => x.r).sort((x, y) => y.r.score - x.r.score).map((x) => ({ ...x.a, matches: x.r.matches }));
+    const fz = (0, import_obsidian5.prepareFuzzySearch)(q.trim()), hit = (list) => list.map((a) => ({ a, r: fz(a.title) })).filter((x) => !!x.r).sort((x, y) => y.r.score - x.r.score).map((x) => ({ ...x.a, matches: x.r.matches }));
     return [...hit(this.page), ...hit(this.cmds)];
   }
   renderSuggestion(a, el) {
@@ -3826,7 +3827,7 @@ var Settings = class extends import_obsidian5.PluginSettingTab {
       P.bump();
       this.display();
     }));
-    for (const r of Object.keys(HANGING).map((id) => P.rules.byId(id)).filter(Boolean)) {
+    for (const r of Object.keys(HANGING).map((id) => P.rules.byId(id)).filter((r2) => !!r2)) {
       const s = new import_obsidian5.Setting(c).setName(HANGING_LABEL[r.id]).setClass("pn-setting-sub");
       exRow(s, r);
       muteToggle(s, r);
@@ -4421,7 +4422,9 @@ var ObjectModel = {
     return a.filter((x, j) => a.indexOf(x) === j);
   },
   // inside a transaction: the title, aliases, the `# heading` while it still matches, and link words everywhere
-  retitleIn(tx, id, t, old = this.titleOf(id), titleDone = false) {
+  // (the default for `old` is set in the body: TypeScript cannot type `this` in a mixed-in method's default parameter)
+  retitleIn(tx, id, t, old, titleDone = false) {
+    if (old === void 0) old = this.titleOf(id);
     t = String(t ?? "").replace(/\s+/g, " ").trim();
     if (!t || t === old) return false;
     if (!titleDone) tx.set(id, "title", t);
@@ -4625,7 +4628,7 @@ var ObjectModel = {
     const name = this.nameOf(id), tx = new Tx(this, `Edit ${TYPE_LABEL[name]}: ${this.titleOf(id)}`, { ask: true });
     if (v.title !== start.title) this.retitleIn(tx, id, v.title);
     const lists = this.linkFields(name);
-    for (const k of Object.keys(v)) if (k !== "title" && !lists.some(([, l]) => l === k) && v[k] !== start[k]) tx.set(id, k, v[k] === "" ? void 0 : v[k]);
+    for (const k of Object.keys(v)) if (k !== "title" && !lists.some(([, l]) => l === k) && v[k] !== start[k]) tx.setProp(id, k, v[k] === "" ? void 0 : v[k]);
     for (const [rel, l] of lists) {
       if (!(l in v)) continue;
       if (rel === "Attendance") this.diffLinks(tx, rel, id, start[l].map((r2) => r2.id), this.peopleIn(tx, v[l]), { status: "invited" });
@@ -5459,7 +5462,9 @@ ${v.needed ? v.needed.trim() + "\n" : ""}
     const r = await this.runOrShow(tx);
     if (r?.ok) new import_obsidian7.Notice(newParent ? `Moved under ${this.titleOf(newParent)}` : `${this.titleOf(id)} is now a top-level task${oldHomes.length ? ` in ${oldHomes.map((h) => this.titleOf(h)).join(", ")}` : ""}`);
   },
-  pickParent(id, showDone = this.isDone(id)) {
+  // (the default is set in the body: TypeScript cannot type `this` in a mixed-in method's default parameter)
+  pickParent(id, showDone) {
+    if (showDone === void 0) showDone = this.isDone(id);
     const banned = /* @__PURE__ */ new Set([id, ...this.descendants(id)]);
     const items = [{ label: "(top level: no parent)", id: null }, ...this.tasks().filter((t) => !banned.has(t) && !this.archived(t) && (showDone || !this.isDone(t))).map((t) => ({ label: this.titleOf(t) + (this.isDone(t) ? " \u2713" : ""), sub: this.containersOf(t).map((h) => this.titleOf(h)).join(", ") || "no project or area", id: t }))];
     if (!showDone) items.push({ label: "Show finished tasks too", sub: "Finished tasks are hidden here", showDone: true });
@@ -6055,6 +6060,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
   openId(id, newTab = false) {
     const f = this.fileOf(id);
     if (f) return this.app.workspace.getLeaf(newTab ? "tab" : false).openFile(f);
+    return void 0;
   }
   openEdit(id) {
     const n = this.nameOf(id);
@@ -6114,7 +6120,8 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     if (key) return name === "Project" && key === "projects" || name === "Meeting" && key === "meetings" || KNOWLEDGE.includes(name) && key === "knowledge" ? { fromAll: true } : {};
     if (!n) return {};
     if (name === "Task") return this.contextOf(id);
-    const homes = n === "Project" || n === "Area" ? [id] : n === "Task" || n === "Meeting" ? this.upsOf(n === "Task" ? this.ancestors(id).slice(-1)[0] || id : id).filter((h) => !this.isTask(h)) : [];
+    const it = id;
+    const homes = n === "Project" || n === "Area" ? [it] : n === "Task" || n === "Meeting" ? this.upsOf(n === "Task" ? this.ancestors(it).slice(-1)[0] || it : it).filter((h) => !this.isTask(h)) : [];
     if (name === "Project") return { areas: homes.filter((h) => this.nameOf(h) === "Area") };
     if (name === "Meeting" || KNOWLEDGE.includes(name)) return { homes };
     return {};
@@ -6446,7 +6453,7 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
       return { ok: false };
     }
     const tx = new Tx(this, `Restore ${this.trashTitle(id) || id}`, { raw: true });
-    tx.createAt(origPath, null, "");
+    tx.createAt(origPath, {}, "");
     const c = tx.changes.get(id);
     const text = await ad.read(best);
     const fp = fmPart(text);
@@ -6537,7 +6544,7 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
         console.error(e);
       }
     }
-    if (typeof this.app.workspace.updateTitle === "function") this.app.workspace.updateTitle();
+    undocumented("U1", this.app.workspace).updateTitle?.();
     this.app.workspace.iterateAllLeaves((l) => {
       const v = l.view;
       if (v instanceof import_obsidian9.MarkdownView && v.getMode() === "preview" && v.file !== f) v.previewMode.rerender(true);
@@ -6596,7 +6603,8 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
     const roots = () => {
       const out = [];
       this.app.workspace.iterateAllLeaves((l) => {
-        for (const o of [l, l.view, l.view?.previewMode, l.view?.editMode]) {
+        const v = l.view;
+        for (const o of [l, l.view, v?.previewMode, v?.currentMode]) {
           const h = o?.hoverPopover;
           if (h && !out.includes(h)) out.push(h);
         }
@@ -6605,7 +6613,7 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
     };
     const close = () => {
       timer = 0;
-      for (const h of roots()) if (typeof h.hide === "function" && h.hoverEl?.isConnected && !typing(h)) h.hide();
+      for (const h of roots()) if (h.hoverEl?.isConnected && !typing(h)) undocumented("U16", h).hide?.();
     };
     const onMove = (e) => {
       const l = e.target?.closest?.(".internal-link");
@@ -6862,3 +6870,4 @@ ${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { p
   }
 };
 Object.assign(ProjectNotebook.prototype, TaskModel, ObjectModel);
+var plugin_default = ProjectNotebook;

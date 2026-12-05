@@ -1,4 +1,3 @@
-// @ts-nocheck (not typed yet: TypeScript conversion steps 2-3 remove this line as each part is typed)
 // =====================================================================================================
 // Steps 6 to 9 for everything but tasks: titles, projects, areas, meetings, people, containers and the archive,
 // knowledge, related work. Each action is one transaction; questions are asked before it runs and gathered (merged by
@@ -6,12 +5,22 @@
 // =====================================================================================================
 import { Notice, TFile } from 'obsidian';
 import { arr, norm, HANGING, KNOWLEDGE, TYPE_LABEL, today, esc, plural } from './00-head';
+import type { Fm } from './00-head';
 import { Tx, TxRunner } from './20-tx';
 import { ask, ArchiveDialog, PickModal, MultiPickModal } from './70-forms';
+import type { FormV, PersonRef } from './70-forms';
+import type ProjectNotebook from './80-plugin';
+import type { RelDef } from './00-head';
+import type { Rules } from './30-rules';
+import type { ObjectName, Props, RelName } from './schema-types';
+
+// the form fields that hold links, per relationship (linkFields)
+type Expectation = Rules['expectationsList'][number]; // the HANGING rules are expectations
+type LinkKey = 'areas' | 'relatedAreas' | 'people' | 'homes' | 'related' | 'attendees';
 
 export const PERSON_BODY = '```pn-view\n```\n\n## Notes\n';
 // what a new note's body holds below `# Title`: typed sections as headings, the drawn part as one pn-view block
-export function bodyFor(name, about) {
+export function bodyFor(name: string, about: string | undefined) {
   const intro = about ? about.trim() + '\n' : '';
   switch (name) {
     case 'Project': return `## What it is\n${intro}\n\`\`\`pn-view\n\`\`\`\n`;
@@ -28,29 +37,31 @@ export function bodyFor(name, about) {
 
 export const ObjectModel = {
   // ---------- titles (one function for every way a title changes) ----------
-  aliasesAfter(al, old, t) { const a = arr(al).map(String); const i = a.indexOf(old); if (i >= 0) a[i] = t; else if (!a.includes(t)) a.push(t); return a.filter((x, j) => a.indexOf(x) === j); },
+  aliasesAfter(al: unknown, old: string, t: string) { const a = arr(al).map(String); const i = a.indexOf(old); if (i >= 0) a[i] = t; else if (!a.includes(t)) a.push(t); return a.filter((x, j) => a.indexOf(x) === j); },
   // inside a transaction: the title, aliases, the `# heading` while it still matches, and link words everywhere
-  retitleIn(tx, id, t, old = this.titleOf(id), titleDone = false) {
+  // (the default for `old` is set in the body: TypeScript cannot type `this` in a mixed-in method's default parameter)
+  retitleIn(tx: Tx, id: string, t: string, old?: string, titleDone = false) {
+    if (old === undefined) old = this.titleOf(id);
     t = String(t ?? '').replace(/\s+/g, ' ').trim(); if (!t || t === old) return false;
     if (!titleDone) tx.set(id, 'title', t);
     tx.fmFn(id, m => { m.aliases = this.aliasesAfter(m.aliases, old, t); });
-    tx.body(id, b => b.replace(/^# (.*)$/m, (all, h) => h.trim() === old ? `# ${t}` : all));
+    tx.body(id, b => b.replace(/^# (.*)$/m, (all: string, h: string) => h.trim() === old ? `# ${t}` : all));
     const c = tx.changes.get(id); if (c) c.newTitle = t;
     const f = this.fileOf(id); if (!f) return true;
     const re = new RegExp(`\\[\\[${esc(id)}(#[^|\\]]*)?${old.includes(']]') ? '(?:\\|' + esc(old) + ')?' : '\\|' + esc(old)}\\]\\]`, 'g');
-    const rep = (all, sub) => t.includes(']]') ? `[[${id}${sub || ''}]]` : `[[${id}${sub || ''}|${t}]]`;
+    const rep = (all: string, sub: string | undefined) => t.includes(']]') ? `[[${id}${sub || ''}]]` : `[[${id}${sub || ''}|${t}]]`;
     for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) {
       if (!targets[f.path] || src === f.path) continue;
       const sf = this.app.vault.getAbstractFileByPath(src); if (!(sf instanceof TFile)) continue;
-      const fm = this.app.metadataCache.getFileCache(sf)?.frontmatter || {}, hit = v => typeof v === 'string' && v.search(re) >= 0;
-      if (Object.values(fm).some(v => hit(v) || (Array.isArray(v) && v.some(hit)))) tx.maintain(sf.basename).fmFn(sf.basename, m => { for (const k of Object.keys(m)) { const v = m[k]; if (typeof v === 'string') m[k] = v.replace(re, rep); else if (Array.isArray(v)) m[k] = v.map(x => typeof x === 'string' ? x.replace(re, rep) : x); } });
+      const fm: Fm = this.app.metadataCache.getFileCache(sf)?.frontmatter || {}, hit = (v: unknown) => typeof v === 'string' && v.search(re) >= 0;
+      if (Object.values(fm).some(v => hit(v) || (Array.isArray(v) && v.some(hit)))) tx.maintain(sf.basename).fmFn(sf.basename, m => { for (const k of Object.keys(m)) { const v = m[k]; if (typeof v === 'string') m[k] = v.replace(re, rep); else if (Array.isArray(v)) m[k] = (v as unknown[]).map(x => typeof x === 'string' ? x.replace(re, rep) : x); } });
       const links = this.app.metadataCache.getFileCache(sf)?.links || [];
       if (links.some(l => l.original.search(re) >= 0 || (l.original.includes(id) && re.test(l.original)))) tx.maintain(sf.basename).body(sf.basename, b => b.replace(re, rep));
       re.lastIndex = 0;
     }
     return true;
   },
-  async changeTitle(id, t) {
+  async changeTitle(id: string, t: string): Promise<boolean> {
     if (this.isViewPage(id)) { new Notice(`Not changed: ${this.titleOf(id)} is a view, its title is fixed.`); return false; }
     const old = this.titleOf(id); t = String(t ?? '').replace(/\s+/g, ' ').trim();
     if (!t || t === old) return false;
@@ -62,51 +73,51 @@ export const ObjectModel = {
     return true;
   },
   // a title changed outside our forms (Obsidian's File properties pane, another device): the rest follows
-  async afterOutsideTitle(id, old, t) {
+  async afterOutsideTitle(id: string, old: string, t: string) {
     const tx = new Tx(this, `Title: ${old} → ${t}`, { raw: true });
     this.retitleIn(tx, id, t, old, true);
     await this.runOrShow(tx);
     await this.refreshViews(id, t);
   },
-  titleGroups() {
+  titleGroups(): Map<string, string[]> {
     return this.store.memo('titleGroups', '', () => {
-      const r = this.rules.byId('E-unique-title'), names = new Set(r?.def.objects || []), m = new Map();
-      for (const [id] of this.store.files) { const n = this.store.nameOf(id); if (!names.has(n) || this.archived(id)) continue; const k = `${n}|${norm(this.store.fm(id)?.title)}`; if (!m.has(k)) m.set(k, []); m.get(k).push(id); }
+      const r = this.rules.byId('E-unique-title'), names = new Set(r?.def.objects || []), m = new Map<string, string[]>();
+      for (const [id] of this.store.files) { const n = this.store.nameOf(id); if (!names.has(n as string) || this.archived(id)) continue; const k = `${n}|${norm(this.store.fm(id)?.title)}`; if (!m.has(k)) m.set(k, []); m.get(k)!.push(id); }
       return m;
     });
   },
   // ---------- lists of objects ----------
-  ofName(name, includeArchived = false) { return this.store.memo('of', name + '|' + includeArchived, () => this.store.ofName(name).filter(id => includeArchived || !this.archived(id))).slice(); },
-  byTitle(ids) { return [...ids].sort((a, b) => this.titleOf(a).localeCompare(this.titleOf(b), undefined, { sensitivity: 'base' })); },
-  containers(names, includeArchived = false) { return this.byTitle(names.flatMap(n => this.ofName(n, includeArchived))); },
+  ofName(name: string, includeArchived = false): string[] { return this.store.memo('of', name + '|' + includeArchived, () => this.store.ofName(name).filter(id => includeArchived || !this.archived(id))).slice(); },
+  byTitle(ids: Iterable<string>) { return [...ids].sort((a, b) => this.titleOf(a).localeCompare(this.titleOf(b), undefined, { sensitivity: 'base' })); },
+  containers(names: string[], includeArchived = false) { return this.byTitle(names.flatMap(n => this.ofName(n, includeArchived))); },
   // You first; archived people (archived replaces inactive) only when asked
-  people(includeArchived = false) { const y = this.you(); return [...(y ? [y] : []), ...this.byTitle(this.ofName('Person', includeArchived).filter(p => p !== y))]; },
-  isWorkProject(id) { return this.store.fm(id)?.scope !== 'personal'; },
-  areasOf(project) { return this.store.targets('ProjectInArea', project); },
-  relatedAreasOf(project) { return this.store.targets('ProjectRelatedTo', project); },
-  projectsIn(area, includeArchived = false) { return this.byTitle(this.store.sources('ProjectInArea', area).filter(p => includeArchived || !this.archived(p))); },
-  relatedProjectsIn(area) { return this.byTitle(this.store.sources('ProjectRelatedTo', area)); },
-  meetingsOf(host) { return this.store.memo('meetingsOf', host, () => this.store.sources('MeetingIn', host).sort((a, b) => String(this.store.fm(b)?.date || '').localeCompare(String(this.store.fm(a)?.date || '')))).slice(); },
+  people(includeArchived = false): string[] { const y = this.you(); return [...(y ? [y] : []), ...this.byTitle(this.ofName('Person', includeArchived).filter(p => p !== y))]; },
+  isWorkProject(id: string) { return this.store.fm(id)?.scope !== 'personal'; },
+  areasOf(project: string) { return this.store.targets('ProjectInArea', project); },
+  relatedAreasOf(project: string) { return this.store.targets('ProjectRelatedTo', project); },
+  projectsIn(area: string, includeArchived = false) { return this.byTitle(this.store.sources('ProjectInArea', area).filter(p => includeArchived || !this.archived(p))); },
+  relatedProjectsIn(area: string) { return this.byTitle(this.store.sources('ProjectRelatedTo', area)); },
+  meetingsOf(host: string): string[] { return this.store.memo('meetingsOf', host, () => this.store.sources('MeetingIn', host).sort((a, b) => String(this.store.fm(b)?.date || '').localeCompare(String(this.store.fm(a)?.date || '')))).slice(); },
   // knowledge of a project or area: the items it is a parent of, and the items related to it (KnowledgeFor)
-  knowledgeOf(host) { return { items: this.byTitle(this.store.sources('KnowledgeIn', host)), related: this.byTitle(this.store.sources('KnowledgeFor', host)) }; },
+  knowledgeOf(host: string) { return { items: this.byTitle(this.store.sources('KnowledgeIn', host)), related: this.byTitle(this.store.sources('KnowledgeFor', host)) }; },
   knowledgeAll(includeArchived = false) { return this.byTitle(KNOWLEDGE.flatMap(n => this.ofName(n, includeArchived))); },
-  attendance(meeting) { return this.store.outEdges('Attendance', meeting).filter(e => this.store.exists(e.to)).map(e => ({ person: e.to, status: String(e.attrs?.status || 'invited'), via: e.via })); },
-  attended(meeting) { return this.attendance(meeting).filter(a => a.status !== 'absent').map(a => a.person); },
+  attendance(meeting: string) { return this.store.outEdges('Attendance', meeting).filter(e => this.store.exists(e.to)).map(e => ({ person: e.to!, status: String(e.attrs?.status || 'invited'), via: e.via })); },
+  attended(meeting: string) { return this.attendance(meeting).filter(a => a.status !== 'absent').map(a => a.person); },
   // Related People: owners and Notify-when-done people of its tasks and attendees of its meetings, not Involved
-  relatedPeople(project) {
-    const inv = new Set(this.store.targets('ProjectPerson', project)), out = new Set();
+  relatedPeople(project: string) {
+    const inv = new Set(this.store.targets('ProjectPerson', project)), out = new Set<string>();
     for (const t of this.tasks()) if (this.containersOf(t).includes(project)) { for (const p of this.ownersOf(t)) out.add(p); for (const p of this.notifyOf(t)) out.add(p); }
     for (const m of this.meetingsOf(project)) for (const p of this.attended(m)) out.add(p);
     return this.people(true).filter(p => out.has(p) && !inv.has(p));
   },
-  isMeetingLocked(m) { const d = this.store.fm(m)?.date; return !!d && String(d) > today(); },
+  isMeetingLocked(m: string) { const d = this.store.fm(m)?.date; return !!d && String(d) > today(); },
   // ---------- create (forms) ----------
   // v: { title, about, areas[], relatedAreas[], scope, date, time, homes[], related[], attendees[], people[], url, path }
   // opts.fromAll: made from the view listing every item of its type, so it starts as an exception to its "…-has-home"
   // expectation
-  async createObject(name, v, opts = {}) {
+  async createObject(name: ObjectName, v: FormV, opts: { ask?: boolean; fromAll?: boolean } = {}) {
     const tx = new Tx(this, `New ${TYPE_LABEL[name]}: ${v.title}`, { ask: !!opts.ask });
-    const props = {};
+    const props: Partial<Props> = {};
     if (name === 'Project') { props.scope = v.scope || 'work'; props.ordered = true; }
     if (name === 'Area') props.ordered = true;
     if (name === 'Meeting') { props.date = v.date; props.time = v.time; }
@@ -114,73 +125,74 @@ export const ObjectModel = {
     if (name === 'FilePath') props.path = v.path;
     if (name === 'Runbook' && v.frequency) props.frequency = v.frequency;
     const id = tx.create(name, v.title, props, bodyFor(name, v.about));
-    for (const [rel, list] of this.linkFields(name)) for (const x of (rel === 'ProjectPerson' || rel === 'Attendance' ? this.peopleIn(tx, v[list]) : v[list] || [])) tx.attach(rel, id, x, rel === 'Attendance' ? { status: 'invited' } : {});
-    const rule = opts.fromAll && Object.keys(HANGING).find(r => this.rules.byId(r)?.applies(tx.view(), id));
+    for (const [rel, list] of this.linkFields(name)) for (const x of (rel === 'ProjectPerson' || rel === 'Attendance' ? this.peopleIn(tx, v[list]) : v[list] || [])) tx.attach(rel, id, x as string, rel === 'Attendance' ? { status: 'invited' } : {});
+    const rule = opts.fromAll && Object.keys(HANGING).find(r => (this.rules.byId(r) as Expectation | undefined)?.applies(tx.view(), id));
     if (rule) tx.exceptions.push([rule, id]);
     const r = await this.run(tx); if (!r?.ok) return null;
     this.note('created', { id, name, title: v.title, fromAll: !!opts.fromAll });
     return id;
   },
   // which form list holds which relationship, per type
-  linkFields(name) {
+  linkFields(name: string | null): [RelName, LinkKey][] {
     if (name === 'Project') return [['ProjectInArea', 'areas'], ['ProjectRelatedTo', 'relatedAreas'], ['ProjectPerson', 'people']];
     if (name === 'Meeting') return [['MeetingIn', 'homes'], ['RelatedTo', 'related'], ['Attendance', 'attendees']];
-    if (KNOWLEDGE.includes(name)) return [['KnowledgeIn', 'homes'], ['KnowledgeFor', 'related']];
+    if (KNOWLEDGE.includes(name as typeof KNOWLEDGE[number])) return [['KnowledgeIn', 'homes'], ['KnowledgeFor', 'related']];
     return [];
   },
   // links from a form: detach what went, attach what came
-  diffLinks(tx, rel, id, was, now, attrs = {}) { for (const x of was.filter(x => !now.includes(x))) tx.detach(rel, id, x); for (const x of now.filter(x => !was.includes(x))) tx.attach(rel, id, x, attrs); },
+  diffLinks(tx: Tx, rel: RelName, id: string, was: string[], now: string[], attrs: Partial<Props> = {}) { for (const x of was.filter(x => !now.includes(x))) tx.detach(rel, id, x); for (const x of now.filter(x => !was.includes(x))) tx.attach(rel, id, x, attrs); },
   // ---------- projects ----------
-  async setNextAction(project, task) {
+  async setNextAction(project: string, task: string | null | undefined) {
     const tx = new Tx(this, task ? `Next action of ${this.titleOf(project)}: ${this.titleOf(task)}` : `Next action of ${this.titleOf(project)}: worked out`);
     if (task) tx.attach('NextAction', project, task); else tx.detach('NextAction', project);
     await this.runOrShow(tx);
   },
-  pickNextAction(project) {
+  pickNextAction(project: string) {
     const open = this.tasks().filter(t => this.containersOf(t).includes(project) && !this.isDone(t));
-    const items = [{ label: '(none: worked out from the order)', id: null }, ...this.sortList(open, true).map(t => ({ label: this.titleOf(t), sub: [this.parentOf(t) ? '↑ ' + this.titleOf(this.parentOf(t)) : '', this.store.fm(t)?.status || ''].filter(Boolean).join(' · '), id: t }))];
+    const items = [{ label: '(none: worked out from the order)', id: null }, ...this.sortList(open, true).map(t => ({ label: this.titleOf(t), sub: [this.parentOf(t) ? '↑ ' + this.titleOf(this.parentOf(t)!) : '', this.store.fm(t)?.status || ''].filter(Boolean).join(' · '), id: t }))];
     new PickModal(this, items, `Next action of ${this.titleOf(project)}`, it => this.setNextAction(project, it.id)).open();
   },
-  async writeLeftOff(project, text) {
+  async writeLeftOff(project: string, text: string) {
     const tx = new Tx(this, `Where I left off: ${this.titleOf(project)}`);
     tx.set(project, 'left_off', text.trim() || undefined); tx.set(project, 'left_off_on', text.trim() ? today() : undefined);
     await this.runOrShow(tx);
   },
-  async saveProjectEdit(id, v, start) {
+  async saveProjectEdit(id: string, v: FormV, start: FormV) {
     const tx = new Tx(this, `Edit project: ${this.titleOf(id)}`, { ask: true });
     if (v.title !== start.title) this.retitleIn(tx, id, v.title);
     if (v.scope !== start.scope) tx.set(id, 'scope', v.scope);
     if (v.started !== start.started) tx.set(id, 'started', v.started || undefined);
-    this.diffLinks(tx, 'ProjectInArea', id, start.areas, v.areas);
-    this.diffLinks(tx, 'ProjectRelatedTo', id, start.relatedAreas, v.relatedAreas);
-    this.diffLinks(tx, 'ProjectPerson', id, start.people.map(r => r.id), this.peopleIn(tx, v.people));
+    this.diffLinks(tx, 'ProjectInArea', id, start.areas!, v.areas!);
+    this.diffLinks(tx, 'ProjectRelatedTo', id, start.relatedAreas!, v.relatedAreas!);
+    this.diffLinks(tx, 'ProjectPerson', id, start.people!.map(r => r.id) as string[], this.peopleIn(tx, v.people));
     const r = await this.run(tx); return !!r?.ok;
   },
-  async saveSimpleEdit(id, v, start) {
-    const name = this.nameOf(id), tx = new Tx(this, `Edit ${TYPE_LABEL[name]}: ${this.titleOf(id)}`, { ask: true });
+  async saveSimpleEdit(id: string, v: FormV, start: FormV) {
+    const name = this.nameOf(id), tx = new Tx(this, `Edit ${TYPE_LABEL[name!]}: ${this.titleOf(id)}`, { ask: true });
     if (v.title !== start.title) this.retitleIn(tx, id, v.title);
     const lists = this.linkFields(name);
-    for (const k of Object.keys(v)) if (k !== 'title' && !lists.some(([, l]) => l === k) && v[k] !== start[k]) tx.set(id, k, v[k] === '' ? undefined : v[k]);
+    // the form's own fields are the properties of the same names
+    for (const k of Object.keys(v)) if (k !== 'title' && !lists.some(([, l]) => l === k) && v[k as keyof FormV] !== start[k as keyof FormV]) tx.setProp(id, k, v[k as keyof FormV] === '' ? undefined : v[k as keyof FormV]);
     for (const [rel, l] of lists) {
       if (!(l in v)) continue;
-      if (rel === 'Attendance') this.diffLinks(tx, rel, id, start[l].map(r => r.id), this.peopleIn(tx, v[l]), { status: 'invited' });
-      else this.diffLinks(tx, rel, id, start[l], v[l]);
+      if (rel === 'Attendance') this.diffLinks(tx, rel, id, (start[l] as PersonRef[]).map(r => r.id) as string[], this.peopleIn(tx, v[l]), { status: 'invited' });
+      else this.diffLinks(tx, rel, id, start[l] as string[], v[l] as string[]);
     }
     const r = await this.run(tx); return !!r?.ok;
   },
   // ---------- meetings ----------
   // person: an ID, or { name } for "+ New person" (made in the same action)
-  async setAttendance(meeting, person, status) {
+  async setAttendance(meeting: string, person: string | PersonRef, status: string) {
     const tx = new Tx(this, `${this.titleOf(meeting)}: ${typeof person === 'string' ? this.label(person) : person.name} ${status}`);
-    person = this.peopleIn(tx, [person])[0];
+    person = this.peopleIn(tx, [person])[0]!;
     if (status === 'remove') tx.detach('Attendance', meeting, person);
     else if (tx.linkNotes('Attendance', meeting, person).length) tx.setLinkAttr('Attendance', meeting, person, 'status', status);
     else tx.attach('Attendance', meeting, person, { status });
     await this.runOrShow(tx);
   },
-  async deleteMeeting(id) {
+  async deleteMeeting(id: string) {
     const items = this.store.sources('TaskFromMeeting', id), name = this.titleOf(id);
-    let choice = 'keep';
+    let choice: string | null = 'keep';
     if (items.length) { choice = await ask(this, `Delete ${name}?`, `It has ${plural(items.length, 'action item')}.`, [['keep', 'Keep them as tasks', { cta: true }], ['delete', 'Delete them too', { warning: true }], ['back', 'Back', { cancel: true }]]); if (!choice || choice === 'back') return; }
     const tx = new Tx(this, `Delete meeting: ${name}`);
     // kept action items with no projects of their own get the meeting's (they used them through the meeting)
@@ -192,7 +204,7 @@ export const ObjectModel = {
   // ---------- people ----------
   // Archive instead (default) · Delete anyway · Back. Delete anyway: links to them become their plain name
   // (the plugin writes the name, not `<deleted>`: a bare <word> breaks Live Preview), their link notes go with them.
-  async deletePerson(id) {
+  async deletePerson(id: string) {
     if (this.isYou(id)) { new Notice('Not done: You cannot be deleted.'); return; }
     const name = this.titleOf(id);
     const a = await ask(this, `Delete ${name}?`, 'Their tasks, meetings and projects keep their other links.', [['archive', 'Archive instead', { cta: true }], ['delete', 'Delete anyway', { warning: true }], ['back', 'Back', { cancel: true }]]);
@@ -202,10 +214,10 @@ export const ObjectModel = {
     const f = this.fileOf(id), re = new RegExp(`\\[\\[${esc(id)}(?:#[^|\\]]*)?(?:\\|[^\\]]*)?\\]\\]`, 'g');
     tx.detachAllLinkNotes(id, true);
     for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) {
-      if (!targets[f.path] || src === f.path) continue;
+      if (!targets[f!.path] || src === f!.path) continue;
       const sf = this.app.vault.getAbstractFileByPath(src); if (!(sf instanceof TFile)) continue;
       if (tx.changes.get(sf.basename)?.kind === 'trash') continue;
-      tx.maintain(sf.basename).fmFn(sf.basename, m => { for (const k of Object.keys(m)) { const v = m[k]; if (typeof v === 'string') m[k] = v.replace(re, name); else if (Array.isArray(v)) m[k] = v.map(x => typeof x === 'string' ? x.replace(re, name) : x); } });
+      tx.maintain(sf.basename).fmFn(sf.basename, m => { for (const k of Object.keys(m)) { const v = m[k]; if (typeof v === 'string') m[k] = v.replace(re, name); else if (Array.isArray(v)) m[k] = (v as unknown[]).map(x => typeof x === 'string' ? x.replace(re, name) : x); } });
       tx.maintain(sf.basename).body(sf.basename, b => b.replace(re, name));
     }
     tx.trash(id);
@@ -213,12 +225,12 @@ export const ObjectModel = {
     await this.refreshTrash(); this.choiceNotice(`Deleted ${name}.`, [['Undo', () => this.undoLast()]], 10000);
   },
   // ---------- containers and the archive (IContainer) ----------
-  canOwnMark(id) { return this.store.schema.relationships.ArchivedIn.from.types.includes(this.nameOf(id)) && !this.isYou(id); },
+  canOwnMark(id: string) { return this.store.schema.relationships.ArchivedIn.from.types.includes(this.nameOf(id)!) && !this.isYou(id); },
   // Archive and Restore: one tree dialog with tick boxes (ArchiveDialog, 70-forms.js); the boxes follow the rule
-  archive(id) { if (this.archived(id)) { new Notice(`${this.titleOf(id)} is already archived.`); return; } new ArchiveDialog(this, id, 'archive').open(); },
-  restore(id) { if (!this.archived(id)) { new Notice(`${this.titleOf(id)} is not archived.`); return; } new ArchiveDialog(this, id, 'restore').open(); },
+  archive(id: string) { if (this.archived(id)) { new Notice(`${this.titleOf(id)} is already archived.`); return; } new ArchiveDialog(this, id, 'archive').open(); },
+  restore(id: string) { if (!this.archived(id)) { new Notice(`${this.titleOf(id)} is not archived.`); return; } new ArchiveDialog(this, id, 'restore').open(); },
   // marks: ids to mark (archive) or unmark (restore), one action, one Undo
-  async applyArchive(kind, root, marks) {
+  async applyArchive(kind: 'archive' | 'restore', root: string, marks: string[]) {
     const tx = new Tx(this, `${kind === 'archive' ? 'Archive' : 'Restore'}: ${this.titleOf(root)}${marks.length > 1 ? ` (+${marks.length - 1})` : ''}`);
     for (const x of marks) { if (kind === 'archive') tx.attach('ArchivedIn', x, 'Archive'); else tx.detach('ArchivedIn', x); }
     const r = await this.runOrShow(tx);
@@ -228,12 +240,12 @@ export const ObjectModel = {
   // Move contents to… (IContainer): each part's link to this container is replaced by a link to the target when the
   // relationship takes it; its other parents stay; a part already in the target just loses this link. Related links
   // are not moved. Action items that use the meeting's projects follow their meeting.
-  moveContentsIn(tx, id, target) {
-    const tn = this.nameOf(target), moved = [];
-    for (const [rn, r] of Object.entries(this.store.schema.relationships)) {
-      if (r.kind !== 'Composition' || r.storage.form !== 'LinkNote' || !r.to.types.includes(this.nameOf(id))) continue;
+  moveContentsIn(tx: Tx, id: string, target: string) {
+    const tn = this.nameOf(target), moved: { rel: RelName; id: string }[] = [];
+    for (const [rn, r] of Object.entries(this.store.schema.relationships) as [RelName, RelDef][]) {
+      if (r.kind !== 'Composition' || r.storage.form !== 'LinkNote' || !r.to.types.includes(this.nameOf(id)!)) continue;
       for (const x of this.store.sources(rn, id)) {
-        if (!r.to.types.includes(tn)) continue;
+        if (!r.to.types.includes(tn!)) continue;
         tx.detach(rn, x, id);
         if (this.store.targets(rn, x).includes(target)) continue;
         if (rn === 'TaskIn') { this.attachHome(tx, x, target, moved.filter(m => m.rel === 'TaskIn').length); } else tx.attach(rn, x, target);
@@ -242,26 +254,26 @@ export const ObjectModel = {
     }
     return moved;
   },
-  async moveContentsTo(id, target) {
+  async moveContentsTo(id: string, target: string) {
     const tx = new Tx(this, `Move contents of ${this.titleOf(id)} to ${this.titleOf(target)}`);
     this.moveContentsIn(tx, id, target);
     const r = await this.runOrShow(tx); if (r?.ok) this.choiceNotice(`Moved the contents of ${this.titleOf(id)} to ${this.titleOf(target)}.`, [['Undo', () => this.undoLast()]], 8000);
     return !!r?.ok;
   },
-  pickContainerFor(id, title, then) {
-    new PickModal(this, this.containers(['Project', 'Area']).filter(c => c !== id).map(c => ({ label: this.titleOf(c), sub: TYPE_LABEL[this.nameOf(c)], id: c })), title, it => then(it.id)).open();
+  pickContainerFor(id: string, title: string, then: (target: string) => unknown) {
+    new PickModal(this, this.containers(['Project', 'Area']).filter(c => c !== id).map(c => ({ label: this.titleOf(c), sub: TYPE_LABEL[this.nameOf(c)!], id: c })), title, it => then(it.id!)).open();
   },
   // what "Delete everything" deletes: the container, and every part whose parents are all being deleted (repeated
   // down the tree); parts with another parent only lose the link ("Same only home rule for everything")
-  deleteSet(id) {
+  deleteSet(id: string) {
     const set = new Set([id]); let grew = true;
     while (grew) { grew = false; for (const x of [...set]) for (const y of this.partsOf(x)) if (!set.has(y) && this.parentsOf(y).every(p => set.has(p))) { set.add(y); grew = true; } }
     return set;
   },
   // the IContainer delete dialog: Move its contents to… · Archive · Delete everything · Back
-  async deleteContainer(id) {
+  async deleteContainer(id: string) {
     const name = this.titleOf(id), set = this.deleteSet(id), gone = [...set].filter(x => x !== id), keep = this.partsOf(id).filter(x => !set.has(x));
-    const count = ids => { const by = {}; for (const x of ids) { const n = TYPE_LABEL[this.nameOf(x)] || 'note'; by[n] = (by[n] || 0) + 1; } return Object.entries(by).map(([n, k]) => plural(k, n)).join(', '); };
+    const count = (ids: string[]) => { const by: Record<string, number> = {}; for (const x of ids) { const n = TYPE_LABEL[this.nameOf(x)!] || 'note'; by[n] = (by[n] || 0) + 1; } return Object.entries(by).map(([n, k]) => plural(k, n)).join(', '); };
     const what = [gone.length && `It holds ${count(gone)} only here.`, keep.length && `${count(keep)} also in other places keep those.`].filter(Boolean).join(' ') || 'It is empty.';
     const a = await ask(this, `Delete ${name}?`, what, [['move', 'Move its contents to…'], ['archive', 'Archive', { cta: true }], ['delete', 'Delete everything', { warning: true }], ['back', 'Back', { cancel: true }]]);
     if (!a || a === 'back') return;
@@ -277,7 +289,7 @@ export const ObjectModel = {
     for (const x of gone) { tx.detachAllLinkNotes(x); tx.trash(x); if (this.nameOf(x) === 'Meeting') for (const t of this.store.sources('TaskFromMeeting', x)) if (!set.has(t)) tx.detach('TaskFromMeeting', t, x); }
     await this.finishContainerDelete(tx, id, false);
   },
-  async finishContainerDelete(tx, id, moved) {
+  async finishContainerDelete(tx: Tx, id: string, moved: boolean) {
     const name = this.titleOf(id);
     tx.detachAllLinkNotes(id); tx.trash(id);
     const r = await this.runOrShow(tx); if (!r?.ok) return;
@@ -285,14 +297,14 @@ export const ObjectModel = {
     this.choiceNotice(`Deleted ${name}${moved ? '; its contents were moved' : ''}.`, [['Undo', () => this.undoLast()]], 10000);
   },
   // a knowledge item: the note only, never a file or page it points at
-  async deleteSimple(id) {
-    const name = this.titleOf(id), tx = new Tx(this, `Delete ${TYPE_LABEL[this.nameOf(id)] || 'note'}: ${name}`);
+  async deleteSimple(id: string) {
+    const name = this.titleOf(id), tx = new Tx(this, `Delete ${TYPE_LABEL[this.nameOf(id)!] || 'note'}: ${name}`);
     tx.detachAllLinkNotes(id); tx.trash(id);
     const r = await this.runOrShow(tx); if (!r?.ok) return;
     await this.refreshTrash(); this.choiceNotice(`Deleted ${name}.`, [['Undo', () => this.undoLast()]], 10000);
   },
   // one Delete for every type
-  async deleteAny(id) {
+  async deleteAny(id: string) {
     const n = this.nameOf(id);
     if (n === 'Task') return this.deleteTask(id);
     if (n === 'Meeting') return this.deleteMeeting(id);
@@ -303,7 +315,7 @@ export const ObjectModel = {
   },
   // ---------- knowledge (step 8) ----------
   // RelatedTo (step 9): pickRelated is in TaskModel; knowledge "Related to…" (KnowledgeFor)
-  pickKnowledgeFor(id) {
+  pickKnowledgeFor(id: string) {
     const cur = new Set(this.store.targets('KnowledgeFor', id)), homes = this.ownParentsOf(id);
     new MultiPickModal(this, `${this.titleOf(id)} is related to…`, this.containers(['Project', 'Area']).filter(h => !homes.includes(h)), cur, async picked => {
       const tx = new Tx(this, `Knowledge related to: ${this.titleOf(id)}`);
@@ -313,7 +325,7 @@ export const ObjectModel = {
     }).open();
   },
   // ---------- Undo / Redo (step 4) ----------
-  async undoLast() { const e = TxRunner.lastUndoable(this); if (!e) { new Notice('Nothing to undo.'); return false; } const ok = await TxRunner.undoEntry(this, e, 'undo'); if (ok) new Notice(`Undone: ${e.title}`); return ok; },
-  async redoLast() { const e = TxRunner.lastRedoable(this); if (!e) { new Notice('Nothing to redo.'); return false; } const ok = await TxRunner.undoEntry(this, e, 'redo'); if (ok) new Notice(`Redone: ${e.title.replace(/^Undo: /, '')}`); return ok; },
-  async undoEntryById(hid) { const e = this.journal.history.find(x => x.id === hid); if (!e) return false; const ok = await TxRunner.undoEntry(this, e, e.kind === 'undo' ? 'redo' : 'undo'); if (ok) new Notice(`${e.kind === 'undo' ? 'Redone' : 'Undone'}: ${e.title.replace(/^Undo: /, '')}`); return ok; },
-};
+  async undoLast(): Promise<boolean> { const e = TxRunner.lastUndoable(this); if (!e) { new Notice('Nothing to undo.'); return false; } const ok = await TxRunner.undoEntry(this, e, 'undo'); if (ok) new Notice(`Undone: ${e.title}`); return ok; },
+  async redoLast(): Promise<boolean> { const e = TxRunner.lastRedoable(this); if (!e) { new Notice('Nothing to redo.'); return false; } const ok = await TxRunner.undoEntry(this, e, 'redo'); if (ok) new Notice(`Redone: ${e.title.replace(/^Undo: /, '')}`); return ok; },
+  async undoEntryById(hid: string): Promise<boolean> { const e = this.journal.history.find(x => x.id === hid); if (!e) return false; const ok = await TxRunner.undoEntry(this, e, e.kind === 'undo' ? 'redo' : 'undo'); if (ok) new Notice(`${e.kind === 'undo' ? 'Redone' : 'Undone'}: ${e.title.replace(/^Undo: /, '')}`); return ok; },
+} satisfies ThisType<ProjectNotebook>;

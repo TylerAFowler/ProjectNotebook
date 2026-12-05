@@ -31,7 +31,8 @@ TO CHANGE THE PLUGIN
 Once, from the repository root (Node.js 18 or later): npm install
 Then edit src/, and from the repository root: node build.mjs examples/empty_vault examples/demo_vault examples/sample_vault
 That builds main.js and installs main.js, manifest.json, styles.css and schema.json into each vault named. esbuild only
-removes the types; npm run typecheck checks them, in strict mode. Parts that start with a // @ts-nocheck line are not
-typed yet and are skipped by the check (00 to 30 are typed). Values read from notes are typed unknown until checked:
-a property typed by hand can hold anything. Import moment from 00-head, not from obsidian (see the comment there). The
-test scripts that checked it are not in this repository.
+removes the types; npm run typecheck checks them, in strict mode, every part. Values read from notes are typed unknown
+until checked: a property typed by hand can hold anything. Import moment from 00-head, not from obsidian (see the
+comment there). Obsidian functions that are not in its public API are called only through undocumented('<row>', obj)
+from 00-head: each one is listed there, was approved on its own, and must be guarded (?.) so the plugin carries on if a
+later Obsidian removes it. The test scripts that checked it are not in this repository.

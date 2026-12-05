@@ -162,7 +162,7 @@ export class Store {
 // Thin object classes over Obsidian's live metadata (no copies). Accessors are generated from the schema: each
 // relationship end gives its type a getter named after the end (`task.parent`, `task.owners`, `area.projects`), and
 // each attribute a getter in camelCase (`task.doneDate`).
-// The getters are added at run time per type and not typed (nothing in the plugin uses them yet: TODO.md 58).
+// The getters are added at run time per type and not typed (nothing in the plugin uses them yet).
 export class Obj {
   S: Store; id: string;
   constructor(S: Store, id: string) { this.S = S; this.id = id; }
