@@ -18,9 +18,10 @@ schema.json                           the object definitions as data (generated 
                                       in this repository); the plugin reads it at start-up
 versions.json                         plugin version -> lowest Obsidian version it needs
 build.mjs                             bundles src/ into main.js (not committed) with esbuild
-package.json, package-lock.json       the build tools (TypeScript, esbuild, Obsidian's types); npm install puts them in
-                                      node_modules/ (not committed)
+package.json, package-lock.json       the build tools (TypeScript, esbuild, Obsidian's types, ESLint with Obsidian's lint
+                                      rules); npm install puts them in node_modules/ (not committed)
 tsconfig.json                         the type check settings (npm run typecheck)
+eslint.config.mjs                     the lint settings: Obsidian's recommended rules (npm run lint)
 
 tools/demo.js                         makes the demo vault (examples/demo_vault/) through the plugin's own functions: run it
                                       in Obsidian's developer console on a vault just set up with __pn.runSetup('Sam
@@ -28,10 +29,12 @@ tools/demo.js                         makes the demo vault (examples/demo_vault/
 tools/mkdemo.mjs                      the same, driven from outside; needs a test driver that is not in this repository
 
 TO CHANGE THE PLUGIN
-Once, from the repository root (Node.js 18 or later): npm install
+Once, from the repository root (Node.js 20.19, 22.13 or 24 and later): npm install
 Then edit src/, and from the repository root: node build.mjs examples/empty_vault examples/demo_vault examples/sample_vault
 That builds main.js and installs main.js, manifest.json, styles.css and schema.json into each vault named. esbuild only
-removes the types; npm run typecheck checks them, in strict mode, every part. Values read from notes are typed unknown
+removes the types; npm run typecheck checks them, in strict mode, every part. npm run lint checks the code
+against Obsidian's recommended lint rules (run it from the repository root, so manifest.json and package.json are
+checked too). Values read from notes are typed unknown
 until checked: a property typed by hand can hold anything. Import moment from 00-head, not from obsidian (see the
 comment there). Obsidian functions that are not in its public API are called only through undocumented('<row>', obj)
 from 00-head: each one is listed there, was approved on its own, and must be guarded (?.) so the plugin carries on if a
