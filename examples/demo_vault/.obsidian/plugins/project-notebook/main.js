@@ -2924,12 +2924,13 @@ class NavigationPalette extends SuggestModal {
     super(P.app); this.P = P;
     const cur = P.mainFile()?.basename || null; this.cur = cur; this.arch = pageIsArchived(P, cur);
     this.curProject = cur && P.nameOf(cur) ? (P.nameOf(cur) === 'Project' || P.nameOf(cur) === 'Area' ? cur : P.nav.current && homesOfAny(P, cur).includes(P.nav.current) ? P.nav.current : homesOfAny(P, cur)[0] || null) : null;
-    this.setPlaceholder(this.curProject ? `Jump to… (favouring ${P.titleOf(this.curProject)})${this.arch ? ' (archive included)' : ''}` : this.arch ? 'Jump to… (archive included)' : 'Jump to…');
+    this.hint();
     this.setInstructions([{ command: '↵', purpose: 'open' }, { command: 'ctrl ↵', purpose: 'new tab' }, { command: 'shift ↵', purpose: 'new task' }, { command: 'alt A', purpose: 'include archive' }, { command: 'esc', purpose: 'close' }]);
     this.scope.register(['Mod'], 'Enter', e => { this.newTab = true; this.selectActiveSuggestion?.(e); return false; });
     this.scope.register(['Shift'], 'Enter', () => { this.createNow(); return false; });
-    this.scope.register(['Alt'], 'a', () => { this.arch = !this.arch; this.setPlaceholder(this.arch ? 'Jump to… (archive included)' : 'Jump to…'); this.inputEl.dispatchEvent(new Event('input')); return false; });
+    this.scope.register(['Alt'], 'a', () => { this.arch = !this.arch; this.hint(); this.inputEl.dispatchEvent(new Event('input')); return false; });
   }
+  hint() { this.setPlaceholder(`Find a note…${this.curProject ? ` (favouring ${this.P.titleOf(this.curProject)})` : ''}${this.arch ? ' (archive included)' : ''}`); }
   exactTask(q) { const k = norm(q); return this.P.tasks().find(t => norm(this.P.titleOf(t)) === k) || null; }
   getSuggestions(q) {
     const P = this.P;
@@ -2951,7 +2952,7 @@ class ActionPalette extends SuggestModal {
     const cur = P.mainFile()?.basename || null;
     this.page = cur && P.nameOf(cur) ? P.pageActions(cur).map(a => ({ ...a, where: P.titleOf(cur) })) : [];
     this.cmds = P.globalCommands.map(c => ({ ...c }));
-    this.setPlaceholder(this.page.length ? `Do… (${P.titleOf(cur)} first)` : 'Do…');
+    this.setPlaceholder(this.page.length ? `Select an action… (${P.titleOf(cur)} first)` : 'Select an action…');
     this.setInstructions([{ command: '↑↓', purpose: 'choose' }, { command: '↵', purpose: 'do it' }, { command: 'esc', purpose: 'close' }]);
   }
   getSuggestions(q) {
