@@ -2,8 +2,8 @@
 // =====================================================================================================
 // Questions, pickers and forms. Every question is Obsidian's public ConfirmationModal (decided 3 Dec 2026).
 // =====================================================================================================
-import { Modal, ConfirmationModal, Notice, SuggestModal, EditorSuggest, PluginSettingTab, Setting, moment, AbstractInputSuggest, prepareFuzzySearch, renderMatches } from 'obsidian';
-import { arr, norm, HANGING, HANGING_LABEL, LOG_TYPES, PRIORITIES, KNOWLEDGE, TYPE_LABEL, today, plural, cap, parsePast, parseDue, parseWhen } from './00-head';
+import { Modal, ConfirmationModal, Notice, SuggestModal, EditorSuggest, PluginSettingTab, Setting, AbstractInputSuggest, prepareFuzzySearch, renderMatches } from 'obsidian';
+import { moment, arr, norm, HANGING, HANGING_LABEL, LOG_TYPES, PRIORITIES, KNOWLEDGE, TYPE_LABEL, today, plural, cap, parsePast, parseDue, parseWhen } from './00-head';
 import { Refused } from './20-tx';
 import { fmtDate, btn } from './50-views';
 

@@ -2,10 +2,10 @@
 // =====================================================================================================
 // Our note view: Obsidian's own note view with only the tab text changed
 // =====================================================================================================
-import { Notice, moment, MarkdownRenderChild, MarkdownView, editorLivePreviewField, editorInfoField } from 'obsidian';
+import { Notice, MarkdownRenderChild, MarkdownView, editorLivePreviewField, editorInfoField } from 'obsidian';
 import { StateField, RangeSetBuilder } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view';
-import { norm, VIEW, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, plural, cap, nearView } from './00-head';
+import { moment, norm, VIEW, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, plural, cap, nearView } from './00-head';
 import { TextPrompt, LogModal, TaskForm } from './70-forms';
 
 export class TitledView extends MarkdownView {

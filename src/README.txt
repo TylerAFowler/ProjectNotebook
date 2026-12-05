@@ -8,6 +8,9 @@ src/00-head.ts ... src/80-plugin.ts   the plugin in ten TypeScript modules; src/
   20 actions (change sets, journal, Undo / Redo), 30 rules (constraints, expectations, Warnings), 40 and 41 what each
   type does, 50 pages and lists, 60 the Navigator, 70 forms and dialogs, 80 the plugin itself (start-up, commands,
   events)
+src/schema-types.ts                   types only: the object, relationship and rule names and each type's properties,
+                                      generated together with schema.json from the design notes (do not edit; the
+                                      generator is not in this repository)
 src/obsidian-1.15.1.d.ts              types only: the parts of Obsidian 1.15.1's API that the official types package
                                       (obsidian 1.14.4) lacks; delete it when moving to the 1.16 types
 manifest.json, styles.css             the plugin's manifest and stylesheet, used as they are
@@ -28,5 +31,7 @@ TO CHANGE THE PLUGIN
 Once, from the repository root (Node.js 18 or later): npm install
 Then edit src/, and from the repository root: node build.mjs examples/empty_vault examples/demo_vault examples/sample_vault
 That builds main.js and installs main.js, manifest.json, styles.css and schema.json into each vault named. esbuild only
-removes the types; npm run typecheck checks them. Parts that start with a // @ts-nocheck line are not typed yet and
-are skipped by the check. The test scripts that checked it are not in this repository.
+removes the types; npm run typecheck checks them, in strict mode. Parts that start with a // @ts-nocheck line are not
+typed yet and are skipped by the check (00 to 30 are typed). Values read from notes are typed unknown until checked:
+a property typed by hand can hold anything. Import moment from 00-head, not from obsidian (see the comment there). The
+test scripts that checked it are not in this repository.

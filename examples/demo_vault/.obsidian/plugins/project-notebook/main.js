@@ -1,4 +1,5 @@
 /* Project Notebook: bundled by esbuild from the TypeScript source in src/ (see the repository). */
+"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -33,12 +34,13 @@ __export(plugin_exports, {
   default: () => ProjectNotebook
 });
 module.exports = __toCommonJS(plugin_exports);
-var import_obsidian10 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 var import_state2 = require("@codemirror/state");
 var import_view2 = require("@codemirror/view");
 
 // src/00-head.ts
 var import_obsidian = require("obsidian");
+var moment = import_obsidian.moment;
 var SCHEMA_VERSION = 1;
 var DEFAULTS = {
   you: "",
@@ -76,8 +78,8 @@ var KNOWLEDGE = ["Note", "Runbook", "WriteUp", "FilePath", "WebLink"];
 var KNOWLEDGE_LABEL = { Note: "Note", Runbook: "Runbook", WriteUp: "Write-up", FilePath: "File path", WebLink: "Web link" };
 var TYPE_LABEL = { Task: "task", Project: "project", Area: "area", Meeting: "meeting", Person: "person", ...Object.fromEntries(KNOWLEDGE.map((k) => [k, KNOWLEDGE_LABEL[k].toLowerCase()])) };
 var REL_LABEL = { Attendance: "attendance at", KnowledgeFor: "knowledge related to", KnowledgeIn: "knowledge of", ProjectRelatedTo: "related area of", MeetingIn: "meeting of", NextAction: "next action of", NotifyWhenDone: "tell them about", ProjectInArea: "area of", ProjectPerson: "involved in", RelatedTo: "related to", SubtaskOf: "subtask of", TaskFromMeeting: "action item from", TaskIn: "task in", TaskOwner: "owner of" };
-var today = () => (0, import_obsidian.moment)().format("YYYY-MM-DD");
-var nowStamp = () => (0, import_obsidian.moment)().format("YYYY-MM-DDTHH:mm:ss");
+var today = () => moment().format("YYYY-MM-DD");
+var nowStamp = () => moment().format("YYYY-MM-DDTHH:mm:ss");
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 var esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var arr = (v) => Array.isArray(v) ? v : v === void 0 || v === null || v === "" ? [] : [v];
@@ -85,6 +87,8 @@ var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 var cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
 var norm = (s) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 var fmPart = (s) => s.match(/^---\n[\s\S]*?\n---\n?/)?.[0] || "";
+var keysOf = (o) => Object.keys(o);
+var entriesOf = (o) => Object.entries(o);
 function nearView(el) {
   if (!el.isConnected) return false;
   const r = el.getBoundingClientRect(), h = el.ownerDocument.defaultView?.innerHeight || 0;
@@ -100,7 +104,7 @@ function iconOr(...names) {
 }
 function parsePast(s) {
   s = (s || "").trim().toLowerCase();
-  const now = (0, import_obsidian.moment)().startOf("day");
+  const now = moment().startOf("day");
   let m;
   if (!s || s === "today") return now;
   if (s === "yesterday") return now.clone().subtract(1, "day");
@@ -112,13 +116,13 @@ function parsePast(s) {
     while (d2.day() !== wd.indexOf(m[1])) d2.subtract(1, "day");
     return d2;
   }
-  const d = (0, import_obsidian.moment)(s, ["YYYY-MM-DD", "M/D/YYYY", "M/D", "D MMM", "D MMM YYYY", "MMM D", "MMM D YYYY"], true);
+  const d = moment(s, ["YYYY-MM-DD", "M/D/YYYY", "M/D", "D MMM", "D MMM YYYY", "MMM D", "MMM D YYYY"], true);
   return d.isValid() ? d : null;
 }
 function parseDue(s) {
   s = (s || "").trim().toLowerCase();
   if (!s) return { empty: true };
-  const now = (0, import_obsidian.moment)().startOf("day");
+  const now = moment().startOf("day");
   let m;
   if (s === "today" || s === "t") return { d: now };
   if (s === "tomorrow" || s === "tm") return { d: now.clone().add(1, "day") };
@@ -131,40 +135,43 @@ function parseDue(s) {
     if (m[1]) d2.add(1, "week");
     return { d: d2 };
   }
-  let d = (0, import_obsidian.moment)(s, ["YYYY-MM-DD", "M/D/YYYY", "D MMM YYYY", "MMM D YYYY"], true);
+  let d = moment(s, ["YYYY-MM-DD", "M/D/YYYY", "D MMM YYYY", "MMM D YYYY"], true);
   if (!d.isValid()) {
-    d = (0, import_obsidian.moment)(s, ["M/D", "D MMM", "MMM D"], true);
+    d = moment(s, ["M/D", "D MMM", "MMM D"], true);
     if (d.isValid() && d.isBefore(now)) d.add(1, "year");
   }
   return d.isValid() ? { d } : { bad: true };
 }
 function parseWhen(s) {
   const t = (s || "").trim().toLowerCase();
-  if (!t) return { d: (0, import_obsidian.moment)().startOf("day") };
+  if (!t) return { d: moment().startOf("day") };
   if (t === "yesterday" || /\bago$/.test(t)) {
     const d = parsePast(t);
     return d ? { d } : { bad: true };
   }
   return parseDue(t);
 }
+var isRecord = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var Schema = class {
   constructor(raw) {
+    this.byType = /* @__PURE__ */ new Map();
+    this.pointersOf = /* @__PURE__ */ new Map();
+    // object name -> its pointer relationships
+    this.linkRels = /* @__PURE__ */ new Map();
     this.raw = raw;
     this.objects = raw.objects;
     this.relationships = raw.relationships;
     this.rules = raw.rules;
-    this.byType = /* @__PURE__ */ new Map();
-    for (const [n, o] of Object.entries(this.objects)) this.byType.set(o.type, n);
+    for (const [n, o] of entriesOf(this.objects)) this.byType.set(o.type, n);
     this.prefixes = Object.values(this.objects).map((o) => o.prefix).concat([raw.link_notes.id_prefix]);
     const alt = [...new Set(this.prefixes.map((p) => p.replace(/-$/, "")))].sort((a, b) => b.length - a.length).join("|");
     this.idRe = new RegExp(`^(${alt})-\\d{8}-\\d{6}-[a-z0-9]{3}$`);
-    this.pointersOf = /* @__PURE__ */ new Map();
-    this.linkRels = /* @__PURE__ */ new Map();
-    for (const [rn, r] of Object.entries(this.relationships)) {
+    for (const [rn, r] of entriesOf(this.relationships)) {
       r.name = rn;
       if (r.storage.form === "Pointer") for (const t of r.from.types) {
-        if (!this.pointersOf.has(t)) this.pointersOf.set(t, []);
-        this.pointersOf.get(t).push(r);
+        const l = this.pointersOf.get(t) || [];
+        l.push(r);
+        this.pointersOf.set(t, l);
       }
       if (r.storage.form === "LinkNote") this.linkRels.set(rn, r);
     }
@@ -173,43 +180,56 @@ var Schema = class {
   }
   static check(raw) {
     const bad = [];
-    if (!raw || typeof raw !== "object") return ["not a JSON object"];
-    if (raw.schema_version !== SCHEMA_VERSION) bad.push(`schema_version is ${raw.schema_version}, this plugin reads ${SCHEMA_VERSION}`);
-    for (const k of ["objects", "relationships", "rules", "link_notes", "singletons", "properties"]) if (!raw[k] || typeof raw[k] !== "object") bad.push(`"${k}" is missing`);
+    if (!isRecord(raw)) return ["not a JSON object"];
+    if (raw.schema_version !== SCHEMA_VERSION) bad.push(`schema_version is ${String(raw.schema_version)}, this plugin reads ${SCHEMA_VERSION}`);
+    for (const k of ["objects", "relationships", "rules", "link_notes", "singletons", "properties"]) if (!isRecord(raw[k])) bad.push(`"${k}" is missing`);
     if (bad.length) return bad;
-    const names = /* @__PURE__ */ new Set([...Object.keys(raw.objects), ...Object.keys(raw.singletons)]);
-    for (const [n, o] of Object.entries(raw.objects)) {
-      if (!o.type || !o.prefix || !o.folder) bad.push(`object ${n} lacks type, prefix or folder`);
-      if (!Array.isArray(o.attributes)) bad.push(`object ${n} has no attribute list`);
+    const objects = raw.objects, rels = raw.relationships, rules = raw.rules;
+    const names = /* @__PURE__ */ new Set([...Object.keys(objects), ...Object.keys(raw.singletons)]);
+    for (const [n, o] of Object.entries(objects)) {
+      if (!isRecord(o) || !o.type || !o.prefix || !o.folder) bad.push(`object ${n} lacks type, prefix or folder`);
+      if (!isRecord(o) || !Array.isArray(o.attributes)) bad.push(`object ${n} has no attribute list`);
     }
-    for (const b of BUILT) if (!raw.objects[b]) bad.push(`object ${b} (built here) is missing`);
-    for (const [n, r] of Object.entries(raw.relationships)) {
+    for (const b of BUILT) if (!objects[b]) bad.push(`object ${b} (built here) is missing`);
+    for (const [n, r] of Object.entries(rels)) {
+      if (!isRecord(r)) {
+        bad.push(`relationship ${n} is not an object`);
+        continue;
+      }
       for (const side of ["from", "to"]) {
         const e = r[side];
-        if (!e || !e.name || !Array.isArray(e.types)) {
+        if (!isRecord(e) || !e.name || !Array.isArray(e.types)) {
           bad.push(`relationship ${n}: "${side}" end is incomplete`);
           continue;
         }
-        for (const t of e.types) if (!names.has(t)) bad.push(`relationship ${n}: unknown type ${t}`);
+        for (const t of e.types) if (!names.has(t)) bad.push(`relationship ${n}: unknown type ${String(t)}`);
       }
-      if (!["OneToOne", "OneToMany", "ManyToMany"].includes(r.how_many)) bad.push(`relationship ${n}: how_many "${r.how_many}"`);
-      if (!["Composition", "Aggregation", "Association"].includes(r.kind)) bad.push(`relationship ${n}: kind "${r.kind}"`);
-      if (!r.storage || !["Pointer", "LinkNote", "ObsidianIndex"].includes(r.storage.form)) bad.push(`relationship ${n}: storage`);
+      if (!["OneToOne", "OneToMany", "ManyToMany"].includes(String(r.how_many))) bad.push(`relationship ${n}: how_many "${String(r.how_many)}"`);
+      if (!["Composition", "Aggregation", "Association"].includes(String(r.kind))) bad.push(`relationship ${n}: kind "${String(r.kind)}"`);
+      if (!isRecord(r.storage) || !["Pointer", "LinkNote", "ObsidianIndex"].includes(String(r.storage.form))) bad.push(`relationship ${n}: storage`);
       else if (r.storage.form === "Pointer" && !r.storage.property) bad.push(`relationship ${n}: a pointer needs a property`);
+      if (!Array.isArray(r.link_attributes)) bad.push(`relationship ${n}: no link attribute list`);
     }
     for (const need of ["TaskOwner", "SubtaskOf", "TaskIn", "ProjectInArea", "ProjectRelatedTo", "KnowledgeIn", "ArchivedIn", "Attendance", "NotifyWhenDone", "RelatedTo", "KnowledgeFor", "ProjectPerson", "MeetingIn", "TaskFromMeeting", "NextAction"])
-      if (!raw.relationships[need]) bad.push(`relationship ${need} (built here) is missing`);
-    for (const [n, r] of Object.entries(raw.rules)) if (!["Constraint", "Expectation"].includes(r.type)) bad.push(`rule ${n}: type "${r.type}"`);
+      if (!rels[need]) bad.push(`relationship ${need} (built here) is missing`);
+    for (const [n, r] of Object.entries(rules)) if (!isRecord(r) || !["Constraint", "Expectation"].includes(String(r.type))) bad.push(`rule ${n}: type "${isRecord(r) ? String(r.type) : ""}"`);
     return bad;
   }
+  // the object name of a `type:` value (read from a note, so anything)
   nameOfType(type) {
-    return this.byType.get(type) || null;
+    return typeof type === "string" ? this.byType.get(type) || null : null;
   }
   implements(name, iface) {
-    return name === iface || !!this.objects[name]?.implements.includes(iface);
+    return !!name && (name === iface || !!this.objects[name]?.implements.includes(iface));
+  }
+  isRel(n) {
+    return typeof n === "string" && Object.prototype.hasOwnProperty.call(this.relationships, n);
   }
   rel(n) {
     return this.relationships[n];
+  }
+  isSingleton(id) {
+    return Object.prototype.hasOwnProperty.call(this.singletons, id);
   }
 };
 var LINK_RE = /^\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]\s*$/;
@@ -225,23 +245,28 @@ function linkParts(value) {
 var import_obsidian2 = require("obsidian");
 var Store = class {
   constructor(P, schema) {
+    this.files = /* @__PURE__ */ new Map();
+    // id -> TFile (every Markdown file by basename)
+    this.dupIds = /* @__PURE__ */ new Map();
+    // id -> [paths] when two files share a basename (C-unique-id)
+    this.out = /* @__PURE__ */ new Map();
+    this.inn = /* @__PURE__ */ new Map();
+    // rel -> Map(id -> Edge[])
+    this.contrib = /* @__PURE__ */ new Map();
+    // contributor id (the note holding the pointer, or the link note) -> Edge[]
+    this.v = 0;
+    // bumped on every change; derived values are memoised per version
+    this.memoMap = /* @__PURE__ */ new Map();
+    this.memoV = -1;
+    this.stats = { builds: 0, buildMs: 0, ingests: 0 };
     this.P = P;
     this.app = P.app;
     this.schema = schema;
-    this.files = /* @__PURE__ */ new Map();
-    this.dupIds = /* @__PURE__ */ new Map();
-    this.out = /* @__PURE__ */ new Map();
-    this.inn = /* @__PURE__ */ new Map();
-    for (const rn of Object.keys(schema.relationships)) {
+    for (const rn of keysOf(schema.relationships)) {
       this.out.set(rn, /* @__PURE__ */ new Map());
       this.inn.set(rn, /* @__PURE__ */ new Map());
     }
-    this.contrib = /* @__PURE__ */ new Map();
-    this.v = 0;
-    this.memoMap = /* @__PURE__ */ new Map();
-    this.memoV = -1;
-    this.classes = buildAccessors(this, schema);
-    this.stats = { builds: 0, buildMs: 0, ingests: 0 };
+    this.classes = buildAccessors(schema);
   }
   // ---------- basics ----------
   file(id) {
@@ -255,8 +280,7 @@ var Store = class {
     return f ? this.app.metadataCache.getFileCache(f)?.frontmatter : void 0;
   }
   nameOf(id) {
-    const t = this.fm(id)?.type;
-    return t ? this.schema.nameOfType(t) : null;
+    return this.schema.nameOfType(this.fm(id)?.type);
   }
   isLinkNote(id) {
     return this.fm(id)?.type === this.schema.linkNotes.note_type;
@@ -298,8 +322,9 @@ var Store = class {
     if (!fm) return [];
     const S = this.schema, out = [];
     if (fm.type === S.linkNotes.note_type) {
+      if (!S.isRel(fm.rel)) return [];
       const r = S.relationships[fm.rel];
-      if (!r || r.storage.form !== "LinkNote") return [];
+      if (r.storage.form !== "LinkNote") return [];
       const a = this.resolve(fm.from, sourcePath), b = this.resolve(fm.to, sourcePath);
       if (!a || !a.to) return [];
       const attrs = {};
@@ -355,11 +380,13 @@ var Store = class {
     for (const e of edges) {
       const o = this.out.get(e.rel), i = this.inn.get(e.rel);
       if (!o) continue;
-      if (!o.has(e.from)) o.set(e.from, []);
-      o.get(e.from).push(e);
-      if (e.to) {
-        if (!i.has(e.to)) i.set(e.to, []);
-        i.get(e.to).push(e);
+      const ol = o.get(e.from) || [];
+      ol.push(e);
+      o.set(e.from, ol);
+      if (e.to && i) {
+        const il = i.get(e.to) || [];
+        il.push(e);
+        i.set(e.to, il);
       }
     }
     this.stats.ingests++;
@@ -372,14 +399,14 @@ var Store = class {
       if (o) {
         const k = o.indexOf(e);
         if (k >= 0) o.splice(k, 1);
-        if (!o.length) this.out.get(e.rel).delete(e.from);
+        if (!o.length) this.out.get(e.rel)?.delete(e.from);
       }
       if (e.to) {
         const i = this.inn.get(e.rel)?.get(e.to);
         if (i) {
           const k = i.indexOf(e);
           if (k >= 0) i.splice(k, 1);
-          if (!i.length) this.inn.get(e.rel).delete(e.to);
+          if (!i.length) this.inn.get(e.rel)?.delete(e.to);
         }
       }
     }
@@ -427,7 +454,7 @@ var Store = class {
   }
   onRename(f, oldPath) {
     const oldId = oldPath.split("/").pop().replace(/\.md$/, "");
-    if (this.files.get(oldId)?.path === f.path || this.files.get(oldId) === f) {
+    if (f instanceof import_obsidian2.TFile && (this.files.get(oldId)?.path === f.path || this.files.get(oldId) === f)) {
       if (oldId !== f.basename) {
         this.retract(oldId);
         this.files.delete(oldId);
@@ -463,11 +490,11 @@ var Store = class {
       if (onLink) for (const e of this.inEdges(rel, id)) ord.set(e.from, Number(e.attrs?.order));
       const o = (x) => {
         const n = onLink ? ord.get(x) : Number(this.fm(x)?.order);
-        return Number.isFinite(n) && n > 0 ? n : 1e9;
+        return n !== void 0 && Number.isFinite(n) && n > 0 ? n : 1e9;
       }, c = (x) => String(this.fm(x)?.created || "");
       ids = [...ids].sort((a, b) => o(a) - o(b) || c(a).localeCompare(c(b)));
     }
-    const objs = ids.map((x) => this.obj(x)).filter(Boolean);
+    const objs = ids.map((x) => this.obj(x)).filter((o) => o !== null);
     return many === "0..n" ? objs : objs[0] || null;
   }
   allEdges(rel) {
@@ -498,17 +525,19 @@ var Obj = class {
     return `${this.name}(${this.id})`;
   }
 };
-function buildAccessors(S, schema) {
+function buildAccessors(schema) {
   const classes = {};
   const camel = (s) => s.replace(/_([a-z])/g, (a, c) => c.toUpperCase());
-  for (const [name, o] of Object.entries(schema.objects)) {
+  for (const name of keysOf(schema.objects)) {
+    const o = schema.objects[name];
     const cls = class extends Obj {
     };
     Object.defineProperty(cls, "name", { value: name });
     const def = (prop, get) => {
       if (!Object.getOwnPropertyDescriptor(cls.prototype, prop)) Object.defineProperty(cls.prototype, prop, { get, configurable: true });
     };
-    for (const [rn, r] of Object.entries(schema.relationships)) {
+    for (const rn of keysOf(schema.relationships)) {
+      const r = schema.relationships[rn];
       if (r.storage.form === "ObsidianIndex") continue;
       if (r.from.types.includes(name)) def(r.from.name, function() {
         return this.S.nav(rn, "from", this.id, r.from.many);
@@ -537,20 +566,31 @@ var Refused = class extends Error {
     this.problems = problems;
   }
 };
+var TrashFailed = class extends Error {
+  constructor(path, what) {
+    super(`${what} could not be moved to the system trash`);
+    this.path = path;
+  }
+};
+var NOT_REMOVED = `${STATE_DIR}/not-removed`;
+var blank = (v) => v === void 0 || v === null || v === "" || Array.isArray(v) && !v.length;
 var Tx = class {
+  // what happened, for the notice / log
   constructor(P, title, opts = {}) {
+    this.changes = /* @__PURE__ */ new Map();
+    this.handled = /* @__PURE__ */ new Map();
+    // ruleId -> ids the action already asked about (no generic dialog for them)
+    this.exceptions = [];
+    // [ruleId, id] to record as exceptions when committed
+    this.notes = [];
     this.P = P;
     this.S = P.store;
     this.title = title;
     this.opts = opts;
-    this.changes = /* @__PURE__ */ new Map();
-    this.handled = /* @__PURE__ */ new Map();
-    this.exceptions = [];
-    this.notes = [];
   }
   // ---------- building the change set ----------
   newId(name) {
-    const pre = name === "Link" ? this.S.schema.linkNotes.id_prefix : this.S.schema.objects[name].prefix, stamp = (0, import_obsidian3.moment)().format("YYYYMMDD-HHmmss");
+    const pre = name === "Link" ? this.S.schema.linkNotes.id_prefix : this.S.schema.objects[name].prefix, stamp = moment().format("YYYYMMDD-HHmmss");
     for (; ; ) {
       const id = `${pre}${stamp}-${Math.random().toString(36).slice(2, 5).padEnd(3, "0")}`;
       if (!this.S.exists(id) && !this.P.trash.has(id) && !this.changes.has(id)) return id;
@@ -608,22 +648,27 @@ ${body}`, fmOps: [], bodyOps: [] });
     if (!(f instanceof import_obsidian3.TFile)) throw new Error("No file " + path);
     return this.change(f.basename);
   }
+  // a property; an empty value (undefined, null, '', []) removes it
   set(id, key, value) {
+    this.setProp(id, key, value);
+  }
+  // the same for a property named by the schema at run time (a pointer, a link attribute)
+  setProp(id, key, value) {
     const c = this.changes.get(id) || this.change(id);
     if (c.kind === "trash") return;
     if (c.kind === "create") {
-      if (value === void 0 || value === null || value === "" || Array.isArray(value) && !value.length) delete c.fm[key];
+      if (blank(value)) delete c.fm[key];
       else c.fm[key] = value;
       return;
     }
     c.fmOps.push((m) => {
-      if (value === void 0 || value === null || value === "" || Array.isArray(value) && !value.length) delete m[key];
+      if (blank(value)) delete m[key];
       else m[key] = value;
     });
     c.maintenance = false;
   }
   setMany(id, obj) {
-    for (const [k, v] of Object.entries(obj)) this.set(id, k, v);
+    for (const [k, v] of entriesOf(obj)) this.setProp(id, k, v);
   }
   body(id, fn) {
     const c = this.changes.get(id) || this.change(id);
@@ -651,7 +696,7 @@ ${body}`, fmOps: [], bodyOps: [] });
     return t != null && String(t).trim() ? String(t) : id;
   }
   link(id) {
-    if (this.S.schema.singletons[id] || this.P.pageKeyOf(id)) return `[[${id}]]`;
+    if (this.S.schema.isSingleton(id) || this.P.pageKeyOf(id)) return `[[${id}]]`;
     const t = this.titleOf(id);
     return t.includes("]]") || t === id ? `[[${id}]]` : `[[${id}|${t}]]`;
   }
@@ -659,13 +704,13 @@ ${body}`, fmOps: [], bodyOps: [] });
   attach(rel, from, to, attrs = {}) {
     const r = this.S.schema.relationships[rel];
     if (r.storage.form === "Pointer") {
-      this.set(from, r.storage.property, this.link(to));
-      for (const [k, v] of Object.entries(attrs)) this.set(from, k, v);
+      this.setProp(from, r.storage.property, this.link(to));
+      for (const [k, v] of entriesOf(attrs)) this.setProp(from, k, v);
       return;
     }
     if (r.storage.form !== "LinkNote") throw new Error(`${rel} is read-only`);
     if (this.linkNotes(rel, from, to).length) {
-      for (const [k, v] of Object.entries(attrs)) this.setLinkAttr(rel, from, to, k, v);
+      for (const [k, v] of entriesOf(attrs)) this.setLinkAttrProp(rel, from, to, k, v);
       return;
     }
     const id = this.newId("Link");
@@ -675,9 +720,10 @@ ${body}`, fmOps: [], bodyOps: [] });
   detach(rel, from, to) {
     const r = this.S.schema.relationships[rel];
     if (r.storage.form === "Pointer") {
-      if (to && this.S.outEdges(rel, from)[0]?.to !== to && this.post(from)?.[r.storage.property] && this.S.resolve(this.post(from)[r.storage.property])?.to !== to) return;
-      this.set(from, r.storage.property, void 0);
-      for (const la of r.link_attributes) this.set(from, la.name, void 0);
+      const prop = r.storage.property, cur = this.post(from)?.[prop];
+      if (to && this.S.outEdges(rel, from)[0]?.to !== to && cur && this.S.resolve(cur)?.to !== to) return;
+      this.setProp(from, prop, void 0);
+      for (const la of r.link_attributes) this.setProp(from, la.name, void 0);
       return;
     }
     for (const lid of this.linkNotes(rel, from, to)) this.trash(lid);
@@ -693,12 +739,15 @@ ${body}`, fmOps: [], bodyOps: [] });
     return out;
   }
   setLinkAttr(rel, from, to, key, value) {
+    this.setLinkAttrProp(rel, from, to, key, value);
+  }
+  setLinkAttrProp(rel, from, to, key, value) {
     const r = this.S.schema.relationships[rel];
     if (r.storage.form === "Pointer") {
-      this.set(from, key, value);
+      this.setProp(from, key, value);
       return;
     }
-    for (const lid of this.linkNotes(rel, from, to)) this.set(lid, key, value);
+    for (const lid of this.linkNotes(rel, from, to)) this.setProp(lid, key, value);
   }
   // every link note that has this object at either end (Delete = Detach everything + remove)
   // Its own link notes (it is the From end) always go. Link notes pointing AT it go for Aggregation (a project loses a
@@ -714,6 +763,7 @@ ${body}`, fmOps: [], bodyOps: [] });
   }
   // ---------- the state this transaction leaves (overlay) ----------
   post(id) {
+    if (!id) return void 0;
     const c = this.changes.get(id);
     if (!c) return this.S.fm(id);
     if (c.kind === "trash") return null;
@@ -727,6 +777,7 @@ ${body}`, fmOps: [], bodyOps: [] });
     return c._post;
   }
   exists(id) {
+    if (!id) return false;
     const c = this.changes.get(id);
     if (c) return c.kind !== "trash";
     return this.S.exists(id);
@@ -739,16 +790,18 @@ ${body}`, fmOps: [], bodyOps: [] });
   }
 };
 var TxView = class {
+  // rel -> edges contributed by changed notes
   constructor(tx) {
+    this.added = /* @__PURE__ */ new Map();
     this.tx = tx;
     this.S = tx.S;
     this.schema = tx.S.schema;
-    this.added = /* @__PURE__ */ new Map();
     for (const c of tx.changes.values()) {
       if (c.kind === "trash") continue;
       for (const e of this.S.edgesOfFm(c.id, tx.post(c.id), c.path)) {
-        if (!this.added.has(e.rel)) this.added.set(e.rel, []);
-        this.added.get(e.rel).push(e);
+        const l = this.added.get(e.rel) || [];
+        l.push(e);
+        this.added.set(e.rel, l);
       }
     }
   }
@@ -759,8 +812,7 @@ var TxView = class {
     return this.tx.post(id);
   }
   nameOf(id) {
-    const t = this.fm(id)?.type;
-    return t ? this.schema.nameOfType(t) : null;
+    return this.schema.nameOfType(this.fm(id)?.type);
   }
   title(id) {
     return this.tx.titleOf(id);
@@ -785,7 +837,7 @@ var TxView = class {
 var Journal = class {
   constructor(P) {
     this.P = P;
-    const base = P.app.vault.adapter instanceof import_obsidian3.FileSystemAdapter ? P.app.vault.adapter.getBasePath() : P.app.vault.getName();
+    const ad = P.app.vault.adapter, base = ad instanceof import_obsidian3.FileSystemAdapter ? ad.getBasePath() : P.app.vault.getName();
     const key = `${P.app.vault.getName().replace(/[^\w.-]+/g, "_")}-${nodeCrypto.createHash("sha1").update(base).digest("hex").slice(0, 8)}`;
     const root = process.platform === "win32" ? process.env.LOCALAPPDATA || nodePath.join(nodeOs.homedir(), "AppData", "Local") : process.env.XDG_STATE_HOME || nodePath.join(nodeOs.homedir(), ".local", "state");
     this.dir = nodePath.join(root, "ProjectNotebook", key);
@@ -814,7 +866,7 @@ var Journal = class {
   }
   read(file) {
     const lines = nodeFs.readFileSync(nodePath.join(this.dir, file), "utf8").split("\n").filter(Boolean);
-    const j = { ...JSON.parse(lines[0]), steps: [], file };
+    const j = { ...JSON.parse(lines[0] ?? ""), steps: [], file };
     for (const [n, l] of lines.slice(1).entries()) {
       let r;
       try {
@@ -823,11 +875,13 @@ var Journal = class {
         if (n === lines.length - 2) break;
         throw e;
       }
-      if ("before" in r) j.steps[r.i] = { path: r.path, kind: r.kind, before: r.before };
-      else if (j.steps[r.i]) j.steps[r.i].after = r.after;
+      if ("before" in r) j.steps[r.i] = { path: String(r.path), kind: String(r.kind), before: r.before ?? null };
+      else {
+        const s = j.steps[r.i];
+        if (s) s.after = r.after;
+      }
     }
-    j.steps = j.steps.filter(Boolean);
-    return j;
+    return { ...j, steps: j.steps.filter((s) => s !== void 0) };
   }
   close(j) {
     try {
@@ -859,6 +913,10 @@ var Journal = class {
     }
   }
 };
+var errText = (e) => e instanceof Error ? e.message : String(e);
+var nameOfPath = (path) => path.split("/").pop().replace(/\.md$/, "");
+var newJournalId = () => moment().format("YYYYMMDDHHmmss") + "-" + Math.random().toString(36).slice(2, 6);
+var movedText = (moved) => moved.length ? `${moved.length === 1 ? nameOfPath(moved[0]) : plural(moved.length, "note")} could not be moved to the system trash and ${moved.length === 1 ? "is" : "are"} now in ${NOT_REMOVED}/.` : "";
 var TxRunner = {
   // read straight from disk: the adapter's async read waits behind Obsidian's indexing of the notes just written, which
   // made each step of a 3,000-note change cost ~40 ms in reads alone
@@ -909,7 +967,7 @@ var TxRunner = {
       const go = await P.rules.expectations(tx.view(), tx);
       if (!go) return { ok: false, back: true };
     }
-    const j = { id: (0, import_obsidian3.moment)().format("YYYYMMDDHHmmss") + "-" + Math.random().toString(36).slice(2, 6), title: tx.title, at: nowStamp(), kind: tx.opts.kind || "action", undoOf: tx.opts.undoOf || null, state: "open", steps: [] };
+    const j = { id: newJournalId(), title: tx.title, at: nowStamp(), kind: tx.opts.kind || "action", undoOf: tx.opts.undoOf || null, state: "open", steps: [] };
     P.journal.open(j);
     const waits = [], plan = this.plan(tx), prog = this.progress(P, tx.title, plan.length);
     P.busy = (P.busy || 0) + 1;
@@ -945,9 +1003,10 @@ var TxRunner = {
       const rb = await this.rollback(P, j);
       j.state = "rolledback";
       P.journal.close(j);
-      new import_obsidian3.Notice(`Not done: ${tx.title}. ${e.message || e}. ${rb.conflicts.length ? `Could not put back: ${rb.conflicts.join(", ")}.` : "Nothing was changed."}`, 1e4);
-      P.note("tx-rolledback", { title: tx.title, error: String(e.message || e), rb });
-      throw Object.assign(e, { rolledBack: true });
+      const moved = movedText(rb.moved);
+      new import_obsidian3.Notice(`Not done: ${tx.title}. ${errText(e)}. ${rb.conflicts.length ? `Could not put back: ${rb.conflicts.join(", ")}.` : moved ? "" : "Nothing was changed."}${moved ? (rb.conflicts.length ? " " : "") + moved : ""}`, 1e4);
+      P.note("tx-rolledback", { title: tx.title, error: errText(e), rb });
+      throw Object.assign(e instanceof Error ? e : new Error(String(e)), { rolledBack: true });
     }
     P.busy--;
     await Promise.race([Promise.all(waits), sleep(4e3)]);
@@ -975,7 +1034,7 @@ ${c.body}`);
     const f = vault.getAbstractFileByPath(c.path);
     if (!(f instanceof import_obsidian3.TFile)) throw new Error(`${c.path} is gone`);
     if (c.kind === "trash") {
-      await P.app.fileManager.trashFile(f);
+      if (!await P.app.fileManager.trashFile(f)) throw new TrashFailed(c.path, P.titleOf(c.id));
       return true;
     }
     let wrote = false;
@@ -998,9 +1057,10 @@ ${c.body}`);
     });
     return wrote;
   },
-  // put each done step back, newest first, only where the file is as the step left it
+  // put each done step back, newest first, only where the file is as the step left it. A file the step made that the
+  // system trash refuses goes to NOT_REMOVED, out of Obsidian's sight; if even that fails it is reported like a conflict
   async rollback(P, j) {
-    const conflicts = [];
+    const conflicts = [], moved = [];
     for (const s of [...j.steps].reverse()) {
       const cur = await this.readText(P, s.path);
       if (cur === s.before) continue;
@@ -1008,16 +1068,24 @@ ${c.body}`);
         conflicts.push(s.path);
         continue;
       }
-      await this.putText(P, s.path, s.before);
+      try {
+        await this.putText(P, s.path, s.before);
+      } catch (e) {
+        if (!(e instanceof TrashFailed)) throw e;
+        if (await this.moveAside(P, s.path)) moved.push(s.path);
+        else conflicts.push(s.path);
+      }
     }
-    return { conflicts };
+    return { conflicts, moved };
   },
+  // text null = the file should not exist (throws TrashFailed when the system trash refuses it)
   async putText(P, path, text) {
     const vault = P.app.vault, f = vault.getAbstractFileByPath(path);
     P.ownWrites.set(path, Date.now());
     if (text === null) {
-      if (f instanceof import_obsidian3.TFile) await P.app.fileManager.trashFile(f);
-      else if (await vault.adapter.exists(path)) await vault.adapter.remove(path);
+      if (f instanceof import_obsidian3.TFile) {
+        if (!await P.app.fileManager.trashFile(f)) throw new TrashFailed(path, P.titleOf(f.basename));
+      } else if (await vault.adapter.exists(path)) await vault.adapter.remove(path);
       return;
     }
     if (f instanceof import_obsidian3.TFile) {
@@ -1034,6 +1102,24 @@ ${c.body}`);
     if (await vault.adapter.exists(path)) await vault.adapter.write(path, text);
     else await vault.create(path, text);
   },
+  // move a file into NOT_REMOVED (a hidden folder: Obsidian stops seeing it, so it stops being a note); its new path,
+  // or null if that failed too
+  async moveAside(P, path) {
+    const ad = P.app.vault.adapter, name = path.split("/").pop(), dot = name.lastIndexOf(".");
+    const base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : "";
+    try {
+      if (!await ad.exists(NOT_REMOVED)) await ad.mkdir(NOT_REMOVED);
+      let to = `${NOT_REMOVED}/${name}`;
+      for (let n = 2; await ad.exists(to); n++) to = `${NOT_REMOVED}/${base} ${n}${ext}`;
+      P.ownWrites.set(path, Date.now());
+      await ad.rename(path, to);
+      P.note("not-removed", { path, to });
+      return to;
+    } catch (e) {
+      console.error("PN: could not move aside", path, e);
+      return null;
+    }
+  },
   // a journal left open (Obsidian closed or crashed during a transaction): roll it back
   async recover(P) {
     const out = [];
@@ -1045,7 +1131,7 @@ ${c.body}`);
       }
       const rb = await this.rollback(P, j);
       P.journal.removeLeftover(j);
-      out.push(`${j.title}: ${rb.conflicts.length ? "could not put back " + rb.conflicts.join(", ") : "rolled back (" + plural(j.steps.length, "step") + ")"}`);
+      out.push(`${j.title}: ${rb.conflicts.length ? "could not put back " + rb.conflicts.join(", ") : "rolled back (" + plural(j.steps.length, "step") + ")"}${rb.moved.length ? ". " + movedText(rb.moved) : ""}`);
     }
     if (out.length) {
       new import_obsidian3.Notice(`Project Notebook: an action was interrupted last time and has been undone.
@@ -1070,7 +1156,7 @@ ${out.join("\n")}`, 0);
       new import_obsidian3.Notice(`Can't ${kind === "redo" ? "redo" : "undo"} "${entry.title}": ${name} has changed since.`, 8e3);
       return false;
     }
-    const j = { id: (0, import_obsidian3.moment)().format("YYYYMMDDHHmmss") + "-" + Math.random().toString(36).slice(2, 6), title: kind === "redo" ? entry.title.replace(/^Undo: /, "") : `Undo: ${entry.title}`, at: nowStamp(), kind, undoOf: entry.id, state: "open", steps: [] };
+    const j = { id: newJournalId(), title: kind === "redo" ? entry.title.replace(/^Undo: /, "") : `Undo: ${entry.title}`, at: nowStamp(), kind, undoOf: entry.id, state: "open", steps: [] };
     P.journal.open(j);
     const waits = [], prog = this.progress(P, j.title, entry.steps.length);
     P.busy = (P.busy || 0) + 1;
@@ -1096,7 +1182,9 @@ ${out.join("\n")}`, 0);
       const rb = await this.rollback(P, j);
       j.state = "rolledback";
       P.journal.close(j);
-      new import_obsidian3.Notice(`Undo failed: ${e.message}${rb.conflicts.length ? "" : " Nothing was changed."}`);
+      const back = rb.conflicts.length ? ` Could not put back: ${rb.conflicts.join(", ")}.` : " Nothing was changed.";
+      if (e instanceof TrashFailed) new import_obsidian3.Notice(`Can't ${kind === "redo" ? "redo" : "undo"} "${entry.title}": ${e.message}.${back}`, 8e3);
+      else new import_obsidian3.Notice(`Undo failed: ${errText(e)}${rb.conflicts.length ? "" : " Nothing was changed."}`);
       return false;
     }
     const h = P.journal.history.find((x) => x.id === entry.id);
@@ -1112,7 +1200,10 @@ ${out.join("\n")}`, 0);
   },
   lastUndoable(P) {
     const h = P.journal.history;
-    for (let i = h.length - 1; i >= 0; i--) if (h[i].kind !== "undo" && !h[i].undoneBy) return h[i];
+    for (let i = h.length - 1; i >= 0; i--) {
+      const e = h[i];
+      if (e.kind !== "undo" && !e.undoneBy) return e;
+    }
     return null;
   },
   // newest first: redos are skipped, an undo not yet redone is the answer, an action not undone ends the search (a
@@ -1131,9 +1222,6 @@ ${out.join("\n")}`, 0);
     return null;
   }
 };
-
-// src/30-rules.ts
-var import_obsidian6 = require("obsidian");
 
 // src/70-forms.ts
 var import_obsidian5 = require("obsidian");
@@ -1248,8 +1336,8 @@ function linksTo(P, parent, ids, empty = "\u2014") {
     linkTo(P, parent, id);
   });
 }
-var fmtDate = (d) => d ? (0, import_obsidian4.moment)(String(d)).format("ddd D MMM YYYY") : "";
-var shortDate = (d) => d ? (0, import_obsidian4.moment)(String(d)).format("D MMM") : "";
+var fmtDate = (d) => d ? moment(String(d)).format("ddd D MMM YYYY") : "";
+var shortDate = (d) => d ? moment(String(d)).format("D MMM") : "";
 function btn(parent, text, fn, cls = "") {
   const b = parent.createEl("button", { text, cls });
   b.onclick = (e) => {
@@ -2762,7 +2850,7 @@ var HistoryModal = class extends import_obsidian5.Modal {
     for (const e of h) {
       const d = c.createDiv({ cls: "pn-reprow pn-hist" + (e.undoneBy ? " is-undone" : "") });
       d.createSpan({ text: e.title });
-      d.createSpan({ cls: "pn-sub", text: `  ${(0, import_obsidian5.moment)(e.at).format("D MMM HH:mm")} \xB7 ${plural(e.steps.length, "note")}${e.undoneBy ? " \xB7 undone" : ""}` });
+      d.createSpan({ cls: "pn-sub", text: `  ${moment(e.at).format("D MMM HH:mm")} \xB7 ${plural(e.steps.length, "note")}${e.undoneBy ? " \xB7 undone" : ""}` });
       if (!e.undoneBy) btn(d, e.kind === "undo" ? "Redo" : "Undo", async () => {
         if (this.busy) return;
         this.busy = true;
@@ -2807,7 +2895,7 @@ var LogModal = class extends import_obsidian5.Modal {
         err.setText(`"${di.value}" is not a date I know. Try today, yesterday, fri, 3 days ago or 2026-11-25.`);
         return null;
       }
-      if (d.isAfter((0, import_obsidian5.moment)(), "day")) {
+      if (d.isAfter(moment(), "day")) {
         shown.setText("");
         err.setText(`No future dates: plans go in the due date, What's needed, or a "next" entry dated today.`);
         return null;
@@ -3133,7 +3221,7 @@ var TaskForm = class extends FormBase {
       }
       dshown.removeClass("is-bad");
       v.due = r.d.format("YYYY-MM-DD");
-      dshown.setText("\u2192 " + r.d.format("ddd D MMM YYYY") + (r.d.isBefore((0, import_obsidian5.moment)(), "day") ? " (in the past)" : ""));
+      dshown.setText("\u2192 " + r.d.format("ddd D MMM YYYY") + (r.d.isBefore(moment(), "day") ? " (in the past)" : ""));
       return true;
     };
     di.oninput = checkDue;
@@ -3404,7 +3492,7 @@ var NoteForm = class extends FormBase {
         return;
       }
     }
-    if (v.started && !(0, import_obsidian5.moment)(v.started, "YYYY-MM-DD", true).isValid()) {
+    if (v.started && !moment(v.started, "YYYY-MM-DD", true).isValid()) {
       this.err.setText("Started: write the date as YYYY-MM-DD.");
       return;
     }
@@ -3806,7 +3894,7 @@ var D = {
   ownParents(v, id) {
     const n = v.nameOf(id), out = [];
     if (!n) return out;
-    for (const [rn, r] of Object.entries(v.schema.relationships)) {
+    for (const [rn, r] of entriesOf(v.schema.relationships)) {
       if (r.kind !== "Composition" || r.storage.form === "ObsidianIndex" || !r.from.types.includes(n)) continue;
       for (const e of v.out(rn, id)) if (e.to && v.exists(e.to) && !out.includes(e.to)) out.push(e.to);
     }
@@ -3842,7 +3930,7 @@ var D = {
     const ps = D.parents(v, id);
     return ps.length > 0 && ps.every((p) => D.archived(v, p, new Set(seen)));
   },
-  owners: (v, id) => v.out("TaskOwner", id).map((e) => e.to).filter(Boolean)
+  owners: (v, id) => v.out("TaskOwner", id).map((e) => e.to).filter((t) => !!t)
 };
 var Rule = class {
   constructor(id, def) {
@@ -3852,7 +3940,7 @@ var Rule = class {
   }
 };
 var Constraint = class extends Rule {
-  // checked on what the transaction changes; returns problems [{ rule, id, message }]
+  // checked on what the transaction changes; returns problems [{ id, message }]
   check(v, tx, ctx) {
     return [];
   }
@@ -3860,7 +3948,7 @@ var Constraint = class extends Rule {
 var CONSTRAINTS = {
   "C-has-title": class extends Constraint {
     check(v, tx, ctx) {
-      return ctx.objects.filter((id) => v.exists(id) && v.nameOf(id) && !String(v.fm(id)?.title ?? "").trim()).map((id) => ({ id, message: `A title is needed (${TYPE_LABEL[v.nameOf(id)] || "note"} ${id}).` }));
+      return ctx.objects.filter((id) => v.exists(id) && v.nameOf(id) && !String(v.fm(id)?.title ?? "").trim()).map((id) => ({ id, message: `A title is needed (${TYPE_LABEL[v.nameOf(id) ?? ""] || "note"} ${id}).` }));
     }
   },
   "C-unique-id": class extends Constraint {
@@ -3877,10 +3965,10 @@ var CONSTRAINTS = {
           out.push({ id: e.from, missing: "text:" + e.text, message: `${v.title(e.from)}: \u201C${e.text}\u201D cannot be found.` });
           continue;
         }
-        const n = v.nameOf(e.to) || v.schema.singletons[e.to] && e.to;
-        if (!v.exists(e.to) && !v.schema.singletons[e.to]) out.push({ id: e.from, missing: e.to, message: `${v.title(e.from)}: ${v.title(e.to)} cannot be found.` });
-        else if (!r.to.types.includes(n)) {
-          const ok = r.to.types.filter((t) => BUILT.includes(t) || v.schema.singletons[t]).map((t) => TYPE_LABEL[t] || t), an = (w) => (/^[aeiou]/.test(w) ? "an " : "a ") + w;
+        const n = v.nameOf(e.to) || (v.schema.isSingleton(e.to) ? e.to : null);
+        if (!v.exists(e.to) && !v.schema.isSingleton(e.to)) out.push({ id: e.from, missing: e.to, message: `${v.title(e.from)}: ${v.title(e.to)} cannot be found.` });
+        else if (!n || !r.to.types.includes(n)) {
+          const ok = r.to.types.filter((t) => BUILT.includes(t) || v.schema.isSingleton(t)).map((t) => TYPE_LABEL[t] || t), an = (w) => (/^[aeiou]/.test(w) ? "an " : "a ") + w;
           out.push({ id: e.from, message: `${v.title(e.to)} is not ${ok.map(an).join(" or ")}.` });
         }
       }
@@ -3889,7 +3977,7 @@ var CONSTRAINTS = {
   },
   "C-link-ends-exist": class extends Constraint {
     check(v, tx, ctx) {
-      return ctx.newEdges.filter((e) => e.via && (!v.exists(e.from) || !e.to || !v.exists(e.to))).map((e) => ({ id: e.via, missing: !v.exists(e.from) ? e.from : e.to || "text:" + e.text, message: `A ${e.rel} link points at ${!v.exists(e.from) ? v.title(e.from) : e.to ? v.title(e.to) : e.text}, which cannot be found.` }));
+      return ctx.newEdges.filter((e) => !!e.via && (!v.exists(e.from) || !e.to || !v.exists(e.to))).map((e) => ({ id: e.via, missing: !v.exists(e.from) ? e.from : e.to || "text:" + e.text, message: `A ${e.rel} link points at ${!v.exists(e.from) ? v.title(e.from) : e.to ? v.title(e.to) : e.text}, which cannot be found.` }));
     }
   },
   "C-how-many": class extends Constraint {
@@ -3901,7 +3989,7 @@ var CONSTRAINTS = {
       }
       for (const id of ctx.objects) {
         const n = v.nameOf(id);
-        for (const [rn, r] of Object.entries(v.schema.relationships)) if (r.storage.form === "LinkNote" && r.from.many !== "0..n" && r.from.types.includes(n) && v.out(rn, id).length > 1) out.push({ id, message: `${v.title(id)} has more than one ${r.from.name}.` });
+        for (const [rn, r] of entriesOf(v.schema.relationships)) if (r.storage.form === "LinkNote" && r.from.many !== "0..n" && !!n && r.from.types.includes(n) && v.out(rn, id).length > 1) out.push({ id, message: `${v.title(id)} has more than one ${r.from.name}.` });
       }
       return out;
     }
@@ -3913,7 +4001,7 @@ var CONSTRAINTS = {
       for (const id of ctx.objects) {
         if (!v.exists(id)) continue;
         const n = v.nameOf(id);
-        const wholes = Object.entries(v.schema.relationships).filter(([rn, r]) => r.kind === "Composition" && r.storage.form !== "ObsidianIndex" && r.from.types.includes(n) && v.out(rn, id).length);
+        const wholes = entriesOf(v.schema.relationships).filter(([rn, r]) => r.kind === "Composition" && r.storage.form !== "ObsidianIndex" && !!n && r.from.types.includes(n) && v.out(rn, id).length);
         if (wholes.length > 1) out.push({ id, message: wholes.some(([rn]) => rn === "SubtaskOf") ? `${v.title(id)} is a subtask and also has its own project or area.` : `${v.title(id)} is part of two kinds of whole.` });
       }
       return out;
@@ -3928,7 +4016,7 @@ var CONSTRAINTS = {
   "C-no-cycles": class extends Constraint {
     check(v, tx, ctx) {
       const out = [];
-      const rels = Object.entries(v.schema.relationships).filter(([, r]) => (r.kind === "Composition" || r.kind === "Aggregation") && r.from.types.some((t) => r.to.types.includes(t)));
+      const rels = entriesOf(v.schema.relationships).filter(([, r]) => (r.kind === "Composition" || r.kind === "Aggregation") && r.from.types.some((t) => r.to.types.includes(t)));
       for (const id of ctx.objects) for (const [rn] of rels) {
         const chain = [id], seen = /* @__PURE__ */ new Set([id]);
         let cur = id;
@@ -4000,7 +4088,7 @@ var CONSTRAINTS = {
         const d = v.fm(m)?.date;
         return !!d && String(d) > today();
       };
-      const msg = (m) => `${v.title(m)} is on ${(0, import_obsidian6.moment)(String(v.fm(m).date)).format("ddd D MMM YYYY")}: its record opens on the day. Held early? Change its date.`;
+      const msg = (m) => `${v.title(m)} is on ${moment(String(v.fm(m)?.date)).format("ddd D MMM YYYY")}: its record opens on the day. Held early? Change its date.`;
       for (const e of ctx.newEdges) {
         if (e.rel === "TaskFromMeeting" && e.to && locked(e.to)) out.push({ id: e.to, message: msg(e.to) });
         if (e.rel === "Attendance" && locked(e.from) && ["absent", "extra"].includes(String(e.attrs?.status))) out.push({ id: e.from, message: msg(e.from) });
@@ -4040,7 +4128,7 @@ var Expectation = class extends Rule {
   aboutToBreak(v, ids) {
     return "";
   }
-  // the dialog text
+  // asked by the forms themselves, not by the generic dialog
 };
 var hangingRule = (label, applies, what) => class extends Expectation {
   constructor() {
@@ -4090,7 +4178,8 @@ var EXPECTATIONS = {
       this.askInForms = true;
     }
     applies(v, id) {
-      return (this.def.objects || []).includes(v.nameOf(id));
+      const n = v.nameOf(id);
+      return !!n && (this.def.objects || []).includes(n);
     }
     fails(v, id) {
       return (this.P.titleGroups().get(`${v.nameOf(id)}|${norm(v.fm(id)?.title)}`) || []).length > 1;
@@ -4101,10 +4190,12 @@ var EXPECTATIONS = {
   }
 };
 var Rules = class {
+  // rule ID -> object IDs
   constructor(P, schema) {
-    this.P = P;
     this.list = [];
-    for (const [id, def] of Object.entries(schema.rules)) {
+    this.exceptions = {};
+    this.P = P;
+    for (const [id, def] of entriesOf(schema.rules)) {
       const C = (def.type === "Constraint" ? CONSTRAINTS : EXPECTATIONS)[id];
       if (!C) {
         console.warn("PN: no code for rule", id);
@@ -4114,7 +4205,6 @@ var Rules = class {
       r.P = P;
       this.list.push(r);
     }
-    this.exceptions = {};
   }
   get constraintsList() {
     return this.list.filter((r) => r.type === "Constraint");
@@ -4166,7 +4256,7 @@ var Rules = class {
     let changed = false;
     for (const [rule, ids] of Object.entries(this.exceptions)) {
       const r = this.byId(rule);
-      if (!r) continue;
+      if (!r || !(r instanceof Expectation)) continue;
       const keep = ids.filter((id) => !v.exists(id) || r.applies(v, id) && r.fails(v, id));
       if (keep.length !== ids.length) {
         changed = true;
@@ -4200,7 +4290,7 @@ var Rules = class {
           if (t) objects.add(t);
         }
       } else objects.add(c.id);
-      if (c.kind === "trash" && !c.link) for (const [rn] of Object.entries(tx.S.schema.relationships)) for (const e of tx.S.inn.get(rn)?.get(c.id) || []) objects.add(e.from);
+      if (c.kind === "trash" && !c.link) for (const rn of keysOf(tx.S.schema.relationships)) for (const e of tx.S.inn.get(rn)?.get(c.id) || []) objects.add(e.from);
     }
     for (const [rel, edges] of v.added) for (const e of edges) {
       const base = tx.S.contrib.get(e.via || e.from) || [];
@@ -4267,10 +4357,10 @@ var Rules = class {
 };
 
 // src/40-model-tasks.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 
 // src/41-model-objects.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var PERSON_BODY = "```pn-view\n```\n\n## Notes\n";
 function bodyFor(name, about) {
   const intro = about ? about.trim() + "\n" : "";
@@ -4348,7 +4438,7 @@ var ObjectModel = {
     for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) {
       if (!targets[f.path] || src === f.path) continue;
       const sf = this.app.vault.getAbstractFileByPath(src);
-      if (!(sf instanceof import_obsidian7.TFile)) continue;
+      if (!(sf instanceof import_obsidian6.TFile)) continue;
       const fm = this.app.metadataCache.getFileCache(sf)?.frontmatter || {}, hit = (v) => typeof v === "string" && v.search(re) >= 0;
       if (Object.values(fm).some((v) => hit(v) || Array.isArray(v) && v.some(hit))) tx.maintain(sf.basename).fmFn(sf.basename, (m) => {
         for (const k of Object.keys(m)) {
@@ -4365,7 +4455,7 @@ var ObjectModel = {
   },
   async changeTitle(id, t) {
     if (this.isViewPage(id)) {
-      new import_obsidian7.Notice(`Not changed: ${this.titleOf(id)} is a view, its title is fixed.`);
+      new import_obsidian6.Notice(`Not changed: ${this.titleOf(id)} is a view, its title is fixed.`);
       return false;
     }
     const old = this.titleOf(id);
@@ -4585,7 +4675,7 @@ var ObjectModel = {
   // (the plugin writes the name, not `<deleted>`: a bare <word> breaks Live Preview), their link notes go with them.
   async deletePerson(id) {
     if (this.isYou(id)) {
-      new import_obsidian7.Notice("Not done: You cannot be deleted.");
+      new import_obsidian6.Notice("Not done: You cannot be deleted.");
       return;
     }
     const name = this.titleOf(id);
@@ -4598,7 +4688,7 @@ var ObjectModel = {
     for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) {
       if (!targets[f.path] || src === f.path) continue;
       const sf = this.app.vault.getAbstractFileByPath(src);
-      if (!(sf instanceof import_obsidian7.TFile)) continue;
+      if (!(sf instanceof import_obsidian6.TFile)) continue;
       if (tx.changes.get(sf.basename)?.kind === "trash") continue;
       tx.maintain(sf.basename).fmFn(sf.basename, (m) => {
         for (const k of Object.keys(m)) {
@@ -4622,14 +4712,14 @@ var ObjectModel = {
   // Archive and Restore: one tree dialog with tick boxes (ArchiveDialog, 70-forms.js); the boxes follow the rule
   archive(id) {
     if (this.archived(id)) {
-      new import_obsidian7.Notice(`${this.titleOf(id)} is already archived.`);
+      new import_obsidian6.Notice(`${this.titleOf(id)} is already archived.`);
       return;
     }
     new ArchiveDialog(this, id, "archive").open();
   },
   restore(id) {
     if (!this.archived(id)) {
-      new import_obsidian7.Notice(`${this.titleOf(id)} is not archived.`);
+      new import_obsidian6.Notice(`${this.titleOf(id)} is not archived.`);
       return;
     }
     new ArchiveDialog(this, id, "restore").open();
@@ -4747,7 +4837,7 @@ var ObjectModel = {
     if (n === "Person") return this.deletePerson(id);
     if (this.store.schema.implements(n, "IContainer")) return this.deleteContainer(id);
     if (n) return this.deleteSimple(id);
-    if (this.pageKeyOf(id)) new import_obsidian7.Notice("Not done: the fixed pages cannot be deleted.");
+    if (this.pageKeyOf(id)) new import_obsidian6.Notice("Not done: the fixed pages cannot be deleted.");
   },
   // ---------- knowledge (step 8) ----------
   // RelatedTo (step 9): pickRelated is in TaskModel; knowledge "Related to…" (KnowledgeFor)
@@ -4764,28 +4854,28 @@ var ObjectModel = {
   async undoLast() {
     const e = TxRunner.lastUndoable(this);
     if (!e) {
-      new import_obsidian7.Notice("Nothing to undo.");
+      new import_obsidian6.Notice("Nothing to undo.");
       return false;
     }
     const ok = await TxRunner.undoEntry(this, e, "undo");
-    if (ok) new import_obsidian7.Notice(`Undone: ${e.title}`);
+    if (ok) new import_obsidian6.Notice(`Undone: ${e.title}`);
     return ok;
   },
   async redoLast() {
     const e = TxRunner.lastRedoable(this);
     if (!e) {
-      new import_obsidian7.Notice("Nothing to redo.");
+      new import_obsidian6.Notice("Nothing to redo.");
       return false;
     }
     const ok = await TxRunner.undoEntry(this, e, "redo");
-    if (ok) new import_obsidian7.Notice(`Redone: ${e.title.replace(/^Undo: /, "")}`);
+    if (ok) new import_obsidian6.Notice(`Redone: ${e.title.replace(/^Undo: /, "")}`);
     return ok;
   },
   async undoEntryById(hid) {
     const e = this.journal.history.find((x) => x.id === hid);
     if (!e) return false;
     const ok = await TxRunner.undoEntry(this, e, e.kind === "undo" ? "redo" : "undo");
-    if (ok) new import_obsidian7.Notice(`${e.kind === "undo" ? "Redone" : "Undone"}: ${e.title.replace(/^Undo: /, "")}`);
+    if (ok) new import_obsidian6.Notice(`${e.kind === "undo" ? "Redone" : "Undone"}: ${e.title.replace(/^Undo: /, "")}`);
     return ok;
   }
 };
@@ -4806,7 +4896,7 @@ var TaskModel = {
     return this.store.nameOf(id);
   },
   idOf(f) {
-    return f instanceof import_obsidian8.TFile ? f.basename : f || null;
+    return f instanceof import_obsidian7.TFile ? f.basename : f || null;
   },
   fileOf(id) {
     return this.store.file(id);
@@ -4847,7 +4937,7 @@ var TaskModel = {
   page(key) {
     const p = PAGES.find((x) => x.key === key);
     const f = p && this.app.vault.getAbstractFileByPath(p.file);
-    return f instanceof import_obsidian8.TFile ? f.basename : null;
+    return f instanceof import_obsidian7.TFile ? f.basename : null;
   },
   linkText(id) {
     const t = this.titleOf(id);
@@ -5121,13 +5211,13 @@ var TaskModel = {
       return await this.run(tx);
     } catch (e) {
       if (e instanceof Refused) {
-        new import_obsidian8.Notice(`Not done: ${e.problems.map((p) => p.message).join(" ")}`, 1e4);
+        new import_obsidian7.Notice(`Not done: ${e.problems.map((p) => p.message).join(" ")}`, 1e4);
         this.note("refused", e.problems);
         return null;
       }
       if (!e.rolledBack) {
         console.error(e);
-        new import_obsidian8.Notice(`Not done: ${e.message}`);
+        new import_obsidian7.Notice(`Not done: ${e.message}`);
       }
       return null;
     }
@@ -5345,7 +5435,7 @@ ${v.needed ? v.needed.trim() + "\n" : ""}
   // was in (the old parent's parents are written)
   async moveUnder(id, newParent) {
     if (newParent && (newParent === id || this.descendants(id).includes(newParent))) {
-      new import_obsidian8.Notice("Not done: that would make a loop. Circular relationships are not allowed.");
+      new import_obsidian7.Notice("Not done: that would make a loop. Circular relationships are not allowed.");
       return;
     }
     const tx = new Tx(this, newParent ? `Move ${this.titleOf(id)} under ${this.titleOf(newParent)}` : `Move ${this.titleOf(id)} to the top level`);
@@ -5367,7 +5457,7 @@ ${v.needed ? v.needed.trim() + "\n" : ""}
       for (const h of oldHomes) this.attachHome(tx, id, h);
     }
     const r = await this.runOrShow(tx);
-    if (r?.ok) new import_obsidian8.Notice(newParent ? `Moved under ${this.titleOf(newParent)}` : `${this.titleOf(id)} is now a top-level task${oldHomes.length ? ` in ${oldHomes.map((h) => this.titleOf(h)).join(", ")}` : ""}`);
+    if (r?.ok) new import_obsidian7.Notice(newParent ? `Moved under ${this.titleOf(newParent)}` : `${this.titleOf(id)} is now a top-level task${oldHomes.length ? ` in ${oldHomes.map((h) => this.titleOf(h)).join(", ")}` : ""}`);
   },
   pickParent(id, showDone = this.isDone(id)) {
     const banned = /* @__PURE__ */ new Set([id, ...this.descendants(id)]);
@@ -5465,11 +5555,11 @@ function insertUnder(body, heading, entry, dateStr) {
 }
 
 // src/60-panel.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 var TOPS = [["projects", "Projects", ["briefcase", "folder"]], ["meetings", "Meetings", ["calendar"]], ["people", "People", ["users", "user"]], ["knowledge", "Knowledge", ["library", "book"]], ["warnings", "Warnings", ["alert-circle", "inbox"]], ["archive", "Archive", ["archive", "box"]]];
 var MEETINGS_IN_PANEL = 10;
 var CUR_GROUPS = { Area: [["projects", "Projects"], ["routine", "Routine work"], ["meetings", "Meetings"], ["knowledge", "Knowledge"]], Project: [["tasks", "Tasks"], ["meetings", "Meetings"], ["knowledge", "Knowledge"], ["people", "People"]] };
-var NavPanel = class extends import_obsidian9.ItemView {
+var NavPanel = class extends import_obsidian8.ItemView {
   constructor(leaf, P) {
     super(leaf);
     this.P = P;
@@ -5695,7 +5785,7 @@ var NavPanel = class extends import_obsidian9.ItemView {
     };
     const ch = r.createSpan({ cls: "pn-nav-chev" });
     if (kids.length && !node.alwaysOpen) {
-      (0, import_obsidian9.setIcon)(ch, "chevron-right");
+      (0, import_obsidian8.setIcon)(ch, "chevron-right");
       ch.toggleClass("is-open", open);
       ch.setAttr("aria-label", open ? "Collapse" : "Expand");
       ch.onclick = (e) => {
@@ -5703,7 +5793,7 @@ var NavPanel = class extends import_obsidian9.ItemView {
         setOpen(!open);
       };
     } else ch.addClass("is-empty");
-    if (node.icon) (0, import_obsidian9.setIcon)(r.createSpan({ cls: "pn-nav-icon" }), node.icon);
+    if (node.icon) (0, import_obsidian8.setIcon)(r.createSpan({ cls: "pn-nav-icon" }), node.icon);
     r.createSpan({ cls: "pn-nav-name", text: node.label });
     if (node.sub) r.createSpan({ cls: "pn-nav-sub", text: node.sub });
     if (node.count != null) r.createSpan({ cls: "pn-nav-count", text: String(node.count) });
@@ -5718,7 +5808,7 @@ var NavPanel = class extends import_obsidian9.ItemView {
         this.render();
       };
     }
-    if (node.pinned) (0, import_obsidian9.setIcon)(r.createSpan({ cls: "pn-nav-pin", attr: { "aria-label": "Pinned" } }), "pin");
+    if (node.pinned) (0, import_obsidian8.setIcon)(r.createSpan({ cls: "pn-nav-pin", attr: { "aria-label": "Pinned" } }), "pin");
     r.onclick = (e) => {
       if (node.group && !target) {
         if (kids.length) setOpen(!open);
@@ -5729,7 +5819,7 @@ var NavPanel = class extends import_obsidian9.ItemView {
     };
     r.oncontextmenu = (e) => {
       e.preventDefault();
-      const m = new import_obsidian9.Menu();
+      const m = new import_obsidian8.Menu();
       if (target) m.addItem((i) => i.setTitle("Open in new tab").onClick(() => P.openId(target, true)));
       if (target && P.nameOf(target)) {
         const on = P.pins.includes(target);
@@ -5754,7 +5844,7 @@ var NavPanel = class extends import_obsidian9.ItemView {
 };
 
 // src/80-plugin.ts
-var ProjectNotebook = class extends import_obsidian10.Plugin {
+var ProjectNotebook = class extends import_obsidian9.Plugin {
   async onload() {
     this.settings = Object.assign({}, DEFAULTS, await this.loadData());
     window.__pn = this;
@@ -5794,7 +5884,7 @@ var ProjectNotebook = class extends import_obsidian10.Plugin {
     })();
     let raw = null, problems = [];
     try {
-      raw = JSON.parse(await this.app.vault.adapter.read((0, import_obsidian10.normalizePath)(`${this.manifest.dir}/schema.json`)));
+      raw = JSON.parse(await this.app.vault.adapter.read((0, import_obsidian9.normalizePath)(`${this.manifest.dir}/schema.json`)));
     } catch (e) {
       problems = [`schema.json could not be read: ${e.message}`];
     }
@@ -5802,7 +5892,7 @@ var ProjectNotebook = class extends import_obsidian10.Plugin {
     if (problems.length) {
       this.schemaProblems = problems;
       console.error("PN schema", problems);
-      new import_obsidian10.Notice(`Project Notebook did not start: its schema.json is not usable.
+      new import_obsidian9.Notice(`Project Notebook did not start: its schema.json is not usable.
 ${problems.slice(0, 5).join("\n")}`, 0);
       return;
     }
@@ -5812,7 +5902,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     try {
       this.journal = new Journal(this);
     } catch (e) {
-      new import_obsidian10.Notice(`Project Notebook did not start: its Undo folder could not be made (${e.message}).`, 0);
+      new import_obsidian9.Notice(`Project Notebook did not start: its Undo folder could not be made (${e.message}).`, 0);
       return;
     }
     this.applyBodyClasses();
@@ -5823,7 +5913,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     this.registerView(PANEL, (leaf) => new NavPanel(leaf, this));
     this.app.workspace.onLayoutReady(() => this.start());
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-      if (!(file instanceof import_obsidian10.TFile) || !this.nameOf(file.basename)) return;
+      if (!(file instanceof import_obsidian9.TFile) || !this.nameOf(file.basename)) return;
       const on = this.pins.includes(file.basename);
       menu.addItem((i) => i.setTitle(on ? "Unpin from the panel" : "Pin to the panel").setIcon("pin").onClick(() => this.togglePin(file.basename)));
     }));
@@ -5832,7 +5922,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     const block = (mode) => (src, el, ctx) => {
       let cfg = {};
       try {
-        cfg = (0, import_obsidian10.parseYaml)(src) || {};
+        cfg = (0, import_obsidian9.parseYaml)(src) || {};
       } catch {
       }
       ctx.addChild(new Block(this, el, ctx.sourcePath, mode, cfg));
@@ -5993,7 +6083,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     }
   }
   choiceNotice(text, buttons, ms = 12e3) {
-    const n = new import_obsidian10.Notice(createFragment((d) => {
+    const n = new import_obsidian9.Notice(createFragment((d) => {
       d.createDiv({ text });
       const row = d.createDiv({ cls: "pn-notice-btns" });
       for (const [label, fn] of buttons) {
@@ -6037,7 +6127,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     return y && o.includes(y) ? [y] : [];
   }
   newMenu(e) {
-    const m = new import_obsidian10.Menu(), cur = this.mainFile()?.basename;
+    const m = new import_obsidian9.Menu(), cur = this.mainFile()?.basename;
     for (const n of ["Task", "Project", "Area", "Meeting", "Person"]) m.addItem((i) => i.setTitle(cap(TYPE_LABEL[n])).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
     m.addSeparator();
     for (const n of KNOWLEDGE) m.addItem((i) => i.setTitle(KNOWLEDGE_LABEL[n]).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
@@ -6048,7 +6138,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
       this.openNewForm("Note", ctx);
       return;
     }
-    const m = new import_obsidian10.Menu();
+    const m = new import_obsidian9.Menu();
     for (const n of KNOWLEDGE) m.addItem((i) => i.setTitle(KNOWLEDGE_LABEL[n]).onClick(() => this.openNewForm(n, ctx)));
     m.showAtMouseEvent(e);
   }
@@ -6096,7 +6186,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     return out;
   }
   objectMenu(id, e) {
-    const m = new import_obsidian10.Menu();
+    const m = new import_obsidian9.Menu();
     let g = 1;
     for (const a of this.pageActions(id)) {
       if (a.group !== g) {
@@ -6195,13 +6285,13 @@ ${problems.slice(0, 5).join("\n")}`, 0);
   // ---------- step 10: setup, and the fixed pages kept ----------
   pageText(p) {
     return `---
-${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { page: p.key } : {}, title: p.title })}---
+${(0, import_obsidian9.stringifyYaml)({ type: p.type, ...p.type === "page" ? { page: p.key } : {}, title: p.title })}---
 \`\`\`pn-page
 \`\`\`
 `;
   }
   missingPages() {
-    return PAGES.filter((p) => !(this.app.vault.getAbstractFileByPath(p.file) instanceof import_obsidian10.TFile));
+    return PAGES.filter((p) => !(this.app.vault.getAbstractFileByPath(p.file) instanceof import_obsidian9.TFile));
   }
   async ensurePages() {
     const miss = this.missingPages();
@@ -6210,7 +6300,7 @@ ${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     for (const p of miss) tx.createAt(p.file, { type: p.type, ...p.type === "page" ? { page: p.key } : {}, title: p.title }, "```pn-page\n```\n");
     const r = await this.runOrShow(tx);
     if (!r?.ok) return;
-    new import_obsidian10.Notice(`Project Notebook put back: ${miss.map((p) => p.title).join(", ")}.`, 8e3);
+    new import_obsidian9.Notice(`Project Notebook put back: ${miss.map((p) => p.title).join(", ")}.`, 8e3);
     this.note("pages-repaired", miss.map((p) => p.file));
   }
   async runSetup(name, areas) {
@@ -6242,7 +6332,7 @@ ${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     await this.ensurePanel(true);
     await this.openId(this.page("home"));
     const what = [...tx.changes.values()].map((c) => c.kind === "create" ? c.fm?.title || c.id : null).filter(Boolean);
-    new import_obsidian10.Notice(first ? `Set up. You = ${name}. Start with \u201C+ New\u201D in the Navigator.` : what.length ? `Made: ${what.join(", ")}.` : "Everything was already there.", 8e3);
+    new import_obsidian9.Notice(first ? `Set up. You = ${name}. Start with \u201C+ New\u201D in the Navigator.` : what.length ? `Made: ${what.join(", ")}.` : "Everything was already there.", 8e3);
     return true;
   }
   // ---------- the integrity check: every constraint over the whole vault ----------
@@ -6310,7 +6400,7 @@ ${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
         if (!this.trashTitles.has(p)) {
           try {
             const fmTxt = (await ad.read(p)).match(/^---\n([\s\S]*?)\n---/);
-            const y = fmTxt ? (0, import_obsidian10.parseYaml)(fmTxt[1]) : null;
+            const y = fmTxt ? (0, import_obsidian9.parseYaml)(fmTxt[1]) : null;
             this.trashTitles.set(p, y?.title != null ? String(y.title) : null);
           } catch {
             this.trashTitles.set(p, null);
@@ -6340,7 +6430,7 @@ ${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     const list = await ad.exists(".trash") ? (await ad.list(".trash")).files : [];
     const cands = list.filter((p) => re.test(p.split("/").pop()));
     if (!cands.length) {
-      new import_obsidian10.Notice(`Could not restore ${id}: not in .trash`);
+      new import_obsidian9.Notice(`Could not restore ${id}: not in .trash`);
       return { ok: false };
     }
     let best = cands[0], bm = -1;
@@ -6352,7 +6442,7 @@ ${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
       }
     }
     if (await ad.exists(origPath)) {
-      new import_obsidian10.Notice("Could not restore: a file with that name exists again");
+      new import_obsidian9.Notice("Could not restore: a file with that name exists again");
       return { ok: false };
     }
     const tx = new Tx(this, `Restore ${this.trashTitle(id) || id}`, { raw: true });
@@ -6360,7 +6450,7 @@ ${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     const c = tx.changes.get(id);
     const text = await ad.read(best);
     const fp = fmPart(text);
-    c.fm = fp ? (0, import_obsidian10.parseYaml)(fp.replace(/^---\n/, "").replace(/\n---\n?$/, "")) || {} : {};
+    c.fm = fp ? (0, import_obsidian9.parseYaml)(fp.replace(/^---\n/, "").replace(/\n---\n?$/, "")) || {} : {};
     c.body = text.slice(fp.length);
     const r = await this.runOrShow(tx);
     if (!r?.ok) return { ok: false };
@@ -6369,7 +6459,7 @@ ${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     } catch {
     }
     await this.refreshTrash();
-    new import_obsidian10.Notice(`Restored ${this.titleOf(id)}`);
+    new import_obsidian9.Notice(`Restored ${this.titleOf(id)}`);
     return { ok: true };
   }
   // ---------- our note view ----------
@@ -6403,7 +6493,7 @@ ${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     console.error("PN view", e);
     if (this.viewBroken) return;
     this.viewBroken = true;
-    new import_obsidian10.Notice("Project Notebook: its note view did not open, so notes stay in Obsidian's own view until a restart.", 0);
+    new import_obsidian9.Notice("Project Notebook: its note view did not open, so notes stay in Obsidian's own view until a restart.", 0);
   }
   async setOwnView(on) {
     this.settings.ownView = on;
@@ -6450,7 +6540,7 @@ ${(0, import_obsidian10.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     if (typeof this.app.workspace.updateTitle === "function") this.app.workspace.updateTitle();
     this.app.workspace.iterateAllLeaves((l) => {
       const v = l.view;
-      if (v instanceof import_obsidian10.MarkdownView && v.getMode() === "preview" && v.file !== f) v.previewMode.rerender(true);
+      if (v instanceof import_obsidian9.MarkdownView && v.getMode() === "preview" && v.file !== f) v.previewMode.rerender(true);
     });
   }
   // ---------- drill-down memory with Back and Forward ----------
