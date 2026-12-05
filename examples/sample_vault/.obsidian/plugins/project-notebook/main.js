@@ -1406,7 +1406,10 @@ var TitledView = class extends import_obsidian4.MarkdownView {
   constructor(leaf, P) {
     super(leaf);
     this.P = P;
-    const isTitleBox = (e) => e.target instanceof HTMLElement && (e.target.classList.contains("view-header-title") || e.target.classList.contains("inline-title"));
+    const isTitleBox = (e) => {
+      const n = e.target;
+      return n !== null && n.instanceOf(HTMLElement) && (n.classList.contains("view-header-title") || n.classList.contains("inline-title"));
+    };
     const wants = () => this.file && P.fm(this.file.basename)?.title != null && !P.isViewPage(this.file.basename) && this.getMode() !== "preview";
     const commit = async (el) => {
       const t = el.innerText.replace(/\s+/g, " ").trim();

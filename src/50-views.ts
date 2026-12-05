@@ -27,7 +27,8 @@ export class TitledView extends MarkdownView {
     super(leaf); this.P = P;
     // the header's title box and the inline title change the TITLE, not the file name (capture phase on our own
     // view's container). Only for notes with a `title`.
-    const isTitleBox = (e: Event): e is TitleBoxEvent => e.target instanceof HTMLElement && (e.target.classList.contains('view-header-title') || e.target.classList.contains('inline-title'));
+    // a cast, not `targetNode`: paste and cut are not UIEvents. Listened for on our container, so the target is a node
+    const isTitleBox = (e: Event): e is TitleBoxEvent => { const n = e.target as Node | null; return n !== null && n.instanceOf(HTMLElement) && (n.classList.contains('view-header-title') || n.classList.contains('inline-title')); };
     const wants = () => this.file && P.fm(this.file.basename)?.title != null && !P.isViewPage(this.file.basename) && this.getMode() !== 'preview';
     const commit = async (el: HTMLElement) => { const t = el.innerText.replace(/\s+/g, ' ').trim(); const cur = this.getDisplayText(); if (t && t !== cur) { P.note('title-box', { id: this.file!.basename, t }); await P.changeTitle(this.file!.basename, t); } else el.innerText = cur; };
     this.containerEl.addEventListener('keydown', e => {
