@@ -164,8 +164,10 @@ const ObjectModel = {
     const r = await this.run(tx); return !!r?.ok;
   },
   // ---------- meetings ----------
+  // person: an ID, or { name } for "+ New person" (made in the same action, BD8)
   async setAttendance(meeting, person, status) {
-    const tx = new Tx(this, `${this.titleOf(meeting)}: ${this.label(person)} ${status}`);
+    const tx = new Tx(this, `${this.titleOf(meeting)}: ${typeof person === 'string' ? this.label(person) : person.name} ${status}`);
+    person = this.peopleIn(tx, [person])[0];
     if (status === 'remove') tx.detach('Attendance', meeting, person);
     else if (tx.linkNotes('Attendance', meeting, person).length) tx.setLinkAttr('Attendance', meeting, person, 'status', status);
     else tx.attach('Attendance', meeting, person, { status });

@@ -157,6 +157,7 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 .pn-chipbtn { margin-left: 4px; padding: 0 8px !important; height: auto !important; }
 .pn-multi { max-height: 50vh; overflow-y: auto; margin: 8px 0; }
 .pn-multirow { display: block; padding: 3px 0; }
+.pn-multinew { margin-bottom: 6px; }
 .pn-setup .pn-checklist { border: 1px dashed var(--background-modifier-border); padding: 8px; border-radius: 6px; }
 .pn-hist.is-undone { opacity: 0.6; }
 .pn-dup { color: var(--text-warning); }

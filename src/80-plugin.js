@@ -143,10 +143,10 @@ class PnBuildD extends Plugin {
     m.showAtMouseEvent(e);
   }
   knowledgeMenu(e, ctx) { if (!e) { this.openNewForm('Note', ctx); return; } const m = new Menu(); for (const n of KNOWLEDGE) m.addItem(i => i.setTitle(KNOWLEDGE_LABEL[n]).onClick(() => this.openNewForm(n, ctx))); m.showAtMouseEvent(e); }
-  pickPerson(title, fn) { new PickModal(this, this.people().map(id => ({ label: this.label(id), id })), title, it => fn(it.id)).open(); }
+  pickPerson(title, fn) { new PickModal(this, this.people().map(id => ({ label: this.label(id), title: this.titleOf(id), id })), title, it => fn(it.isNew ? { name: it.value } : it.id), '+ New person').open(); }
   pickPeople(project) {
     const cur = new Set(this.store.targets('ProjectPerson', project));
-    new MultiPickModal(this, `People involved in ${this.titleOf(project)}`, this.people(), cur, async picked => { const tx = new Tx(this, `Involved people: ${this.titleOf(project)}`); for (const p of cur) if (!picked.has(p)) tx.detach('ProjectPerson', project, p); for (const p of picked) if (!cur.has(p)) tx.attach('ProjectPerson', project, p); await this.runOrShow(tx); }).open();
+    new MultiPickModal(this, `People involved in ${this.titleOf(project)}`, this.people(), cur, async (picked, news) => { const tx = new Tx(this, `Involved people: ${this.titleOf(project)}`); for (const p of cur) if (!picked.has(p)) tx.detach('ProjectPerson', project, p); for (const p of picked) if (!cur.has(p)) tx.attach('ProjectPerson', project, p); for (const p of this.peopleIn(tx, news.map(name => ({ name })))) tx.attach('ProjectPerson', project, p); await this.runOrShow(tx); }, '+ New person').open();
   }
   objectMenu(id, e) {
     const n = this.nameOf(id), m = new Menu(), add = (t, fn) => m.addItem(i => i.setTitle(t).onClick(fn));

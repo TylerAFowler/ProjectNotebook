@@ -1417,8 +1417,10 @@ const ObjectModel = {
     const r = await this.run(tx); return !!r?.ok;
   },
   // ---------- meetings ----------
+  // person: an ID, or { name } for "+ New person" (made in the same action, BD8)
   async setAttendance(meeting, person, status) {
-    const tx = new Tx(this, `${this.titleOf(meeting)}: ${this.label(person)} ${status}`);
+    const tx = new Tx(this, `${this.titleOf(meeting)}: ${typeof person === 'string' ? this.label(person) : person.name} ${status}`);
+    person = this.peopleIn(tx, [person])[0];
     if (status === 'remove') tx.detach('Attendance', meeting, person);
     else if (tx.linkNotes('Attendance', meeting, person).length) tx.setLinkAttr('Attendance', meeting, person, 'status', status);
     else tx.attach('Attendance', meeting, person, { status });
@@ -2269,22 +2271,40 @@ class TextPrompt extends Modal {
   constructor(P, title, value, onOk) { super(P.app); this.t = title; this.v = value; this.ok = onOk; }
   onOpen() { this.setTitle(this.t); const i = this.contentEl.createEl('input', { type: 'text', value: this.v || '' }); i.style.width = '100%'; i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); this.close(); this.ok(i.value); } }; setTimeout(() => { i.focus(); i.select(); }, 0); }
 }
+// newLabel: offer "+ New person: X" for what was typed (BD8), as the forms' person boxes do
 class PickModal extends SuggestModal {
-  constructor(P, items, placeholder, onPick) { super(P.app); this.items = items; this.onPick = onPick; this.setPlaceholder(placeholder); }
-  getSuggestions(q) { q = q.toLowerCase(); return this.items.filter(i => i.showDone || i.label.toLowerCase().includes(q)); }
+  constructor(P, items, placeholder, onPick, newLabel) { super(P.app); this.items = items; this.onPick = onPick; this.newLabel = newLabel; this.setPlaceholder(placeholder); }
+  getSuggestions(q) {
+    const t = q.trim(); q = q.toLowerCase(); const list = this.items.filter(i => i.showDone || i.label.toLowerCase().includes(q));
+    if (!this.newLabel || !t) return list;
+    const exact = this.items.find(i => norm(i.title || i.label) === norm(t));
+    return [...(exact ? [exact, ...list.filter(i => i !== exact)] : list), { label: exact ? `+ Create another ${t}` : `${this.newLabel}: ${t}`, isNew: true, value: t }];
+  }
   renderSuggestion(i, el) { el.createDiv({ text: i.label, cls: i.showDone ? 'pn-sub' : '' }); if (i.sub) el.createDiv({ cls: 'pn-sub', text: i.sub }); }
   onChooseSuggestion(i) { this.onPick(i); }
 }
-// tick several (Related to…, Involved people)
+// tick several (Related to…, Involved people); with `newLabel`, a name nobody has can be added as new (BD8)
 class MultiPickModal extends Modal {
-  constructor(P, title, ids, current, onSave) { super(P.app); this.P = P; this.t = title; this.ids = ids; this.sel = new Set(current); this.onSave = onSave; }
+  constructor(P, title, ids, current, onSave, newLabel) { super(P.app); this.P = P; this.t = title; this.ids = ids; this.sel = new Set(current); this.onSave = onSave; this.newLabel = newLabel; this.news = []; }
   onOpen() {
     const P = this.P, c = this.contentEl; this.setTitle(this.t); c.addClass('pn-form');
-    const fi = c.createEl('input', { type: 'text', attr: { placeholder: 'Filter' } }); fi.style.width = '100%';
+    const fi = c.createEl('input', { type: 'text', attr: { placeholder: this.newLabel ? 'Filter, or type a new name' : 'Filter' } }); fi.style.width = '100%';
     const box = c.createDiv({ cls: 'pn-multi' });
-    const draw = () => { box.empty(); const q = norm(fi.value); for (const id of this.ids) { if (q && !norm(P.titleOf(id)).includes(q)) continue; const l = box.createEl('label', { cls: 'pn-multirow' }); const cb = l.createEl('input', { type: 'checkbox' }); cb.checked = this.sel.has(id); cb.onchange = () => { if (cb.checked) this.sel.add(id); else this.sel.delete(id); }; l.appendText(` ${P.label(id)} `); l.createSpan({ cls: 'pn-sub', text: TYPE_LABEL[P.nameOf(id)] }); } if (!this.ids.length) box.createDiv({ cls: 'pn-empty', text: 'Nothing to pick yet.' }); };
+    const typed = () => fi.value.trim();
+    const canAdd = () => !!this.newLabel && !!typed() && !this.news.some(n => norm(n) === norm(typed()));
+    const exact = () => this.ids.some(id => norm(P.titleOf(id)) === norm(typed()));
+    const addNew = () => { if (!canAdd()) return; this.news.push(typed()); fi.value = ''; draw(); fi.focus(); };
+    const draw = () => {
+      box.empty(); const q = norm(fi.value);
+      if (canAdd()) btn(box, exact() ? `+ Create another ${typed()}` : `${this.newLabel}: ${typed()}`, addNew, 'pn-multinew');
+      for (const n of this.news) { const l = box.createEl('label', { cls: 'pn-multirow' }); const cb = l.createEl('input', { type: 'checkbox' }); cb.checked = true; cb.onchange = () => { this.news = this.news.filter(x => x !== n); draw(); }; l.appendText(` ${n} `); l.createSpan({ cls: 'pn-sub', text: 'new' }); }
+      for (const id of this.ids) { if (q && !norm(P.titleOf(id)).includes(q)) continue; const l = box.createEl('label', { cls: 'pn-multirow' }); const cb = l.createEl('input', { type: 'checkbox' }); cb.checked = this.sel.has(id); cb.onchange = () => { if (cb.checked) this.sel.add(id); else this.sel.delete(id); }; l.appendText(` ${P.label(id)} `); l.createSpan({ cls: 'pn-sub', text: TYPE_LABEL[P.nameOf(id)] }); }
+      if (!this.ids.length && !this.news.length && !canAdd()) box.createDiv({ cls: 'pn-empty', text: this.newLabel ? 'Nobody yet: type a name to add someone new.' : 'Nothing to pick yet.' });
+    };
     fi.oninput = draw; draw();
-    const row = c.createDiv({ cls: 'pn-ask-btns' }); btn(row, 'Save', () => { this.close(); this.onSave(this.sel); }, 'mod-cta');
+    // Enter in the box adds the typed name as new, unless someone listed has exactly that name
+    fi.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && canAdd() && !exact()) { e.preventDefault(); addNew(); } };
+    const row = c.createDiv({ cls: 'pn-ask-btns' }); btn(row, 'Save', () => { this.close(); this.onSave(this.sel, this.news); }, 'mod-cta');
     setTimeout(() => fi.focus(), 0);
   }
   onClose() { this.contentEl.empty(); }
@@ -2305,20 +2325,22 @@ class ReportModal extends Modal {
     btn(row, 'Copy the report', async () => { await navigator.clipboard.writeText(this.rows.map(r => `${r.id}\t${r.rule}\t${r.what}`).join('\n')); new Notice('Report copied'); });
   }
 }
-// the Undo history (Q36): newest first; Undo on an action, Redo on an undo
+// the Undo history (Q36): newest first; Undo on an action, Redo on an undo. Stays open after each one (BD7).
 class HistoryModal extends Modal {
-  constructor(P) { super(P.app); this.P = P; }
-  onOpen() {
-    const P = this.P, c = this.contentEl; this.setTitle('History'); c.addClass('pn-report');
+  constructor(P) { super(P.app); this.P = P; this.busy = false; }
+  onOpen() { this.setTitle('History'); this.contentEl.addClass('pn-report'); this.draw(); }
+  draw() {
+    const P = this.P, c = this.contentEl; c.empty();
     const h = [...P.journal.history].reverse();
     c.createDiv({ cls: 'pn-sub', text: `The last ${plural(h.length, 'action')} (kept: ${P.settings.undoHistory}). An action is undone only if the notes it changed are still as it left them.` });
     if (!h.length) c.createDiv({ cls: 'pn-empty', text: 'Nothing yet.' });
     for (const e of h) {
       const d = c.createDiv({ cls: 'pn-reprow pn-hist' + (e.undoneBy ? ' is-undone' : '') });
       d.createSpan({ text: e.title }); d.createSpan({ cls: 'pn-sub', text: `  ${moment(e.at).format('D MMM HH:mm')} · ${plural(e.steps.length, 'note')}${e.undoneBy ? ' · undone' : ''}` });
-      if (!e.undoneBy) btn(d, e.kind === 'undo' ? 'Redo' : 'Undo', async () => { this.close(); await P.undoEntryById(e.id); }, 'pn-repbtn');
+      if (!e.undoneBy) btn(d, e.kind === 'undo' ? 'Redo' : 'Undo', async () => { if (this.busy) return; this.busy = true; try { await P.undoEntryById(e.id); } finally { this.busy = false; this.draw(); } }, 'pn-repbtn');
     }
   }
+  onClose() { this.contentEl.empty(); }
 }
 // P11: one text box, Enter saves, date in words with backfill, no future dates, entry types
 class LogModal extends Modal {
@@ -2466,7 +2488,7 @@ class TaskForm extends FormBase {
     }
     // S2: the "Waiting on" shortcut
     const wi = this.field('Waiting on (shortcut)').createEl('input', { type: 'text', attr: { placeholder: 'Who you are waiting on: sets the owner and adds You to Notify when done' } });
-    this.sugs.push(new ListSuggest(this.app, wi, () => P.people().filter(x => !P.isYou(x)).map(id => ({ label: P.titleOf(id), title: P.titleOf(id), id })), i => { v.owners = [{ id: i.id }]; const y = P.you(); if (y && !v.notify.some(r => r.id === y)) v.notify.push({ id: y }); wi.value = ''; this.draws.owners(); this.draws.notify(); }));
+    this.sugs.push(new ListSuggest(this.app, wi, () => P.people().filter(x => !P.isYou(x)).map(id => ({ label: P.titleOf(id), title: P.titleOf(id), id })), i => { v.owners = [i.isNew ? { name: i.value } : { id: i.id }]; const y = P.you(); if (y && !v.notify.some(r => r.id === y)) v.notify.push({ id: y }); wi.value = ''; this.draws.owners(); this.draws.notify(); }, { allowNew: true }));
     this.chips('Notify when done', 'notify', this.personItems(), { people: true });
     if (!parent) this.chips('Related to (other projects and areas)', 'related', this.containerItems(['Project', 'Area']), { placeholder: 'Type a project or area' });
     const r3 = c.createDiv({ cls: 'pn-pair' });
@@ -2852,10 +2874,10 @@ class PnBuildD extends Plugin {
     m.showAtMouseEvent(e);
   }
   knowledgeMenu(e, ctx) { if (!e) { this.openNewForm('Note', ctx); return; } const m = new Menu(); for (const n of KNOWLEDGE) m.addItem(i => i.setTitle(KNOWLEDGE_LABEL[n]).onClick(() => this.openNewForm(n, ctx))); m.showAtMouseEvent(e); }
-  pickPerson(title, fn) { new PickModal(this, this.people().map(id => ({ label: this.label(id), id })), title, it => fn(it.id)).open(); }
+  pickPerson(title, fn) { new PickModal(this, this.people().map(id => ({ label: this.label(id), title: this.titleOf(id), id })), title, it => fn(it.isNew ? { name: it.value } : it.id), '+ New person').open(); }
   pickPeople(project) {
     const cur = new Set(this.store.targets('ProjectPerson', project));
-    new MultiPickModal(this, `People involved in ${this.titleOf(project)}`, this.people(), cur, async picked => { const tx = new Tx(this, `Involved people: ${this.titleOf(project)}`); for (const p of cur) if (!picked.has(p)) tx.detach('ProjectPerson', project, p); for (const p of picked) if (!cur.has(p)) tx.attach('ProjectPerson', project, p); await this.runOrShow(tx); }).open();
+    new MultiPickModal(this, `People involved in ${this.titleOf(project)}`, this.people(), cur, async (picked, news) => { const tx = new Tx(this, `Involved people: ${this.titleOf(project)}`); for (const p of cur) if (!picked.has(p)) tx.detach('ProjectPerson', project, p); for (const p of picked) if (!cur.has(p)) tx.attach('ProjectPerson', project, p); for (const p of this.peopleIn(tx, news.map(name => ({ name })))) tx.attach('ProjectPerson', project, p); await this.runOrShow(tx); }, '+ New person').open();
   }
   objectMenu(id, e) {
     const n = this.nameOf(id), m = new Menu(), add = (t, fn) => m.addItem(i => i.setTitle(t).onClick(fn));
