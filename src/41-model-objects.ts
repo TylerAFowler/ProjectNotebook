@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // Steps 6 to 9 for everything but tasks: titles, projects, areas, meetings, people, containers and the archive,
 // knowledge, related work. Each action is one transaction; questions are asked before it runs and gathered (merged by

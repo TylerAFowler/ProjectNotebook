@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // Step 2: the relationship engine. One Relationship description per schema entry (how many, kind, storage), two
 // storage forms (Pointer: a property on the From side; LinkNote: one small note per link in Links/), and an in-memory

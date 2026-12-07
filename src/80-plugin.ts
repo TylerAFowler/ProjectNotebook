@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // The plugin: wiring, events, commands, setup, the integrity check, panel state, our note view, drill-down memory
 // =====================================================================================================

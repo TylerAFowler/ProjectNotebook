@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // Our note view: Obsidian's own note view with only the tab text changed
 // =====================================================================================================

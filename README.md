@@ -85,3 +85,9 @@ You need Obsidian 1.13.0 or later (desktop) and, to build, Node.js 18 or later.
 5. **Set up:** "Welcome to Project Notebook" opens: enter your name and, optionally, your areas. It also shows two
    things to do yourself once: hide `Links/` from search (Settings › Files and links › Excluded files) and the keybinds above.
 6. Start from **+ New** at the top of the Navigator.
+
+## License
+
+Copyright 2026 Tyler Fowler
+
+Apache License 2.0: see [`LICENSE`](LICENSE). Using the plugin in your own vault asks nothing of you. If you share the code, changed or not, including commercially, keep the license, the copyright notices and the credit lines in [`NOTICE`](NOTICE), and mark the files you changed. It also gives you a license to any patents contributors hold on what they contributed.

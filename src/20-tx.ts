@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // Step 3: transactions. Every write the app makes goes through one: the action collects a change set (create, set a
 // property, edit the body, attach, detach, trash); the change set is checked against the constraints on an overlay
