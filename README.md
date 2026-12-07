@@ -88,4 +88,6 @@ You need Obsidian 1.13.0 or later (desktop) and, to build, Node.js 18 or later.
 
 ## License
 
-Apache License 2.0: see [`LICENSE`](LICENSE). You may use, change and share the code, including commercially, as long as you keep the license and copyright notices and mark the files you changed. It also gives you a license to any patents contributors hold on what they contributed.
+Copyright 2026 Tyler Fowler
+
+Apache License 2.0: see [`LICENSE`](LICENSE). Using the plugin in your own vault asks nothing of you. If you share the code, changed or not, including commercially, keep the license, the copyright notices and the credit lines in [`NOTICE`](NOTICE), and mark the files you changed. It also gives you a license to any patents contributors hold on what they contributed.
