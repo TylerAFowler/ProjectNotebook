@@ -1,4 +1,4 @@
-// Builds the plugin: bundles src/*.ts (entry src/80-plugin.ts) into main.js with esbuild, as Obsidian's sample plugin
+// Builds the plugin: bundles src/ (entry src/ProjectNotebook.ts) into main.js with esbuild, as Obsidian's sample plugin
 // does. esbuild only strips the types; the type check is separate: npm run typecheck.
 //   node build.mjs                      build main.js (ignored by Git)
 //   node build.mjs examples/demo_vault ...    build, then install the plugin into each vault given
@@ -18,7 +18,7 @@ await esbuild.build({
       + ' * Copyright 2026 Tyler Fowler. Licensed under the Apache License, Version 2.0.\n'
       + ' * https://github.com/TylerAFowler/ProjectNotebook */',
   },
-  entryPoints: [at('src', '80-plugin.ts')],
+  entryPoints: [at('src', 'ProjectNotebook.ts')],
   bundle: true,
   // provided by Obsidian at run time, never bundled
   external: [

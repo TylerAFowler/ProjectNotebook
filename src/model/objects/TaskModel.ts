@@ -4,18 +4,28 @@
 // Step 6, tasks. Derived values (parents, owners, order, "2/4", "next:", split / block, waiting on / blocked by, list
 // membership, next action) and every write a task has, each one transaction. Methods are mixed into the plugin.
 // =====================================================================================================
-import { Notice, TFile } from 'obsidian';
-import { PAGES, TYPE_LABEL, today, esc, plural, cap, titleText, textKey, shownValue, LAST } from './00-head';
-import type { Fm } from './00-head';
-import type { Edge } from './10-store';
-import { Refused, Tx, TxRunner } from './20-tx';
-import type { TxError } from './20-tx';
-import { D, StoreView } from './30-rules';
-import { PERSON_BODY } from './41-model-objects';
-import { ask, PickModal, MultiPickModal } from './70-forms';
-import type { PersonRef, PickItem, FormV, AskButton } from './70-forms';
-import type ProjectNotebook from './80-plugin';
-import type { RelName } from './schema-types';
+import { TFile, Notice } from 'obsidian';
+import { ask } from '../../dialogs/Ask';
+import type { AskButton } from '../../dialogs/Ask';
+import { MultiPickModal } from '../../dialogs/MultiPickModal';
+import type { PersonRef, FormV } from '../../forms/types';
+import { PickModal } from '../../palettes/PickModal';
+import type { PickItem } from '../../palettes/PickModal';
+import type ProjectNotebook from '../../ProjectNotebook';
+import type { RelName } from '../../schema-types';
+import { PAGES, LAST, TYPE_LABEL } from '../../shared/constants';
+import { today } from '../../shared/dates';
+import { plural, cap, esc } from '../../shared/util';
+import { titleText, shownValue, textKey } from '../properties';
+import type { Fm } from '../properties';
+import { D } from '../rules/D';
+import { StoreView } from '../rules/StoreView';
+import type { Edge } from '../store/types';
+import { Refused } from '../transactions/errors';
+import type { TxError } from '../transactions/errors';
+import { Tx } from '../transactions/Tx';
+import { TxRunner } from '../transactions/TxRunner';
+import { PERSON_BODY } from './ObjectModel';
 
 // what createTask takes: IDs for links; new people as { name }, made in the same transaction
 export interface TaskInput {

@@ -1,26 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
+// Project Notebook, built from the object definitions (schema.json, generated from the design notes): the schema in
+// code, one relationship engine (pointers and link notes, in-memory indexes), transactions with a journal outside the
+// vault, Undo / Redo from the journal history, rules (constraints and expectations), containers and archive,
+// knowledge, a first-run setup and pages drawn by the plugin. Undocumented Obsidian calls and page-structure reads are
+// only the approved ones, each guarded so the plugin carries on without it.
 // =====================================================================================================
 // The plugin: wiring, events, commands, setup, the integrity check, panel state, our note view, drill-down memory
 // =====================================================================================================
-import { Plugin, Notice, Menu, parseYaml, stringifyYaml, normalizePath, TFile, MarkdownView } from 'obsidian';
-import type { WorkspaceLeaf, MarkdownPostProcessorContext, HoverPopover, HoverParent, Hotkey } from 'obsidian';
+import { Plugin, normalizePath, Notice, TFile, parseYaml, Menu, stringifyYaml, MarkdownView } from 'obsidian';
+import type { WorkspaceLeaf, MarkdownPostProcessorContext, Hotkey, HoverPopover, HoverParent } from 'obsidian';
 import { Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { arr, norm, DEFAULTS, VIEW, PANEL, PREVIEW_CLOSE_MS, STATE_DIR, PAGES, BUILT, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, REL_LABEL, sleep, esc, plural, cap, fmPart, iconOr, undocumented, Schema } from './00-head';
-import type { Host, Settings as PnSettings, SchemaJson } from './00-head';
-import { Store } from './10-store';
-import type { Edge } from './10-store';
-import { Tx, Journal, TxRunner } from './20-tx';
-import type { CreateChange, Problem } from './20-tx';
-import { StoreView, Rules } from './30-rules';
-import { TaskModel } from './40-model-tasks';
-import { PERSON_BODY, bodyFor, ObjectModel } from './41-model-objects';
-import { TitledView, Block, headingHideField, livePreviewTitles, redrawLivePreviewTitles } from './50-views';
-import type { LiveChild, MaybeFileView } from './50-views';
-import { NavPanel } from './60-panel';
-import { TextPrompt, PickModal, MultiPickModal, ReportModal, HistoryModal, LogModal, TaskForm, NoteForm, SetupModal, Settings, TitleLinkSuggest, NavigationPalette, ActionPalette } from './70-forms';
-import type { NewContext, PersonRef, ReportRow, FormName } from './70-forms';
+import { NavPanel } from './components/NavPanel';
+import { TitledView } from './components/TitledView';
+import type { MaybeFileView } from './components/TitledView';
+import { HistoryModal } from './dialogs/HistoryModal';
+import { MultiPickModal } from './dialogs/MultiPickModal';
+import { ReportModal } from './dialogs/ReportModal';
+import type { ReportRow } from './dialogs/ReportModal';
+import { TextPrompt } from './dialogs/TextPrompt';
+import { headingHideField, livePreviewTitles, redrawLivePreviewTitles } from './editor/livePreview';
+import { TitleLinkSuggest } from './editor/TitleLinkSuggest';
+import { LogModal } from './forms/LogModal';
+import { NoteForm } from './forms/NoteForm';
+import type { FormName } from './forms/NoteForm';
+import { SetupModal } from './forms/SetupModal';
+import { TaskForm } from './forms/TaskForm';
+import type { NewContext, PersonRef } from './forms/types';
+import type { Host } from './model/Host';
+import { ObjectModel, PERSON_BODY, bodyFor } from './model/objects/ObjectModel';
+import { TaskModel } from './model/objects/TaskModel';
+import { fmPart } from './model/properties';
+import { Rules } from './model/rules/Rules';
+import { StoreView } from './model/rules/StoreView';
+import { Schema } from './model/schema/Schema';
+import type { SchemaJson } from './model/schema/SchemaJson';
+import { Store } from './model/store/Store';
+import type { Edge } from './model/store/types';
+import { Journal } from './model/transactions/Journal';
+import { Tx } from './model/transactions/Tx';
+import { TxRunner } from './model/transactions/TxRunner';
+import type { Problem, CreateChange } from './model/transactions/types';
+import { undocumented } from './obsidian/undocumented';
+import { ActionPalette } from './palettes/ActionPalette';
+import { NavigationPalette } from './palettes/NavigationPalette';
+import { PickModal } from './palettes/PickModal';
+import { DEFAULTS } from './settings/Settings';
+import type { Settings as PnSettings } from './settings/Settings';
+import { SettingsTab } from './settings/SettingsTab';
+import { VIEW, PANEL, STATE_DIR, BUILT, TYPE_LABEL, KNOWLEDGE, KNOWLEDGE_LABEL, PAGES, REL_LABEL, PREVIEW_CLOSE_MS } from './shared/constants';
+import { iconOr, cap, norm, plural, esc, sleep, arr } from './shared/util';
+import { Block } from './views/Block';
+import type { LiveChild } from './views/Block';
 
 declare global { interface Window { __pn?: ProjectNotebook } }
 // the Navigator's per-device state (nav-<device>.json)
@@ -97,7 +129,7 @@ class ProjectNotebook extends Plugin implements Host {
     this.registerEditorSuggest(new TitleLinkSuggest(this));
     this.commands();
     this.addRibbonIcon(iconOr('book-open', 'folder'), 'Project Notebook: Navigator', () => this.ensurePanel(true));
-    this.addSettingTab(new Settings(this));
+    this.addSettingTab(new SettingsTab(this));
   }
   async start() {
     const t0 = performance.now();

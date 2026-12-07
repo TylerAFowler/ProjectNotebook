@@ -6,14 +6,21 @@
 // count) when one action touches many objects. Methods are mixed into the plugin.
 // =====================================================================================================
 import { Notice, TFile, MarkdownView } from 'obsidian';
-import { arr, norm, HANGING, KNOWLEDGE, TYPE_LABEL, today, esc, plural, textKey, isBlank, shownValue, LAST, fmPart, conversionFor, propErrorText } from './00-head';
-import { Tx, TxRunner } from './20-tx';
-import { ask, ArchiveDialog, PickModal, MultiPickModal } from './70-forms';
-import type { FormV, PersonRef } from './70-forms';
-import type ProjectNotebook from './80-plugin';
-import type { RelDef } from './00-head';
-import type { Rules } from './30-rules';
-import type { ObjectName, Props, RelName } from './schema-types';
+import { ArchiveDialog } from '../../dialogs/ArchiveDialog';
+import { ask } from '../../dialogs/Ask';
+import { MultiPickModal } from '../../dialogs/MultiPickModal';
+import type { FormV, PersonRef } from '../../forms/types';
+import { PickModal } from '../../palettes/PickModal';
+import type ProjectNotebook from '../../ProjectNotebook';
+import type { ObjectName, Props, RelName } from '../../schema-types';
+import { LAST, KNOWLEDGE, TYPE_LABEL, HANGING } from '../../shared/constants';
+import { today } from '../../shared/dates';
+import { arr, norm, plural, esc } from '../../shared/util';
+import { textKey, isBlank, shownValue, propErrorText, conversionFor, fmPart } from '../properties';
+import type { Rules } from '../rules/Rules';
+import type { RelDef } from '../schema/SchemaJson';
+import { Tx } from '../transactions/Tx';
+import { TxRunner } from '../transactions/TxRunner';
 
 // the form fields that hold links, per relationship (linkFields)
 type Expectation = Rules['expectationsList'][number]; // the HANGING rules are expectations
@@ -222,7 +229,7 @@ export const ObjectModel = {
   },
   // ---------- containers and the archive (IContainer) ----------
   canOwnMark(id: string) { return this.store.schema.relationships.ArchivedIn.from.types.includes(this.nameOf(id)!) && !this.isYou(id); },
-  // Archive and Restore: one tree dialog with tick boxes (ArchiveDialog, 70-forms.js); the boxes follow the rule
+  // Archive and Restore: one tree dialog with tick boxes (ArchiveDialog); the boxes follow the rule
   archive(id: string) { if (this.archived(id)) { new Notice(`${this.titleOf(id)} is already archived.`); return; } new ArchiveDialog(this, id, 'archive').open(); },
   restore(id: string) { if (!this.archived(id)) { new Notice(`${this.titleOf(id)} is not archived.`); return; } new ArchiveDialog(this, id, 'restore').open(); },
   // marks: ids to mark (archive) or unmark (restore), one action, one Undo

@@ -6,11 +6,17 @@
 // index per relationship, built from Obsidian's metadata cache at start and kept up to date on change events.
 // Everything is keyed by ID (= the file's basename), so a folder never matters.
 // =====================================================================================================
-import { TFile, parseYaml } from 'obsidian';
+import { parseYaml, TFile } from 'obsidian';
 import type { App, TAbstractFile } from 'obsidian';
-import { linkParts, keysOf, typeFits, titleText, textKey, LAST } from './00-head';
-import type { Host, Schema, Fm } from './00-head';
-import type { ObjectName, RelName } from './schema-types';
+import type { RelName, ObjectName } from '../../schema-types';
+import { LAST } from '../../shared/constants';
+import { keysOf } from '../../shared/util';
+import type { Host } from '../Host';
+import { typeFits, linkParts, textKey } from '../properties';
+import type { Fm } from '../properties';
+import { Obj, buildAccessors } from '../schema/Obj';
+import type { Schema } from '../schema/Schema';
+import type { Edge, Resolved } from './types';
 
 // a note named by an ID whose properties cannot be read (broken YAML, or no property block): known by its ID, read
 // from and written to by nothing (step 4c). `line` is the line in the file (the opening --- is line 1)
@@ -33,22 +39,6 @@ export function brokenReason(text: string): Broken | null {
     const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0]!.replace(/ at line \d+, column \d+:?$/, '');
     return { line: typeof lp === 'number' ? lp + 1 : null, message: msg };
   }
-}
-
-// one link between two objects, as stored: a pointer property on the From note (via null) or a link note (via its ID)
-export interface Edge { rel: RelName; from: string; to: string | null; text: string; via: string | null; attrs: Fm; bad?: boolean }
-export interface Resolved { to: string | null; text: string; bad?: boolean; typed?: boolean }
-// the vault read the same way now (StoreView) or as a transaction will leave it (TxView): what rules are checked on
-export interface View {
-  schema: Schema;
-  exists(id: string | null | undefined): boolean;
-  fm(id: string | null | undefined): Fm | null | undefined;
-  nameOf(id: string | null | undefined): ObjectName | null;
-  title(id: string): string;
-  hasError(id: string | null | undefined): boolean; // a property error: broken YAML or a value of the wrong type
-  out(rel: RelName, id: string): Edge[];
-  inn(rel: RelName, id: string): Edge[];
-  target(rel: RelName, id: string): string | null;
 }
 
 export class Store {
@@ -233,36 +223,4 @@ export class Store {
     return many === '0..n' ? objs : objs[0] || null;
   }
   allEdges(rel: RelName) { const out: Edge[] = []; for (const l of this.out.get(rel)?.values() || []) out.push(...l); return out; }
-}
-
-// Thin object classes over Obsidian's live metadata (no copies). Accessors are generated from the schema: each
-// relationship end gives its type a getter named after the end (`task.parent`, `task.owners`, `area.projects`), and
-// each attribute a getter in camelCase (`task.doneDate`).
-// The getters are added at run time per type and not typed (nothing in the plugin uses them yet).
-export class Obj {
-  S: Store; id: string;
-  constructor(S: Store, id: string) { this.S = S; this.id = id; }
-  get file() { return this.S.file(this.id); }
-  get fm() { return this.S.fm(this.id) || {}; }
-  get name() { return this.S.nameOf(this.id); }
-  get title() { return titleText(this.fm.title, this.id); }
-  toString() { return `${this.name}(${this.id})`; }
-}
-function buildAccessors(schema: Schema) {
-  const classes: Partial<Record<ObjectName, typeof Obj>> = {};
-  const camel = (s: string) => s.replace(/_([a-z])/g, (a, c: string) => c.toUpperCase());
-  for (const name of keysOf(schema.objects)) {
-    const o = schema.objects[name];
-    const cls = class extends Obj {}; Object.defineProperty(cls, 'name', { value: name });
-    const def = (prop: string, get: (this: Obj) => unknown) => { if (!Object.getOwnPropertyDescriptor(cls.prototype, prop)) Object.defineProperty(cls.prototype, prop, { get, configurable: true }); };
-    for (const rn of keysOf(schema.relationships)) {
-      const r = schema.relationships[rn];
-      if (r.storage.form === 'ObsidianIndex') continue;
-      if (r.from.types.includes(name)) def(r.from.name, function () { return this.S.nav(rn, 'from', this.id, r.from.many); });
-      if (r.to.types.includes(name)) def(r.to.name, function () { return this.S.nav(rn, 'to', this.id, r.to.many); });
-    }
-    for (const a of o.attributes) def(camel(a.name), function () { return this.fm[a.name]; });
-    classes[name] = cls;
-  }
-  return classes;
 }

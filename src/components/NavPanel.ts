@@ -7,9 +7,11 @@
 // =====================================================================================================
 import { ItemView, setIcon, Menu } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
-import type ProjectNotebook from './80-plugin';
-import { PANEL, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, today, cap, iconOr, LAST } from './00-head';
-import { shortDate, btn } from './50-views';
+import type ProjectNotebook from '../ProjectNotebook';
+import { PANEL, KNOWLEDGE, KNOWLEDGE_LABEL, TYPE_LABEL, LAST } from '../shared/constants';
+import { today } from '../shared/dates';
+import { iconOr, cap } from '../shared/util';
+import { shortDate, btn } from '../views/draw';
 
 // a row of the tree: a note (id), a fixed top entry (top), or a group of rows (group)
 interface NavNode {
