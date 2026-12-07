@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // Questions, pickers and forms. Every question is Obsidian's public ConfirmationModal (decided 3 Dec 2026).
 // =====================================================================================================

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // Step 6, tasks. Derived values (parents, owners, order, "2/4", "next:", split / block, waiting on / blocked by, list
 // membership, next action) and every write a task has, each one transaction. Methods are mixed into the plugin.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // Project Notebook, built from the object definitions (schema.json, generated from the design notes): the schema in
 // code, one relationship engine (pointers and link notes, in-memory indexes), transactions with a journal outside the
 // vault, Undo / Redo from the journal history, rules (constraints and expectations), containers and archive,

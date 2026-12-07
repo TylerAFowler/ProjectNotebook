@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // Step 5: rules. A Rule has an id (the schema's), a type and a check. Constraints are checked in every transaction
 // before any write and block it (never muted). Expectations never block: an action started from a form that would

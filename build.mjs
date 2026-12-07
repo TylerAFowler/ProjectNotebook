@@ -13,7 +13,11 @@ const at = (...p) => path.join(root, ...p);
 
 await esbuild.build({
   absWorkingDir: root, // main.js names each module by its path from here, so the output is the same wherever it is built
-  banner: { js: '/* Project Notebook: bundled by esbuild from the TypeScript source in src/ (see the repository). */' },
+  banner: {
+    js: '/* Project Notebook: bundled by esbuild from the TypeScript source in src/.\n'
+      + ' * Copyright 2026 Tyler Fowler. Licensed under the Apache License, Version 2.0.\n'
+      + ' * https://github.com/TylerAFowler/ProjectNotebook */',
+  },
   entryPoints: [at('src', '80-plugin.ts')],
   bundle: true,
   // provided by Obsidian at run time, never bundled

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // The Navigator (NavigatorView): Home, pins, Current (one up from where you are), Recent
 // (one entry per hierarchy), areas, then the views. Containment only; arrow = expand, name = open; titles, never
