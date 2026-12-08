@@ -6,3 +6,4 @@ node_modules/
 .trash/
 # build output of build.mjs (the example vaults carry their own copy)
 /main.js
+definitions.xlsx
