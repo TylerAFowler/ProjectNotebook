@@ -5,25 +5,24 @@
 // =====================================================================================================
 import { MarkdownView } from 'obsidian';
 import type { View, TFile, WorkspaceLeaf, ViewStateResult } from 'obsidian';
-import { titleText } from '../model/properties';
+import { titleText } from '../objects/propertyValues';
 import type ProjectNotebook from '../ProjectNotebook';
 import { VIEW } from '../shared/constants';
 
-type PN = ProjectNotebook;
 // a view that may show a file (FileView and its kind; other views have none)
 export type MaybeFileView = View & { file?: TFile | null };
 type TitleBoxEvent = Event & { target: HTMLElement };
 
 export class TitledView extends MarkdownView {
-  declare P: PN; declare _done: boolean;
-  constructor(leaf: WorkspaceLeaf, P: PN) {
-    super(leaf); this.P = P;
+  declare plugin: ProjectNotebook; declare _done: boolean;
+  constructor(leaf: WorkspaceLeaf, plugin: ProjectNotebook) {
+    super(leaf); this.plugin = plugin;
     // the header's title box and the inline title change the TITLE, not the file name (capture phase on our own
     // view's container). Only for notes with a `title`.
     // a cast, not `targetNode`: paste and cut are not UIEvents. Listened for on our container, so the target is a node
     const isTitleBox = (e: Event): e is TitleBoxEvent => { const n = e.target as Node | null; return n !== null && n.instanceOf(HTMLElement) && (n.classList.contains('view-header-title') || n.classList.contains('inline-title')); };
-    const wants = () => this.file && P.fm(this.file.basename)?.title != null && !P.isViewPage(this.file.basename) && this.getMode() !== 'preview';
-    const commit = async (el: HTMLElement) => { const t = el.innerText.replace(/\s+/g, ' ').trim(); const cur = this.getDisplayText(); if (t && t !== cur) { P.note('title-box', { id: this.file!.basename, t }); await P.changeTitle(this.file!.basename, t); } else el.innerText = cur; };
+    const wants = () => this.file && plugin.frontMatter(this.file.basename)?.title != null && !plugin.isViewPage(this.file.basename) && this.getMode() !== 'preview';
+    const commit = async (el: HTMLElement) => { const t = el.innerText.replace(/\s+/g, ' ').trim(); const cur = this.getDisplayText(); if (t && t !== cur) { plugin.note('title-box', { id: this.file!.basename, t }); await plugin.changeTitle(this.file!.basename, t); } else el.innerText = cur; };
     this.containerEl.addEventListener('keydown', e => {
       if (!isTitleBox(e) || !wants()) return;
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this._done = true; commit(e.target).then(() => { e.target.blur(); this._done = false; }); }
@@ -33,7 +32,7 @@ export class TitledView extends MarkdownView {
     // a view's title is fixed, and Reading view is for reading: there the title boxes take no typing (also
     // from F2 to rename), and leaving one puts the title back before Obsidian's own handler could rename the file. Titles change
     // from the Edit form, the Change title command, or the title boxes in Editing view
-    const fixed = () => this.file && (P.isViewPage(this.file.basename) || this.getMode() === 'preview');
+    const fixed = () => this.file && (plugin.isViewPage(this.file.basename) || this.getMode() === 'preview');
     const MOVE = ['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Shift', 'Control', 'Alt', 'Meta'];
     this.containerEl.addEventListener('keydown', e => {
       if (!isTitleBox(e) || !fixed() || MOVE.includes(e.key) || ((e.ctrlKey || e.metaKey) && ['c', 'a'].includes(e.key.toLowerCase()))) return;
@@ -43,8 +42,8 @@ export class TitledView extends MarkdownView {
     for (const ev of ['beforeinput', 'paste', 'drop', 'cut']) this.containerEl.addEventListener(ev, e => { if (isTitleBox(e) && fixed()) { e.preventDefault(); e.stopPropagation(); } }, true);
     this.containerEl.addEventListener('blur', e => { if (!isTitleBox(e) || !fixed()) return; e.stopPropagation(); e.target.innerText = this.getDisplayText(); }, true);
   }
-  async onLoadFile(file: TFile) { await super.onLoadFile(file); this.containerEl.toggleClass('pn-fixed-title', this.P.isViewPage(file.basename)); }
+  async onLoadFile(file: TFile) { await super.onLoadFile(file); this.containerEl.toggleClass('pn-fixed-title', this.plugin.isViewPage(file.basename)); }
   getViewType() { return VIEW; }
-  getDisplayText() { const id = this.file?.basename; return id && this.P.fm(id)?.title != null ? titleText(this.P.fm(id).title, id) : super.getDisplayText(); }
+  getDisplayText() { const id = this.file?.basename; return id && this.plugin.frontMatter(id)?.title != null ? titleText(this.plugin.frontMatter(id).title, id) : super.getDisplayText(); }
   async setState(state: unknown, result: ViewStateResult) { const swap = !!(state as { pnSwap?: boolean } | null)?.pnSwap; await super.setState(state, result); if (swap && result) result.history = false; }
 }

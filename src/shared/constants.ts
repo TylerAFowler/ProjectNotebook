@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import type { ObjectName, ExpectationId, RelName } from '../schema-types';
+import type { ObjectName, ExpectationId, RelName } from '../schema/schema-types';
 
 export const VIEW = 'project-notebook-note';       // our note view's type
-export const PANEL = 'project-notebook-panel';     // the Navigator (NavigatorView)
+export const PANEL = 'project-notebook-panel';     // the Navigator (NavigatorPanel)
 export const PREVIEW_CLOSE_MS = 100;               // a link preview closes this long after the mouse leaves it
 export const STATE_DIR = '.project-notebook';      // plugin state in the vault (pins, Navigator, panel, exceptions)
 // the "…-has-home" expectations behind the Hanging switch, and the type each one is about
@@ -27,7 +27,7 @@ export const BUILT: readonly string[] = ['Task', 'Project', 'Area', 'Meeting', '
 export const KNOWLEDGE = ['Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'] as const satisfies readonly ObjectName[];
 export const KNOWLEDGE_LABEL: Record<string, string> = { Note: 'Note', Runbook: 'Runbook', WriteUp: 'Write-up', FilePath: 'File path', WebLink: 'Web link' } satisfies Record<typeof KNOWLEDGE[number], string>;
 export const TYPE_LABEL: Record<string, string> = { Task: 'task', Project: 'project', Area: 'area', Meeting: 'meeting', Person: 'person', ...Object.fromEntries(KNOWLEDGE.map(k => [k, KNOWLEDGE_LABEL[k]!.toLowerCase()])) } satisfies Partial<Record<ObjectName, string>>;
-export const REL_LABEL: Record<string, string> = { Attendance: 'attendance at', KnowledgeFor: 'knowledge related to', KnowledgeIn: 'knowledge of', ProjectRelatedTo: 'related area of', MeetingIn: 'meeting of', NextAction: 'next action of', NotifyWhenDone: 'tell them about', ProjectInArea: 'area of', ProjectPerson: 'involved in', RelatedTo: 'related to', SubtaskOf: 'subtask of', TaskFromMeeting: 'action item from', TaskIn: 'task in', TaskOwner: 'owner of' } satisfies Partial<Record<RelName, string>>;
+export const RELATIONSHIP_LABEL: Record<string, string> = { Attendance: 'attendance at', KnowledgeFor: 'knowledge related to', KnowledgeIn: 'knowledge of', ProjectRelatedTo: 'related area of', MeetingIn: 'meeting of', NextAction: 'next action of', NotifyWhenDone: 'tell them about', ProjectInArea: 'area of', ProjectPerson: 'involved in', RelatedTo: 'related to', SubtaskOf: 'subtask of', TaskFromMeeting: 'action item from', TaskIn: 'task in', TaskOwner: 'owner of' } satisfies Partial<Record<RelName, string>>;
 // sort keys for values that may be unreadable: text that cannot be read sorts last (nulls last, the user, 5 Dec 2026)
 export const LAST = '\uffff';
 export const NOT_REMOVED = `${STATE_DIR}/not-removed`;

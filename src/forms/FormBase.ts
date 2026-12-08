@@ -1,63 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { Modal } from 'obsidian';
-import { ask } from '../dialogs/Ask';
-import { Refused } from '../model/transactions/errors';
-import type { TxError } from '../model/transactions/errors';
-import type { PickItem } from '../palettes/PickModal';
+import { ask } from '../dialogs/AskDialog';
+import { Refused } from '../concepts/transactions/errors';
+import type { TransactionError } from '../concepts/transactions/errors';
+import type { PickItem } from '../palettes/PickPalette';
 import type ProjectNotebook from '../ProjectNotebook';
 import { TYPE_LABEL } from '../shared/constants';
-import { norm } from '../shared/util';
-import { btn } from '../views/draw';
+import { normalizeText } from '../shared/util';
+import { addButton } from '../views/draw';
 import { ListSuggest } from './ListSuggest';
-import type { FormV, PersonRef } from './types';
+import type { FormValues, PersonRef } from './types';
 
-type PN = ProjectNotebook;
 export type TextKey = 'title' | 'target' | 'branch' | 'role' | 'org' | 'email' | 'phone' | 'time' | 'frequency' | 'url' | 'path' | 'started';
 type ChipKey = 'homes' | 'related' | 'areas' | 'relatedAreas' | 'owners' | 'notify' | 'people' | 'attendees';
 // the shared form frame: fields, chips, single pickers, Enter / Ctrl+Enter, Discard question
 export abstract class FormBase extends Modal {
-  P: PN; sugs: ListSuggest[]; added: string[]; confirmed: boolean; draws: Record<string, () => void>;
-  declare v: FormV; declare start: FormV; declare asking: boolean; declare titleInput: HTMLInputElement;
-  declare err: HTMLElement; declare addedEl: HTMLElement; declare arch: boolean; declare busy: boolean; declare reset: () => void;
+  plugin: ProjectNotebook; sugs: ListSuggest[]; added: string[]; confirmed: boolean; draws: Record<string, () => void>;
+  declare values: FormValues; declare start: FormValues; declare asking: boolean; declare titleInput: HTMLInputElement;
+  declare errorElement: HTMLElement; declare addedElement: HTMLElement; declare includeArchive: boolean; declare busy: boolean; declare reset: () => void;
   // form fields whose property cannot be read (step 4c): shown as typed and read-only, never written (TODO 69)
   badKeys = new Set<string>();
-  constructor(P: PN) { super(P.app); this.P = P; this.sugs = []; this.added = []; this.confirmed = false; this.draws = {}; }
+  constructor(plugin: ProjectNotebook) { super(plugin.app); this.plugin = plugin; this.sugs = []; this.added = []; this.confirmed = false; this.draws = {}; }
   // the value of a text-like property for a form, as typed when it cannot be read (and the field marked read-only)
-  propText(id: string, prop: string, key: string = prop): string { if (this.P.bad(id, prop)) { this.badKeys.add(key); return this.P.shown(id, prop); } return this.P.str(id, prop) || ''; }
+  propText(id: string, prop: string, key: string = prop): string { if (this.plugin.bad(id, prop)) { this.badKeys.add(key); return this.plugin.shown(id, prop); } return this.plugin.text(id, prop) || ''; }
   markBad(el: HTMLInputElement | HTMLSelectElement, key: string) {
     if (!this.badKeys.has(key)) return;
     el.disabled = true; el.addClass('pn-badinput');
     el.insertAdjacentElement('afterend', createDiv({ cls: 'pn-badval pn-badnote', text: "This value can't be read. Fix it from the note's bar or in the YAML." }));
   }
   abstract submit(another: boolean): Promise<void>;
-  key(o: FormV) { return JSON.stringify(o, (k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) && ((x as PersonRef).id || (x as PersonRef).name)) ? ((x as PersonRef).id ? 'i:' + (x as PersonRef).id : 'n:' + (x as PersonRef).name) : x); }
-  dirty() { return this.key(this.v) !== this.key(this.start); }
+  key(o: FormValues) { return JSON.stringify(o, (k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) && ((x as PersonRef).id || (x as PersonRef).name)) ? ((x as PersonRef).id ? 'i:' + (x as PersonRef).id : 'n:' + (x as PersonRef).name) : x); }
+  dirty() { return this.key(this.values) !== this.key(this.start); }
   anyOpen() { return this.sugs.some(s => s.isOpen); }
   close() {
     if (this.anyOpen()) { this.sugs.forEach(s => s.isOpen && s.close()); return; }
     if (this.confirmed || !this.dirty() || this.asking) return super.close();
     this.asking = true;
-    ask(this.P, 'Discard what you typed?', null, [['discard', 'Discard', { warning: true }], ['keep', 'Keep editing', { cancel: true }]]).then(a => { this.asking = false; if (a === 'discard') { this.confirmed = true; super.close(); } else setTimeout(() => this.titleInput?.focus(), 0); });
+    ask(this.plugin, 'Discard what you typed?', null, [['discard', 'Discard', { warning: true }], ['keep', 'Keep editing', { cancel: true }]]).then(a => { this.asking = false; if (a === 'discard') { this.confirmed = true; super.close(); } else setTimeout(() => this.titleInput?.focus(), 0); });
   }
   field(label: string, parentEl = this.contentEl) { const w = parentEl.createDiv({ cls: 'pn-field' }); w.createEl('label', { text: label }); return w; }
-  text(wrap: HTMLElement, key: TextKey, placeholder: string) { const i = wrap.createEl('input', { type: 'text', attr: { placeholder: placeholder || '' } }); i.value = this.v[key] ?? ''; i.oninput = () => { this.v[key] = i.value; this.err?.setText(''); }; this.draws[key] = () => { i.value = this.v[key] ?? ''; }; this.markBad(i, key); return i; }
-  label(r: PersonRef) { const P = this.P; return r.id ? (P.isYou(r.id) ? 'You' : P.titleOf(r.id)) : r.name ? `${r.name} (new)` : '?'; }
+  text(wrap: HTMLElement, key: TextKey, placeholder: string) { const i = wrap.createEl('input', { type: 'text', attr: { placeholder: placeholder || '' } }); i.value = this.values[key] ?? ''; i.oninput = () => { this.values[key] = i.value; this.errorElement?.setText(''); }; this.draws[key] = () => { i.value = this.values[key] ?? ''; }; this.markBad(i, key); return i; }
+  label(r: PersonRef) { const plugin = this.plugin; return r.id ? (plugin.isYou(r.id) ? 'You' : plugin.titleOf(r.id)) : r.name ? `${r.name} (new)` : '?'; }
   // one-link field; `inherited` = what an empty field takes from elsewhere, shown as "X (from …)"
   single(wrap: HTMLElement, key: 'meeting', itemsFn: () => PickItem[], placeholder: string, inherited: (() => string) | null, onSet?: () => void) {
-    const P = this.P, v = this.v, inp = wrap.createEl('input', { type: 'text' });
-    const draw = () => { const inh = !v[key] && inherited ? inherited() : null; inp.value = v[key] ? (v[key] === '+first' ? '(a new knowledge base)' : P.titleOf(v[key])) + (v[key] !== '+first' && P.archived(v[key]) ? ' (archived)' : '') : inh || ''; inp.toggleClass('pn-inherited', !!inh); inp.placeholder = placeholder; };
+    const plugin = this.plugin, v = this.values, inp = wrap.createEl('input', { type: 'text' });
+    const draw = () => { const inh = !v[key] && inherited ? inherited() : null; inp.value = v[key] ? (v[key] === '+first' ? '(a new knowledge base)' : plugin.titleOf(v[key])) + (v[key] !== '+first' && plugin.archived(v[key]) ? ' (archived)' : '') : inh || ''; inp.toggleClass('pn-inherited', !!inh); inp.placeholder = placeholder; };
     draw(); this.draws[key] = draw;
     this.sugs.push(new ListSuggest(this.app, inp, itemsFn, i => { v[key] = i.id; draw(); onSet?.(); }));
     inp.addEventListener('focus', () => { if (inp.hasClass('pn-inherited')) inp.select(); });
-    inp.addEventListener('change', () => { const t = inp.value.trim(); if (!t || (inp.hasClass('pn-inherited') && t === inherited?.())) { v[key] = null; draw(); onSet?.(); return; } const hit = itemsFn().find(i => norm(i.title || i.label) === norm(t)); if (hit) v[key] = hit.id; draw(); onSet?.(); });
+    inp.addEventListener('change', () => { const t = inp.value.trim(); if (!t || (inp.hasClass('pn-inherited') && t === inherited?.())) { v[key] = null; draw(); onSet?.(); return; } const hit = itemsFn().find(i => normalizeText(i.title || i.label) === normalizeText(t)); if (hit) v[key] = hit.id; draw(); onSet?.(); });
     return inp;
   }
   // chips: people ({id} or {name}) when `people`, else ids
   chips(label: string, key: ChipKey, itemsFn: () => PickItem[], opts: { people?: boolean; one?: boolean; placeholder?: string; archBox?: boolean; onChange?: () => void } = {}) {
     // the list holds people ({id} or {name}) when opts.people, else IDs
-    const P = this.P, v = this.v as Record<ChipKey, (string | PersonRef)[]>, w = this.field(label), box = w.createDiv({ cls: 'pn-chips' }), inp = createEl('input', { type: 'text', attr: { placeholder: opts.placeholder || 'Type a name' } });
-    const lab = (x: string | PersonRef) => opts.people ? this.label(x as PersonRef) : P.titleOf(x as string) + (P.archived(x as string) && !this.arch ? ' (archived)' : '');
+    const plugin = this.plugin, v = this.values as Record<ChipKey, (string | PersonRef)[]>, w = this.field(label), box = w.createDiv({ cls: 'pn-chips' }), inp = createEl('input', { type: 'text', attr: { placeholder: opts.placeholder || 'Type a name' } });
+    const lab = (x: string | PersonRef) => opts.people ? this.label(x as PersonRef) : plugin.titleOf(x as string) + (plugin.archived(x as string) && !this.includeArchive ? ' (archived)' : '');
     if (opts.archBox) this.archBox(w.querySelector('label')!);
     const draw = () => {
       box.querySelectorAll('.pn-chip').forEach(e => e.remove());
@@ -77,19 +76,19 @@ export abstract class FormBase extends Modal {
   // archived ones too. It starts ticked when the form is opened from an archived page
   archBox(labelEl: HTMLElement) {
     const lab = createEl('label', { cls: 'pn-formarch' }), cb = lab.createEl('input', { type: 'checkbox' }); labelEl.insertAdjacentElement('beforebegin', lab);
-    cb.checked = !!this.arch; lab.appendText(' archive'); lab.setAttr('aria-label', 'Offer archived projects and areas too');
-    cb.onchange = () => { this.arch = cb.checked; for (const d of Object.values(this.draws)) d(); };
+    cb.checked = !!this.includeArchive; lab.appendText(' archive'); lab.setAttr('aria-label', 'Offer archived projects and areas too');
+    cb.onchange = () => { this.includeArchive = cb.checked; for (const d of Object.values(this.draws)) d(); };
   }
-  personItems() { const P = this.P; return () => P.people().map(id => ({ label: P.isYou(id) ? `You (${P.titleOf(id)})` : P.titleOf(id), title: P.titleOf(id), id })); }
-  containerItems(names: string[], exclude?: string) { const P = this.P; return () => P.containers(names, !!this.arch).filter(id => id !== exclude).map(id => ({ label: P.titleOf(id) + (P.archived(id) ? ' (archived)' : ''), title: P.titleOf(id), id, sub: names.length > 1 ? TYPE_LABEL[P.nameOf(id)!] : '' })); }
+  personItems() { const plugin = this.plugin; return () => plugin.people().map(id => ({ label: plugin.isYou(id) ? `You (${plugin.titleOf(id)})` : plugin.titleOf(id), title: plugin.titleOf(id), id })); }
+  containerItems(names: string[], exclude?: string) { const plugin = this.plugin; return () => plugin.containers(names, !!this.includeArchive).filter(id => id !== exclude).map(id => ({ label: plugin.titleOf(id) + (plugin.archived(id) ? ' (archived)' : ''), title: plugin.titleOf(id), id, sub: names.length > 1 ? TYPE_LABEL[plugin.nameOf(id)!] : '' })); }
   // forms follow the open page: opened from an archived page, the archive box starts ticked
-  pageArch() { const cur = this.P.mainFile()?.basename; return !!cur && !!this.P.nameOf(cur) && this.P.archived(cur); }
+  pageArchived() { const cur = this.plugin.mainFile()?.basename; return !!cur && !!this.plugin.nameOf(cur) && this.plugin.archived(cur); }
   footer(another: boolean) {
-    const c = this.contentEl; this.err = c.createDiv({ cls: 'pn-err' });
-    const foot = c.createDiv({ cls: 'pn-foot' }); this.addedEl = foot.createDiv({ cls: 'pn-added' });
+    const c = this.contentEl; this.errorElement = c.createDiv({ cls: 'pn-err' });
+    const foot = c.createDiv({ cls: 'pn-foot' }); this.addedElement = foot.createDiv({ cls: 'pn-added' });
     const btns = foot.createDiv({ cls: 'pn-ask-btns' });
-    if (another) btn(btns, 'Save and add another  (Ctrl+Enter)', () => this.submit(true));
-    btn(btns, 'Save  (Enter)', () => this.submit(false), 'mod-cta');
+    if (another) addButton(btns, 'Save and add another  (Ctrl+Enter)', () => this.submit(true));
+    addButton(btns, 'Save  (Enter)', () => this.submit(false), 'mod-cta');
     this.modalEl.addEventListener('keydown', e => {
       if (e.key !== 'Enter' || e.isComposing || this.anyOpen()) return;
       if (e.ctrlKey || e.metaKey) { e.preventDefault(); this.submit(another); return; }
@@ -97,6 +96,6 @@ export abstract class FormBase extends Modal {
       e.preventDefault(); this.submit(false);
     });
   }
-  showError(e: unknown) { if (e instanceof Refused) this.err.setText(e.problems.map(p => p.message).join(' ')); else if (!(e as TxError).rolledBack) { console.error(e); this.err.setText('Could not save: ' + (e as TxError).message); } else this.err.setText('Could not save; nothing was changed. ' + (e as TxError).message); }
+  showError(e: unknown) { if (e instanceof Refused) this.errorElement.setText(e.problems.map(p => p.message).join(' ')); else if (!(e as TransactionError).rolledBack) { console.error(e); this.errorElement.setText('Could not save: ' + (e as TransactionError).message); } else this.errorElement.setText('Could not save; nothing was changed. ' + (e as TransactionError).message); }
   onClose() { this.contentEl.empty(); }
 }

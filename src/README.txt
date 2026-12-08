@@ -5,19 +5,26 @@ not need this folder to run: their main.js is the whole plugin.
 FILES (paths from the repository root)
 src/ProjectNotebook.ts                the plugin class, the entry point that esbuild bundles into main.js (start-up,
                                       commands, events)
-src/<folder>/                         the rest, one class per file, named after it; grouped by purpose:
-  components/   our replacements for Obsidian's views (the Navigator; the note view every note opens in)
-  views/        the dashboards drawn in notes (pn-view blocks) and the drawing helpers they share
-  palettes/     search-and-pick lists (find a note, actions, pick one)
-  dialogs/      pop-ups: questions, choices, reports, the Undo history
-  forms/        create and edit forms, progress notes, the first-run setup
-  editor/       additions inside Obsidian's editor (link titles in Live Preview, the @@ link list)
-  settings/     the settings and their tab
-  model/        the data side: the schema reader, the store (relationships), transactions (journal, Undo / Redo),
-                rules (constraints, expectations, Warnings), what each type does, reading property values
-  shared/       constants, dates, small helpers
-  obsidian/     what the plugin relies on from Obsidian beyond its public types (see below)
-src/schema-types.ts                   types only: the object, relationship and rule names and each type's properties,
+src/<folder>/                         the rest, one class per file, named after it; the folders follow the design
+                                      (objects, interfaces, relationships, rules, concepts) and then the screens:
+  objects/       behaviour per object (Task, Project, Area, Meeting, Person) and what every object shares (Shared,
+                 Titles, Properties); reading property values (propertyValues)
+  interfaces/    behaviour of the design's interfaces (IWorkItem, IProject, IContainer, IKnowledge, IArchivable)
+  concepts/      the design's concepts: transactions (change sets, journal), Undo, Archive, Ordering, You
+                 (the bundles in objects/, interfaces/ and concepts/ are mixed into the plugin class)
+  relationships/ the relationship engine: the store and its indexes
+  rules/         the rules engine, and one file per rule in constraints/ and expectations/
+  schema/        the object definitions in code: the schema.json reader and its generated types
+  views/         the dashboards and index pages drawn in notes (pn-view blocks), task lists, drawing helpers
+  components/    our replacements for Obsidian's views (the Navigator; the note view every note opens in)
+  palettes/      search-and-pick lists (find a note, actions, pick one)
+  dialogs/       pop-ups: questions, choices, reports, the Undo history
+  forms/         create and edit forms, progress notes, the first-run setup
+  editor/        additions inside Obsidian's editor (link titles in Live Preview, the @@ link list)
+  settings/      the settings and their tab
+  shared/        constants, dates, small helpers
+  obsidian/      what the plugin relies on from Obsidian beyond its public types (see below)
+src/schema/schema-types.ts            types only: the object, relationship and rule names and each type's properties,
                                       generated together with schema.json from the design notes (do not edit; the
                                       generator is not in this repository)
 src/obsidian/obsidian-1.15.1.d.ts     types only: the parts of Obsidian 1.15.1's API that the official types package

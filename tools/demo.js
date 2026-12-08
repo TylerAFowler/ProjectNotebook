@@ -4,7 +4,7 @@
   const P = window.__pn, ids = {}, you = P.settings.you;
   const area = t => P.ofName('Area').find(a => P.titleOf(a) === t);
   const CDS = area('Crash Data Systems'), PP = area('Permits Portal');
-  const run = async (title, fn, raw) => { const tx = new P.Tx(P, title, raw ? { raw: true } : {}); fn(tx); await P.run(tx); };
+  const run = async (title, fn, raw) => { const tx = new P.Transaction(P, title, raw ? { raw: true } : {}); fn(tx); await P.run(tx); };
   const props = (id, o) => run('props', tx => { for (const [k, v] of Object.entries(o)) tx.set(id, k, v); }, true);
   const fill = (id, heading, text) => run('text', tx => tx.body(id, b => b.replace(new RegExp(`(## ${heading.replace(/[/?]/g, m => '\\' + m)}\\n)`), `$1${text.trim()}\n`)));
   const intro = (id, text) => run('text', tx => tx.body(id, b => b.replace(/(```pn-view\n```\n\n)/, `$1${text.trim()}\n`)));

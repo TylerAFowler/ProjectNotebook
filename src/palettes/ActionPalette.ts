@@ -5,19 +5,18 @@ import type { SearchMatches, SearchResult } from 'obsidian';
 import type ProjectNotebook from '../ProjectNotebook';
 import type { PageAction, GlobalCommand } from '../ProjectNotebook';
 
-type PN = ProjectNotebook;
 
 // The Action palette: the open page's actions (the same list as its ⋯ menu) first, then the global commands.
 // Obsidian's own palette stays separate; our commands are registered there too, for hotkeys.
 type ActionRow = (PageAction | GlobalCommand) & { where?: string; matches?: SearchMatches | null };
 export class ActionPalette extends SuggestModal<ActionRow> {
-  P: PN; page: ActionRow[]; cmds: ActionRow[];
-  constructor(P: PN) {
-    super(P.app); this.P = P;
-    const cur = P.mainFile()?.basename || null;
-    this.page = cur && P.nameOf(cur) ? P.pageActions(cur).map(a => ({ ...a, where: P.titleOf(cur) })) : [];
-    this.cmds = P.globalCommands.map(c => ({ ...c }));
-    this.setPlaceholder(this.page.length ? `Select an action… (${P.titleOf(cur!)} first)` : 'Select an action…');
+  plugin: ProjectNotebook; page: ActionRow[]; cmds: ActionRow[];
+  constructor(plugin: ProjectNotebook) {
+    super(plugin.app); this.plugin = plugin;
+    const cur = plugin.mainFile()?.basename || null;
+    this.page = cur && plugin.nameOf(cur) ? plugin.pageActions(cur).map(a => ({ ...a, where: plugin.titleOf(cur) })) : [];
+    this.cmds = plugin.globalCommands.map(c => ({ ...c }));
+    this.setPlaceholder(this.page.length ? `Select an action… (${plugin.titleOf(cur!)} first)` : 'Select an action…');
     this.setInstructions([{ command: '↑↓', purpose: 'choose' }, { command: '↵', purpose: 'do it' }, { command: 'esc', purpose: 'close' }]);
   }
   getSuggestions(q: string) {
@@ -26,5 +25,5 @@ export class ActionPalette extends SuggestModal<ActionRow> {
     return [...hit(this.page), ...hit(this.cmds)];
   }
   renderSuggestion(a: ActionRow, el: HTMLElement) { el.addClass('pn-jb-row'); renderMatches(el.createDiv({ cls: 'pn-jb-title' }), a.title, a.matches || null); el.createDiv({ cls: 'pn-jb-sub', text: a.where ? `This page: ${a.where}` : 'Command' }); }
-  onChooseSuggestion(a: ActionRow) { this.P.note('do', { title: a.title, page: !!a.where }); setTimeout(() => a.fn(), 0); }
+  onChooseSuggestion(a: ActionRow) { this.plugin.note('do', { title: a.title, page: !!a.where }); setTimeout(() => a.action(), 0); }
 }

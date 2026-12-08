@@ -10,78 +10,94 @@
 // =====================================================================================================
 import { Plugin, normalizePath, Notice, TFile, parseYaml, Menu, stringifyYaml, MarkdownView } from 'obsidian';
 import type { WorkspaceLeaf, MarkdownPostProcessorContext, Hotkey, HoverPopover, HoverParent } from 'obsidian';
-import { Transaction } from '@codemirror/state';
+import { Transaction as EditorTransaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { NavPanel } from './components/NavPanel';
+import { NavigatorPanel } from './components/NavigatorPanel';
 import { TitledView } from './components/TitledView';
 import type { MaybeFileView } from './components/TitledView';
-import { HistoryModal } from './dialogs/HistoryModal';
-import { MultiPickModal } from './dialogs/MultiPickModal';
-import { ReportModal } from './dialogs/ReportModal';
-import type { ReportRow } from './dialogs/ReportModal';
-import { TextPrompt } from './dialogs/TextPrompt';
+import { HistoryDialog } from './dialogs/HistoryDialog';
+import { MultiPickDialog } from './dialogs/MultiPickDialog';
+import { ReportDialog } from './dialogs/ReportDialog';
+import type { ReportRow } from './dialogs/ReportDialog';
+import { TextDialog } from './dialogs/TextDialog';
 import { headingHideField, livePreviewTitles, redrawLivePreviewTitles } from './editor/livePreview';
 import { TitleLinkSuggest } from './editor/TitleLinkSuggest';
-import { LogModal } from './forms/LogModal';
+import { LogForm } from './forms/LogForm';
 import { NoteForm } from './forms/NoteForm';
 import type { FormName } from './forms/NoteForm';
-import { SetupModal } from './forms/SetupModal';
+import { SetupForm } from './forms/SetupForm';
 import { TaskForm } from './forms/TaskForm';
 import type { NewContext, PersonRef } from './forms/types';
-import type { Host } from './model/Host';
-import { ObjectModel, PERSON_BODY, bodyFor } from './model/objects/ObjectModel';
-import { TaskModel } from './model/objects/TaskModel';
-import { fmPart } from './model/properties';
-import { Rules } from './model/rules/Rules';
-import { StoreView } from './model/rules/StoreView';
-import { Schema } from './model/schema/Schema';
-import type { SchemaJson } from './model/schema/SchemaJson';
-import { Store } from './model/store/Store';
-import type { Edge } from './model/store/types';
-import { Journal } from './model/transactions/Journal';
-import { Tx } from './model/transactions/Tx';
-import { TxRunner } from './model/transactions/TxRunner';
-import type { Problem, CreateChange } from './model/transactions/types';
+import type { Host } from './Host';
+import { SharedModel, bodyFor } from './objects/Shared';
+import { TitlesModel } from './objects/Titles';
+import { PropertiesModel } from './objects/Properties';
+import { TaskModel } from './objects/Task';
+import { ProjectModel } from './objects/Project';
+import { AreaModel } from './objects/Area';
+import { MeetingModel } from './objects/Meeting';
+import { PersonModel, PERSON_BODY } from './objects/Person';
+import { IWorkItemModel } from './interfaces/IWorkItem';
+import { IProjectModel } from './interfaces/IProject';
+import { IContainerModel } from './interfaces/IContainer';
+import { IKnowledgeModel } from './interfaces/IKnowledge';
+import { IArchivableModel } from './interfaces/IArchivable';
+import { ArchiveModel } from './concepts/Archive';
+import { OrderingModel } from './concepts/Ordering';
+import { YouModel } from './concepts/You';
+import { TransactionsModel } from './concepts/transactions/Transactions';
+import { UndoModel } from './concepts/Undo';
+import { frontMatterText } from './objects/propertyValues';
+import { Rules } from './rules/Rules';
+import { StoreView } from './rules/StoreView';
+import { Schema } from './schema/Schema';
+import type { SchemaJson } from './schema/SchemaJson';
+import { Store } from './relationships/Store';
+import type { Edge } from './relationships/types';
+import { Journal } from './concepts/transactions/Journal';
+import { Transaction } from './concepts/transactions/Transaction';
+import { TransactionRunner } from './concepts/transactions/TransactionRunner';
+import type { Problem, CreateChange } from './concepts/transactions/types';
 import { undocumented } from './obsidian/undocumented';
 import { ActionPalette } from './palettes/ActionPalette';
 import { NavigationPalette } from './palettes/NavigationPalette';
-import { PickModal } from './palettes/PickModal';
+import { PickPalette } from './palettes/PickPalette';
 import { DEFAULTS } from './settings/Settings';
 import type { Settings as PnSettings } from './settings/Settings';
 import { SettingsTab } from './settings/SettingsTab';
-import { VIEW, PANEL, STATE_DIR, BUILT, TYPE_LABEL, KNOWLEDGE, KNOWLEDGE_LABEL, PAGES, REL_LABEL, PREVIEW_CLOSE_MS } from './shared/constants';
-import { iconOr, cap, norm, plural, esc, sleep, arr } from './shared/util';
+import { VIEW, PANEL, STATE_DIR, BUILT, TYPE_LABEL, KNOWLEDGE, KNOWLEDGE_LABEL, PAGES, RELATIONSHIP_LABEL, PREVIEW_CLOSE_MS } from './shared/constants';
+import { iconOr, capitalize, normalizeText, plural, escapeRegExp, sleep, toArray } from './shared/util';
 import { Block } from './views/Block';
 import type { LiveChild } from './views/Block';
 
 declare global { interface Window { __pn?: ProjectNotebook } }
 // the Navigator's per-device state (nav-<device>.json)
-export interface NavState { current: string | null; last: string | null; came: Record<string, string>; recent: { id: string; h: string }[]; groups: Record<string, boolean>; recentArch: boolean }
+export interface NavigatorState { current: string | null; last: string | null; came: Record<string, string>; recent: { id: string; h: string }[]; groups: Record<string, boolean>; recentArch: boolean }
 // one entry of the ⋯ menu and the Action palette; `group` 2 = after the separator
-export interface PageAction { title: string; fn: () => unknown; group: number }
-export interface GlobalCommand { id: string; title: string; fn: () => unknown }
+export interface PageAction { title: string; action: () => unknown; group: number }
+export interface GlobalCommand { id: string; title: string; action: () => unknown }
 // a page left in a leaf, with the drill-down levels of its lists (Back and Forward put them back)
 interface Leaving { path: string; states: Record<string, string[]> }
 type Timer = ReturnType<typeof setTimeout>;
 
-// The plugin. TaskModel and ObjectModel (40, 41) are mixed into its prototype (end of file); the interface below
+// The plugin. The model bundles in objects/, interfaces/ and concepts/ are mixed into its prototype (end of file); the interface below
 // gives the class their members.
 interface ProjectNotebook extends ModelMembers {}
-type ModelMembers = typeof TaskModel & typeof ObjectModel;
+type ModelMembers = typeof SharedModel & typeof TitlesModel & typeof PropertiesModel & typeof TaskModel & typeof ProjectModel & typeof AreaModel & typeof MeetingModel & typeof PersonModel & typeof IWorkItemModel & typeof IProjectModel & typeof IContainerModel & typeof IKnowledgeModel & typeof IArchivableModel & typeof ArchiveModel & typeof OrderingModel & typeof YouModel & typeof TransactionsModel & typeof UndoModel;
 class ProjectNotebook extends Plugin implements Host {
   // set in onload (the plugin does nothing before it); `declare` so nothing is emitted for them
   declare settings: PnSettings; declare schema: Schema; declare store: Store; declare rules: Rules; declare journal: Journal;
   declare schemaProblems: string[];
-  declare Tx: typeof Tx; declare TxRunner: typeof TxRunner; declare StoreView: typeof StoreView; // for the check scripts
-  declare log: { t: number; ev: string; extra: unknown }[]; declare lastInput: number;
+  declare Transaction: typeof Transaction; declare TransactionRunner: typeof TransactionRunner; declare StoreView: typeof StoreView; // for the check scripts
+  declare log: { time: number; event: string; extra: unknown }[]; declare lastInput: number;
   declare ownWrites: Map<string, number>; declare titles: Map<string, string>; declare waiters: Map<string, ((indexed: boolean) => void)[]>;
-  declare drill: Map<string, string[]>; declare history: Map<number, Leaving[]>; declare fwd: Map<number, Leaving[]>;
+  declare drill: Map<string, string[]>; declare history: Map<number, Leaving[]>; declare forward: Map<number, Leaving[]>;
   declare leafFile: Map<number, string | null>; declare leafIds: WeakMap<WorkspaceLeaf, number>; declare nextLeafId: number;
-  declare backAt: number; declare fwdAt: number; declare navWhy: string;
+  declare backAt: number; declare forwardAt: number; declare navWhy: string;
   declare live: Set<LiveChild>; declare showDone: Map<string, boolean>;
   declare stats: { updates: number; built: number; reused: number; removed: number; computeMs: number; skipped?: number; panelRenders?: number };
-  declare panels: Set<NavPanel>; declare pins: string[]; declare expanded: Map<string, boolean>; declare autoOpen: Set<string>;
-  declare trash: Map<string, string>; declare trashTitles: Map<string, string | null>; declare nav: NavState;
+  declare panels: Set<NavigatorPanel>; declare pins: string[]; declare expanded: Map<string, boolean>; declare autoOpen: Set<string>;
+  declare trash: Map<string, string>; declare trashTitles: Map<string, string | null>; declare nav: NavigatorState;
   declare swapping: WeakSet<WorkspaceLeaf>; declare swapTries: WeakMap<WorkspaceLeaf, number>;
   declare debug: { failAtStep: number; pauseAtStep: number; pauseMs: number };
   declare device: string; declare busy: number; declare startMs: number;
@@ -92,9 +108,9 @@ class ProjectNotebook extends Plugin implements Host {
   async onload() {
     this.settings = Object.assign({}, DEFAULTS, await this.loadData() as Partial<PnSettings> | null);
     window.__pn = this;
-    this.Tx = Tx; this.TxRunner = TxRunner; this.StoreView = StoreView; // for the check scripts
+    this.Transaction = Transaction; this.TransactionRunner = TransactionRunner; this.StoreView = StoreView; // for the check scripts
     this.log = []; this.lastInput = 0; this.ownWrites = new Map(); this.titles = new Map(); this.waiters = new Map();
-    this.drill = new Map(); this.history = new Map(); this.fwd = new Map(); this.leafFile = new Map(); this.leafIds = new WeakMap(); this.nextLeafId = 1; this.backAt = 0; this.fwdAt = 0;
+    this.drill = new Map(); this.history = new Map(); this.forward = new Map(); this.leafFile = new Map(); this.leafIds = new WeakMap(); this.nextLeafId = 1; this.backAt = 0; this.forwardAt = 0;
     this.live = new Set(); this.showDone = new Map(); this.stats = { updates: 0, built: 0, reused: 0, removed: 0, computeMs: 0 };
     this.panels = new Set(); this.pins = []; this.expanded = new Map(); this.autoOpen = new Set();
     this.trash = new Map(); this.trashTitles = new Map(); this.nav = { current: null, last: null, came: {}, recent: [], groups: {}, recentArch: false }; this.swapping = new WeakSet(); this.swapTries = new WeakMap();
@@ -112,7 +128,7 @@ class ProjectNotebook extends Plugin implements Host {
     this.applyBodyClasses();
     for (const t of ['pointerdown', 'keydown'] as const) this.registerDomEvent(document, t, () => { this.lastInput = Date.now(); }, { capture: true });
     this.registerView(VIEW, leaf => new TitledView(leaf, this));
-    this.registerView(PANEL, leaf => new NavPanel(leaf, this));
+    this.registerView(PANEL, leaf => new NavigatorPanel(leaf, this));
     this.app.workspace.onLayoutReady(() => this.start());
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
       if (!(file instanceof TFile) || !this.nameOf(file.basename)) return;
@@ -134,7 +150,7 @@ class ProjectNotebook extends Plugin implements Host {
   async start() {
     const t0 = performance.now();
     this.store.build();
-    for (const [id] of this.store.files) { const t = this.store.fm(id)?.title; if (typeof t === 'string') this.titles.set(id, t); }
+    for (const [id] of this.store.files) { const t = this.store.frontMatter(id)?.title; if (typeof t === 'string') this.titles.set(id, t); }
     // listen before the first await: Obsidian may still be re-reading notes changed while it was closed, and the
     // store was just built from its saved index
     this.registerEvent(this.app.metadataCache.on('changed', f => this.onChanged(f)));
@@ -142,7 +158,7 @@ class ProjectNotebook extends Plugin implements Host {
     this.registerEvent(this.app.vault.on('delete', f => { this.store.onDelete(f); this.bump(); setTimeout(() => this.refreshTrash(), 300); }));
     this.registerEvent(this.app.vault.on('rename', (f, old) => { this.store.onRename(f, old); this.bump(); }));
     await this.rules.loadExceptions();
-    await TxRunner.recover(this); // a journal left open: rolled back
+    await TransactionRunner.recover(this); // a journal left open: rolled back
     try { Object.assign(this.nav, JSON.parse(await this.app.vault.adapter.read(`${STATE_DIR}/nav-${this.device}.json`))); } catch { }
     this.registerEvent(this.app.metadataCache.on('resolved', () => this.bump()));
     this.registerEvent(this.app.workspace.on('layout-change', () => { this.swapLeaves('layout-change'); this.trackLeaves(); this.updateLive(c => c.dirty); }));
@@ -164,7 +180,7 @@ class ProjectNotebook extends Plugin implements Host {
   commands() {
     // the global commands are also listed in the Action palette, after the open page's actions
     this.globalCommands = [];
-    const cmd = (id: string, name: string, fn: () => unknown, hotkeys?: Hotkey[]) => { this.addCommand({ id, name, callback: fn, ...(hotkeys ? { hotkeys } : {}) }); if (id !== 'do') this.globalCommands.push({ id, title: name, fn }); };
+    const cmd = (id: string, name: string, fn: () => unknown, hotkeys?: Hotkey[]) => { this.addCommand({ id, name, callback: fn, ...(hotkeys ? { hotkeys } : {}) }); if (id !== 'do') this.globalCommands.push({ id, title: name, action: fn }); };
     const onActive = (id: string, name: string, test: (id: string) => boolean, fn: (id: string) => unknown) => this.addCommand({ id, name, checkCallback: chk => { const a = this.mainFile()?.basename; if (!a || !test(a)) return false; if (!chk) fn(a); return true; } });
     cmd('setup', 'Set up Project Notebook', () => this.openSetup());
     cmd('new-task', 'New task', () => new TaskForm(this, this.newContext('Task', this.mainFile()?.basename)).open());
@@ -175,21 +191,21 @@ class ProjectNotebook extends Plugin implements Host {
     onActive('related-to', 'Mark related to…', id => this.isTask(id) || (KNOWLEDGE as readonly unknown[]).includes(this.nameOf(id)), id => this.isTask(id) ? this.pickRelated(id) : this.pickKnowledgeFor(id));
     onActive('delete', 'Delete this note…', id => !!this.nameOf(id), id => this.deleteAny(id));
     onActive('archive', 'Archive or restore this note', id => !!this.nameOf(id) && (this.archived(id) || this.canOwnMark(id)), id => this.archived(id) ? this.restore(id) : this.archive(id));
-    onActive('add-progress-note', 'Add progress note', id => this.isTask(id), id => new LogModal(this, id).open());
-    onActive('change-title', 'Change title', id => this.fm(id)?.title != null && !!this.nameOf(id), id => new TextPrompt(this, 'Change title', this.titleOf(id), v => this.changeTitle(id, v)).open());
+    onActive('add-progress-note', 'Add progress note', id => this.isTask(id), id => new LogForm(this, id).open());
+    onActive('change-title', 'Change title', id => this.frontMatter(id)?.title != null && !!this.nameOf(id), id => new TextDialog(this, 'Change title', this.titleOf(id), v => this.changeTitle(id, v)).open());
     cmd('do', 'Action palette', () => new ActionPalette(this).open(), [{ modifiers: ['Mod', 'Shift'], key: 'P' }]);
     cmd('jump', 'Navigation palette', () => new NavigationPalette(this).open(), [{ modifiers: ['Mod'], key: 'J' }]);
     cmd('check-references', 'Check references', () => this.checkReferences());
     cmd('undo', 'Undo last action', () => this.undoLast(), [{ modifiers: ['Mod', 'Alt'], key: 'Z' }]);
     cmd('redo', 'Redo', () => this.redoLast(), [{ modifiers: ['Mod', 'Alt', 'Shift'], key: 'Z' }]);
-    cmd('history', 'History (undo an earlier action)', () => new HistoryModal(this).open());
+    cmd('history', 'History (undo an earlier action)', () => new HistoryDialog(this).open());
     cmd('go-home', 'Go to Home', () => this.openId(this.page('home')));
     cmd('open-panel', 'Open the Navigator', () => this.ensurePanel(true));
     onActive('toggle-pin', 'Pin or unpin this note in the Navigator', id => !!this.nameOf(id), id => this.togglePin(id));
   }
 
   // ---------- basics ----------
-  note(ev: string, extra?: unknown) { this.log.push({ t: Date.now(), ev, extra }); if (this.log.length > 800) this.log.shift(); }
+  note(ev: string, extra?: unknown) { this.log.push({ time: Date.now(), event: ev, extra }); if (this.log.length > 800) this.log.shift(); }
   async save() { await this.saveData(this.settings); }
   applyBodyClasses() { document.body.toggleClass('pn-broken-plain', !this.settings.brokenLinkCreates); }
   isLocal(path: string) { const own = this.ownWrites.get(path); return (own && Date.now() - own < 3000) || (Date.now() - this.lastInput < 3000 && document.hasFocus()); }
@@ -202,7 +218,7 @@ class ProjectNotebook extends Plugin implements Host {
     const n = this.nameOf(id); if (n === 'Task') new TaskForm(this, {}, id).open(); else if (n) new NoteForm(this, n as FormName, {}, id).open();
   }
   openNewForm(name: string, ctx: NewContext = {}) { if (name === 'Task') new TaskForm(this, ctx).open(); else new NoteForm(this, name as FormName, ctx).open(); }
-  openSetup() { new SetupModal(this).open(); }
+  openSetup() { new SetupForm(this).open(); }
   awaitIndexed(path: string) { return new Promise<boolean>(res => { const l = this.waiters.get(path) || []; l.push(res); this.waiters.set(path, l); }); }
   resolveWaiters(path: string) { const w = this.waiters.get(path); if (w) { this.waiters.delete(path); for (const r of w) r(false); } }
   choiceNotice(text: string, buttons: [string, (() => unknown) | null][], ms = 12000) {
@@ -235,25 +251,25 @@ class ProjectNotebook extends Plugin implements Host {
   stepOwner(parent: string): string[] { const o = this.ownersOf(parent); if (o.length === 1) return [o[0]!]; const y = this.you(); return y && o.includes(y) ? [y] : []; }
   newMenu(e: MouseEvent) {
     const m = new Menu(), cur = this.mainFile()?.basename;
-    for (const n of ['Task', 'Project', 'Area', 'Meeting', 'Person']) m.addItem(i => i.setTitle(cap(TYPE_LABEL[n]!)).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
+    for (const n of ['Task', 'Project', 'Area', 'Meeting', 'Person']) m.addItem(i => i.setTitle(capitalize(TYPE_LABEL[n]!)).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
     m.addSeparator(); for (const n of KNOWLEDGE) m.addItem(i => i.setTitle(KNOWLEDGE_LABEL[n]!).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
     m.showAtMouseEvent(e);
   }
   knowledgeMenu(e: MouseEvent | null | undefined, ctx: NewContext) { if (!e) { this.openNewForm('Note', ctx); return; } const m = new Menu(); for (const n of KNOWLEDGE) m.addItem(i => i.setTitle(KNOWLEDGE_LABEL[n]!).onClick(() => this.openNewForm(n, ctx))); m.showAtMouseEvent(e); }
-  pickPerson(title: string, fn: (p: string | PersonRef) => unknown) { new PickModal(this, this.people().map(id => ({ label: this.label(id), title: this.titleOf(id), id })), title, it => fn(it.isNew ? { name: it.value } : it.id!), '+ New person').open(); }
+  pickPerson(title: string, fn: (p: string | PersonRef) => unknown) { new PickPalette(this, this.people().map(id => ({ label: this.label(id), title: this.titleOf(id), id })), title, it => fn(it.isNew ? { name: it.value } : it.id!), '+ New person').open(); }
   pickPeople(project: string) {
     const cur = new Set(this.store.targets('ProjectPerson', project));
-    new MultiPickModal(this, `People involved in ${this.titleOf(project)}`, this.people(), cur, async (picked, news) => { const tx = new Tx(this, `Involved people: ${this.titleOf(project)}`); for (const p of cur) if (!picked.has(p)) tx.detach('ProjectPerson', project, p); for (const p of picked) if (!cur.has(p)) tx.attach('ProjectPerson', project, p); for (const p of this.peopleIn(tx, news.map(name => ({ name })))) tx.attach('ProjectPerson', project, p); await this.runOrShow(tx); }, '+ New person').open();
+    new MultiPickDialog(this, `People involved in ${this.titleOf(project)}`, this.people(), cur, async (picked, news) => { const transaction = new Transaction(this, `Involved people: ${this.titleOf(project)}`); for (const p of cur) if (!picked.has(p)) transaction.detach('ProjectPerson', project, p); for (const p of picked) if (!cur.has(p)) transaction.attach('ProjectPerson', project, p); for (const p of this.peopleIn(transaction, news.map(name => ({ name })))) transaction.attach('ProjectPerson', project, p); await this.runOrShow(transaction); }, '+ New person').open();
   }
   // One list of a note's actions: the ⋯ menu and the Action palette both read it. `group` 2 = after the separator.
   pageActions(id: string): PageAction[] {
-    const n = this.nameOf(id), out: PageAction[] = [], add = (title: string, fn: () => unknown, group = 1) => out.push({ title, fn, group });
+    const n = this.nameOf(id), out: PageAction[] = [], add = (title: string, fn: () => unknown, group = 1) => out.push({ title, action: fn, group });
     if (!n) return out;
     // archived: read-only for our actions; what only changes links stays (Move under…, Mark related to…, + Subtask)
     const arch = this.archived(id);
     if (!arch) add('Edit', () => this.openEdit(id));
-    if (n === 'Task') { add('Add subtask', () => new TaskForm(this, { parent: id }).open()); if (!arch) { add('Add progress note', () => new LogModal(this, id).open()); add('Cancel it', () => this.requestDone(id, true, true)); } add('Move under…', () => this.pickParent(id)); if (this.parentOf(id)) add('Move to top level', () => this.moveUnder(id, null)); add('Mark related to…', () => this.pickRelated(id)); }
-    if (n === 'Project') { add('Set next action…', () => this.pickNextAction(id)); if (!arch) add('Write where I left off', () => new TextPrompt(this, `Where I left off: ${this.titleOf(id)}`, (this.fm(id).left_off || '') as string, v => this.writeLeftOff(id, v)).open()); add('Involved people…', () => this.pickPeople(id)); }
+    if (n === 'Task') { add('Add subtask', () => new TaskForm(this, { parent: id }).open()); if (!arch) { add('Add progress note', () => new LogForm(this, id).open()); add('Cancel it', () => this.requestDone(id, true, true)); } add('Move under…', () => this.pickParent(id)); if (this.parentOf(id)) add('Move to top level', () => this.moveUnder(id, null)); add('Mark related to…', () => this.pickRelated(id)); }
+    if (n === 'Project') { add('Set next action…', () => this.pickNextAction(id)); if (!arch) add('Write where I left off', () => new TextDialog(this, `Where I left off: ${this.titleOf(id)}`, (this.frontMatter(id).left_off || '') as string, v => this.writeLeftOff(id, v)).open()); add('Involved people…', () => this.pickPeople(id)); }
     if ((KNOWLEDGE as readonly unknown[]).includes(n)) add('Mark related to…', () => this.pickKnowledgeFor(id));
     if (this.schema.implements(n, 'IContainer')) add('Move contents to…', () => this.pickContainerFor(id, `Move the contents of ${this.titleOf(id)} to…`, t => this.moveContentsTo(id, t)));
     if (arch) add('Restore…', () => this.restore(id)); else if (this.canOwnMark(id)) add('Archive…', () => this.archive(id));
@@ -263,7 +279,7 @@ class ProjectNotebook extends Plugin implements Host {
   }
   objectMenu(id: string, e: MouseEvent) {
     const m = new Menu(); let g = 1;
-    for (const a of this.pageActions(id)) { if (a.group !== g) { m.addSeparator(); g = a.group; } m.addItem(i => i.setTitle(a.title).onClick(a.fn)); }
+    for (const a of this.pageActions(id)) { if (a.group !== g) { m.addSeparator(); g = a.group; } m.addItem(i => i.setTitle(a.title).onClick(a.action)); }
     m.showAtMouseEvent(e);
   }
 
@@ -272,7 +288,7 @@ class ProjectNotebook extends Plugin implements Host {
     this.store.onChanged(f);
     const w = this.waiters.get(f.path); if (w) { this.waiters.delete(f.path); for (const r of w) r(true); }
     this.bump();
-    const id = f.basename, fm = this.store.fm(id);
+    const id = f.basename, fm = this.store.frontMatter(id);
     if (!fm || !this.nameOf(id)) return;
     // a title changed: by us (the tab follows) or outside our forms (aliases and heading follow). A title or aliases
     // that cannot be read are not acted on: the last readable title is kept, so fixing them carries the change through
@@ -283,11 +299,11 @@ class ProjectNotebook extends Plugin implements Host {
     // done ticked outside our controls (the properties pane): the date follows, unless a value it needs cannot be read
     if (fm.type === 'task' && !this.ownWrite(f.path) && this.isLocal(f.path) && this.doneKnown(id) && !this.bad(id, 'done_date') && !this.bad(id, 'status')) {
       const done = fm.done === true, needs = done ? !fm.done_date : !!fm.done_date || fm.status === 'cancelled';
-      if (needs) { const tx = new Tx(this, `Done: ${this.titleOf(id)}`, { raw: true }); this.stampDone(tx, id, done, false); await this.runOrShow(tx); }
+      if (needs) { const transaction = new Transaction(this, `Done: ${this.titleOf(id)}`, { raw: true }); this.stampDone(transaction, id, done, false); await this.runOrShow(transaction); }
     }
   }
-  get cacheVersion() { return this.store.v; }
-  bump() { this.store.v++; this.scheduleUpdate(); }
+  get cacheVersion() { return this.store.version; }
+  bump() { this.store.version++; this.scheduleUpdate(); }
   scheduleUpdate() {
     if (this._raf) return;
     // while an action writes, pages wait: redrawing them between its steps slowed a 3,000-note change by a quarter
@@ -308,53 +324,53 @@ class ProjectNotebook extends Plugin implements Host {
   async ensurePages() {
     const miss = this.missingPages();
     if (!miss.length) return;
-    const tx = new Tx(this, 'Put back missing pages', { raw: true });
-    for (const p of miss) tx.createAt(p.file, { type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title }, '```pn-page\n```\n');
-    const r = await this.runOrShow(tx); if (!r?.ok) return;
+    const transaction = new Transaction(this, 'Put back missing pages', { raw: true });
+    for (const p of miss) transaction.createAt(p.file, { type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title }, '```pn-page\n```\n');
+    const r = await this.runOrShow(transaction); if (!r?.ok) return;
     new Notice(`Project Notebook put back: ${miss.map(p => p.title).join(', ')}.`, 8000);
     this.note('pages-repaired', miss.map(p => p.file));
   }
   async runSetup(name: string, areas: string[]): Promise<boolean> {
-    const tx = new Tx(this, this.settings.setupDone ? 'Set up again (repair)' : 'Set up Project Notebook', { raw: true });
-    for (const p of this.missingPages()) { const id = tx.createAt(p.file, { type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title }, '```pn-page\n```\n'); }
-    let you = this.you() ? null : tx.create('Person', name, {}, PERSON_BODY);
-    const have = new Set(this.ofName('Area', true).map(a => norm(this.titleOf(a))));
+    const transaction = new Transaction(this, this.settings.setupDone ? 'Set up again (repair)' : 'Set up Project Notebook', { raw: true });
+    for (const p of this.missingPages()) { const id = transaction.createAt(p.file, { type: p.type, ...(p.type === 'page' ? { page: p.key } : {}), title: p.title }, '```pn-page\n```\n'); }
+    let you = this.you() ? null : transaction.create('Person', name, {}, PERSON_BODY);
+    const have = new Set(this.ofName('Area', true).map(a => normalizeText(this.titleOf(a))));
     const made: string[] = [];
-    for (const a of areas) { if (have.has(norm(a))) continue; have.add(norm(a)); made.push(tx.create('Area', a, { ordered: true }, bodyFor('Area', ''))); }
-    if (!tx.isEmpty()) { const r = await this.run(tx); if (!r?.ok) return false; }
+    for (const a of areas) { if (have.has(normalizeText(a))) continue; have.add(normalizeText(a)); made.push(transaction.create('Area', a, { ordered: true }, bodyFor('Area', ''))); }
+    if (!transaction.isEmpty()) { const r = await this.run(transaction); if (!r?.ok) return false; }
     if (you) this.settings.you = you;
     const first = !this.settings.setupDone; this.settings.setupDone = true; await this.save();
     if (!(await this.app.vault.adapter.exists(STATE_DIR))) await this.app.vault.adapter.mkdir(STATE_DIR);
     if (!(await this.app.vault.adapter.exists(`${STATE_DIR}/exceptions.json`))) await this.rules.saveExceptions();
-    this.store.v++; this.bump();
-    this.note('setup', { first, pages: tx.changes.size, areas: made.length });
+    this.store.version++; this.bump();
+    this.note('setup', { first, pages: transaction.changes.size, areas: made.length });
     await this.ensurePanel(true);
     await this.openId(this.page('home'));
-    const what = [...tx.changes.values()].map(c => c.kind === 'create' ? (typeof c.fm.title === 'string' ? c.fm.title : c.id) : null).filter(Boolean);
+    const what = [...transaction.changes.values()].map(c => c.kind === 'create' ? (typeof c.frontMatter.title === 'string' ? c.frontMatter.title : c.id) : null).filter(Boolean);
     new Notice(first ? `Set up. You = ${name}. Start with “+ New” in the Navigator.` : (what.length ? `Made: ${what.join(', ')}.` : 'Everything was already there.'), 8000);
     return true;
   }
 
   // ---------- the integrity check: every constraint over the whole vault ----------
   checkReferences() {
-    const t0 = performance.now(), rows: ReportRow[] = [], add = (id: string, rule: string, what: string, act?: ReportRow['act']) => rows.push({ id, rule, what, act });
-    const tx = new Tx(this, 'check'), v = tx.view(), objects = [...this.store.files.keys()].filter(id => this.nameOf(id) || this.isLinkNote(id));
+    const t0 = performance.now(), rows: ReportRow[] = [], add = (id: string, rule: string, what: string, act?: ReportRow['action']) => rows.push({ id, rule, what, action: act });
+    const transaction = new Transaction(this, 'check'), v = transaction.view(), objects = [...this.store.files.keys()].filter(id => this.nameOf(id) || this.isLinkNote(id));
     const edges: Edge[] = []; for (const l of this.store.contrib.values()) edges.push(...l);
     const ctx = { objects: objects.filter(id => this.nameOf(id)), newEdges: edges };
     // a missing note is reported once, with everything that points at it; the rules' own per-link rows are folded into it
-    for (const r of this.rules.constraintsList) { let ps: Omit<Problem, 'rule'>[] = []; try { ps = r.check(v, tx, ctx); } catch (e) { console.error(e); } for (const p of ps) if (!p.missing) add(p.id, r.id, p.message); }
-    for (const [id, paths] of this.store.dupIds) add(id, 'C-unique-id', `${paths.length} files share the ID ${id}: ${paths.join(', ')}`);
+    for (const r of this.rules.constraintsList) { let ps: Omit<Problem, 'rule'>[] = []; try { ps = r.check(v, transaction, ctx); } catch (e) { console.error(e); } for (const p of ps) if (!p.missing) add(p.id, r.id, p.message); }
+    for (const [id, paths] of this.store.duplicateIds) add(id, 'C-unique-id', `${paths.length} files share the ID ${id}: ${paths.join(', ')}`);
     const missing = new Map<string, { end: string | null; text: string; uses: string[] }>();
     for (const e of edges) {
       const end = e.via && !this.exists(e.from) ? e.from : e.to === null ? null : (!this.exists(e.to) && !(this.schema.singletons as Record<string, unknown>)[e.to] ? e.to : undefined);
       if (end === undefined) continue;
-      const key = end || 'text:' + e.text, other = end === e.from ? e.to : (e.via ? this.store.resolve(this.fm(e.via)?.from)?.to || e.from : e.from);
+      const key = end || 'text:' + e.text, other = end === e.from ? e.to : (e.via ? this.store.resolve(this.frontMatter(e.via)?.from)?.to || e.from : e.from);
       if (!missing.has(key)) missing.set(key, { end, text: e.text, uses: [] });
-      missing.get(key)!.uses.push(`${REL_LABEL[e.rel] || e.rel}: ${this.titleOf(other as string)}`);
+      missing.get(key)!.uses.push(`${RELATIONSHIP_LABEL[e.relationship] || e.relationship}: ${this.titleOf(other as string)}`);
     }
     for (const [key, m] of missing) {
       const inT = m.end && this.trash.has(m.end), name = m.end ? this.titleOf(m.end, m.text) : `“${m.text}”`, uses = [...new Set(m.uses)];
-      rows.push({ id: key, label: `${name}${inT ? ' (deleted)' : ''}`, rule: 'C-link-ends-exist', what: `${inT ? 'In .trash' : 'Cannot be found'}; ${plural(uses.length, 'link')} still point${uses.length === 1 ? 's' : ''} at it: ${uses.slice(0, 8).join('; ')}${uses.length > 8 ? '; …' : ''}`, act: inT ? ['Restore', () => this.restoreId(m.end!)] : null });
+      rows.push({ id: key, label: `${name}${inT ? ' (deleted)' : ''}`, rule: 'C-link-ends-exist', what: `${inT ? 'In .trash' : 'Cannot be found'}; ${plural(uses.length, 'link')} still point${uses.length === 1 ? 's' : ''} at it: ${uses.slice(0, 8).join('; ')}${uses.length > 8 ? '; …' : ''}`, action: inT ? ['Restore', () => this.restoreId(m.end!)] : null });
     }
     for (const [src, m] of Object.entries(this.app.metadataCache.unresolvedLinks)) for (const target of Object.keys(m)) { const id = src.split('/').pop()!.replace(/\.md$/, ''); if (missing.has(target) || edges.some(e => (e.via || e.from) === id && (e.text === target || e.to === target))) continue; add(id, 'link', `[[${target}]] cannot be found`, this.trash.has(target) ? ['Restore', () => this.restoreId(target)] : null); }
     // a note of ours whose file name is not an ID (a copy made in Explorer, a renamed file): ignored by the plugin
@@ -362,8 +378,8 @@ class ProjectNotebook extends Plugin implements Host {
     const seen = new Set<string>(), out = rows.filter(r => { const k = r.id + r.rule + r.what; if (seen.has(k)) return false; seen.add(k); return true; });
     const ms = Math.round(performance.now() - t0);
     this.note('check-references', { rows: out.length, ms });
-    new ReportModal(this, out, ms, objects.length).open();
-    return out.map(r => ({ id: r.id, rule: r.rule, what: r.what, act: r.act?.[0] || null }));
+    new ReportDialog(this, out, ms, objects.length).open();
+    return out.map(r => ({ id: r.id, rule: r.rule, what: r.what, act: r.action?.[0] || null }));
   }
   isLinkNote(id: string) { return this.store.isLinkNote(id); }
 
@@ -382,16 +398,16 @@ class ProjectNotebook extends Plugin implements Host {
   trashTitle(id: string) { const p = this.trash.get(id); return p ? this.trashTitles.get(p) : null; }
   pathForId(id: string) { const pre = String(id).match(/^([A-Z]+)-\d{8}/)?.[1]; if (pre === 'L') return `${this.schema.linkNotes.folder}/${id}.md`; const o = Object.values(this.schema.objects).find(x => x.prefix === pre + '-'); return o ? `${o.folder}/${id}.md` : `${id}.md`; }
   async restoreId(id: string): Promise<{ ok: boolean }> {
-    const ad = this.app.vault.adapter, origPath = this.pathForId(id), re = new RegExp(`^${esc(id)}( \\d+)?\\.md$`);
+    const ad = this.app.vault.adapter, origPath = this.pathForId(id), re = new RegExp(`^${escapeRegExp(id)}( \\d+)?\\.md$`);
     const list = (await ad.exists('.trash')) ? (await ad.list('.trash')).files : [];
     const cands = list.filter(p => re.test(p.split('/').pop()!));
     if (!cands.length) { new Notice(`Could not restore ${id}: not in .trash`); return { ok: false }; }
     let best = cands[0]!, bm = -1; for (const c of cands) { const st = await ad.stat(c); if (st && st.mtime > bm) { bm = st.mtime; best = c; } }
     if (await ad.exists(origPath)) { new Notice('Could not restore: a file with that name exists again'); return { ok: false }; }
-    const tx = new Tx(this, `Restore ${this.trashTitle(id) || id}`, { raw: true });
-    tx.createAt(origPath, {}, ''); const c = tx.changes.get(id) as CreateChange; const text = await ad.read(best); const fp = fmPart(text);
-    c.fm = fp ? parseYaml(fp.replace(/^---\n/, '').replace(/\n---\n?$/, '')) || {} : {}; c.body = text.slice(fp.length);
-    const r = await this.runOrShow(tx); if (!r?.ok) return { ok: false };
+    const transaction = new Transaction(this, `Restore ${this.trashTitle(id) || id}`, { raw: true });
+    transaction.createAt(origPath, {}, ''); const c = transaction.changes.get(id) as CreateChange; const text = await ad.read(best); const fp = frontMatterText(text);
+    c.frontMatter = fp ? parseYaml(fp.replace(/^---\n/, '').replace(/\n---\n?$/, '')) || {} : {}; c.body = text.slice(fp.length);
+    const r = await this.runOrShow(transaction); if (!r?.ok) return { ok: false };
     try { await ad.remove(best); } catch { }
     await this.refreshTrash(); new Notice(`Restored ${this.titleOf(id)}`);
     return { ok: true };
@@ -439,7 +455,7 @@ class ProjectNotebook extends Plugin implements Host {
   // ---------- drill-down memory with Back and Forward ----------
   leafId(leaf: WorkspaceLeaf) { if (!this.leafIds.has(leaf)) this.leafIds.set(leaf, this.nextLeafId++); return this.leafIds.get(leaf)!; }
   installNavTriggers() {
-    const mark = (dir: 'back' | 'fwd', why: string) => { if (dir === 'back') this.backAt = Date.now(); else this.fwdAt = Date.now(); this.navWhy = why; };
+    const mark = (dir: 'back' | 'fwd', why: string) => { if (dir === 'back') this.backAt = Date.now(); else this.forwardAt = Date.now(); this.navWhy = why; };
     this.registerDomEvent(document, 'click', e => { const b = (e.target as Element).closest?.('.view-header-nav-buttons button, .view-header-nav-buttons .clickable-icon'); if (!b) return; const i = [...b.parentElement!.children].indexOf(b); if (i === 0) mark('back', 'header back arrow'); if (i === 1) mark('fwd', 'header forward arrow'); }, { capture: true });
     const keyNav = (where: string) => (e: KeyboardEvent) => { if (!e.altKey || e.shiftKey) return; if (e.key === 'ArrowLeft') mark('back', 'Alt+Left on ' + where); if (e.key === 'ArrowRight') mark('fwd', 'Alt+Right on ' + where); };
     this.registerDomEvent(window, 'keydown', keyNav('window'), { capture: true });
@@ -475,13 +491,13 @@ class ProjectNotebook extends Plugin implements Host {
     if (this.refreshing) return;
     let changed = false; const restored: string[] = [];
     const back = this.settings.restoreOnBack && (this.settings.restoreMode === 'pageJustLeft' || Date.now() - this.backAt < 1500);
-    const fwd = this.settings.restoreOnBack && Date.now() - this.fwdAt < 1500;
+    const fwd = this.settings.restoreOnBack && Date.now() - this.forwardAt < 1500;
     this.app.workspace.iterateRootLeaves(leaf => {
       const id = this.leafId(leaf), file = (leaf.view as MaybeFileView | undefined)?.file?.path || null, prev = this.leafFile.get(id);
       if (file === prev) return;
       changed = true; this.leafFile.set(id, file);
       const hist = this.history.get(id) || []; this.history.set(id, hist);
-      const fw = this.fwd.get(id) || []; this.fwd.set(id, fw);
+      const fw = this.forward.get(id) || []; this.forward.set(id, fw);
       let leaving: Leaving | null = null;
       if (prev) { const states: Record<string, string[]> = {}; for (const [k, v] of this.drill) if (k.startsWith(`${id}|${prev}|`)) { states[k] = v; this.drill.delete(k); } leaving = { path: prev, states }; for (const k of [...this.showDone.keys()]) if (k.startsWith(`${id}|${prev}|`)) this.showDone.delete(k); }
       let done = false;
@@ -489,18 +505,18 @@ class ProjectNotebook extends Plugin implements Host {
       if (!done && back && file) { const from = this.settings.restoreMode === 'pageJustLeft' ? Math.max(0, hist.length - 1) : 0; for (let i = hist.length - 1; i >= from; i--) if (hist[i]!.path === file) { for (const [k, v] of Object.entries(hist[i]!.states)) this.drill.set(k, v); const later = hist.splice(i).slice(1); fw.push(...(leaving ? [leaving] : []), ...later.reverse()); if (fw.length > 30) fw.splice(0, fw.length - 30); restored.push(`${id}|${file}|`); done = true; break; } }
       if (!done) { if (leaving) { hist.push(leaving); if (hist.length > 30) hist.shift(); } if (!fwd) fw.length = 0; }
     });
-    if (changed) { this.backAt = 0; this.fwdAt = 0; }
+    if (changed) { this.backAt = 0; this.forwardAt = 0; }
     if (restored.length) this.updateLive(c => restored.some(p => c.stateKey?.()?.startsWith(p)));
   }
 
   // ---------- Reading view: bare links show the title; the heading that repeats the title hidden; "+ Add progress note" under Log ----------
   postProcess(el: HTMLElement, ctx: MarkdownPostProcessorContext) {
     for (const a of el.querySelectorAll<HTMLElement>('a.internal-link[data-href]')) this.titleLink(a);
-    const id = ctx.sourcePath.split('/').pop()!.replace(/\.md$/, ''), t = this.str(id, 'title');
+    const id = ctx.sourcePath.split('/').pop()!.replace(/\.md$/, ''), t = this.text(id, 'title');
     if (t != null) for (const h of el.querySelectorAll('h1')) if (h.textContent!.trim() === t.trim()) h.addClass('pn-title-h1');
     if (!this.isTask(id)) return;
     const lh = [...el.querySelectorAll('h2')].find(h => h.textContent!.trim() === 'Log');
-    if (lh && !el.querySelector('.pn-addlog')) { const b = createEl('button', { cls: 'pn-addlog', text: '+ Add progress note' }); b.onclick = e => { e.preventDefault(); new LogModal(this, id).open(); }; lh.insertAdjacentElement('afterend', b); }
+    if (lh && !el.querySelector('.pn-addlog')) { const b = createEl('button', { cls: 'pn-addlog', text: '+ Add progress note' }); b.onclick = e => { e.preventDefault(); new LogForm(this, id).open(); }; lh.insertAdjacentElement('afterend', b); }
   }
   // §4a U14: Obsidian draws a bare [[ID]] as the ID (and [[ID#Heading]] as "ID > Heading"); those words become the
   // title. Words typed by hand ([[ID|this task]]) are left as written.
@@ -517,14 +533,14 @@ class ProjectNotebook extends Plugin implements Host {
       if (!u.docChanged || this.settings.aliasPickObsidian) return;
       const fixes: { from: number; to: number; insert: string }[] = [];
       for (const tr of u.transactions) {
-        if (!(tr.annotation(Transaction.userEvent) || '').startsWith('input.autocomplete')) continue;
+        if (!(tr.annotation(EditorTransaction.userEvent) || '').startsWith('input.autocomplete')) continue;
         tr.changes.iterChanges((fa, ta, fb, tb, ins) => {
           if (!ins.length) return;
           const line = u.state.doc.lineAt(Math.min(fb, u.state.doc.length));
           for (const m of line.text.matchAll(/\[\[([^\]|#\n]+)(#[^\]|\n]*)?\|([^\]\n]+)\]\]/g)) {
             const s0 = line.from + m.index, e0 = s0 + m[0].length; if (e0 < fb || s0 > tb) continue;
-            const id = m[1]!.split('/').pop()!, fm = this.fm(id), title = this.str(id, 'title'); if (title == null || this.bad(id, 'aliases')) continue;
-            const words = m[3]!, al = arr(fm.aliases).map(String);
+            const id = m[1]!.split('/').pop()!, fm = this.frontMatter(id), title = this.text(id, 'title'); if (title == null || this.bad(id, 'aliases')) continue;
+            const words = m[3]!, al = toArray(fm.aliases).map(String);
             if (words === title || !al.includes(words) || title.includes(']]')) continue;
             const ws = s0 + m[0].lastIndexOf('|' + words + ']]') + 1; fixes.push({ from: ws, to: ws + words.length, insert: title });
           }
@@ -603,5 +619,5 @@ class ProjectNotebook extends Plugin implements Host {
     this.saveNav();
   }
 }
-Object.assign(ProjectNotebook.prototype, TaskModel, ObjectModel);
+Object.assign(ProjectNotebook.prototype, SharedModel, TitlesModel, PropertiesModel, TaskModel, ProjectModel, AreaModel, MeetingModel, PersonModel, IWorkItemModel, IProjectModel, IContainerModel, IKnowledgeModel, IArchivableModel, ArchiveModel, OrderingModel, YouModel, TransactionsModel, UndoModel);
 export default ProjectNotebook;
