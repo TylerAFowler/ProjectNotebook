@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
+import type { Transaction } from '../../concepts/transactions/Transaction';
+import type { TransactionView } from '../../concepts/transactions/TransactionView';
+import { isBlank } from '../../objects/propertyValues';
+import { TYPE_LABEL } from '../../shared/constants';
+import { Constraint } from '../Rule';
+import type { RuleContext } from '../Rule';
+
+export class HasTitle extends Constraint { check(v: TransactionView, transaction: Transaction, ctx: RuleContext) { return ctx.objects.filter(id => v.exists(id) && v.nameOf(id) && !transaction.store.broken.has(id) && !(typeof v.frontMatter(id)?.title === 'string' ? (v.frontMatter(id)!.title as string).trim() : !isBlank(v.frontMatter(id)?.title))).map(id => ({ id, message: `A title is needed (${TYPE_LABEL[v.nameOf(id) ?? ''] || 'note'} ${id}).` })); } }

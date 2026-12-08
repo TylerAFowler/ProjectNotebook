@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
+import type { Transaction } from '../../concepts/transactions/Transaction';
+import type { TransactionView } from '../../concepts/transactions/TransactionView';
+import { Constraint } from '../Rule';
+
+export class UniqueId extends Constraint { check(v: TransactionView, transaction: Transaction) { return [...transaction.changes.values()].filter(c => c.kind === 'create' && (transaction.store.exists(c.id) || transaction.store.duplicateIds.has(c.id))).map(c => ({ id: c.id, message: `Two notes have the ID ${c.id}.` })); } }
