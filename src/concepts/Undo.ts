@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// Undo and Redo from the journal history.
+// Undo and Redo from the history table (the transaction manager does them and returns a result; the notices are here).
 // Its methods are mixed into the plugin (ProjectNotebook).
 import { Notice } from 'obsidian';
 import type ProjectNotebook from '../ProjectNotebook';
-import { TransactionRunner } from './transactions/TransactionRunner';
+import type { Result } from './transactions/TransactionManager';
+import { putBackText } from './transactions/Transactions';
 
 export const UndoModel = {
   // ---------- Undo / Redo (step 4) ----------
-  async undoLast(): Promise<boolean> { const e = TransactionRunner.lastUndoable(this); if (!e) { new Notice('Nothing to undo.'); return false; } const ok = await TransactionRunner.undoEntry(this, e, 'undo'); if (ok) new Notice(`Undone: ${e.title}`); return ok; },
-  async redoLast(): Promise<boolean> { const e = TransactionRunner.lastRedoable(this); if (!e) { new Notice('Nothing to redo.'); return false; } const ok = await TransactionRunner.undoEntry(this, e, 'redo'); if (ok) new Notice(`Redone: ${e.title.replace(/^Undo: /, '')}`); return ok; },
-  async undoEntryById(hid: string): Promise<boolean> { const e = this.journal.history.find(x => x.id === hid); if (!e) return false; const ok = await TransactionRunner.undoEntry(this, e, e.kind === 'undo' ? 'redo' : 'undo'); if (ok) new Notice(`${e.kind === 'undo' ? 'Redone' : 'Undone'}: ${e.title.replace(/^Undo: /, '')}`); return ok; },
+  async undoLast(): Promise<boolean> { const n = this.transactions.lastUndoable(); if (n === null) { new Notice('Nothing to undo.'); return false; } return this.showUndone(await this.transactions.undo(n)); },
+  async redoLast(): Promise<boolean> { const n = this.transactions.lastRedoable(); if (n === null) { new Notice('Nothing to redo.'); return false; } return this.showUndone(await this.transactions.undo(n)); },
+  async undoEntryById(hid: string): Promise<boolean> { return this.showUndone(await this.transactions.undo(Number(hid))); },
+  async showUndone(r: Result): Promise<boolean> {
+    if (r.ok) { if (r.entry) new Notice(r.entry.kind === 'undo' ? `Redone: ${r.entry.title.replace(/^Undo: /, '')}` : `Undone: ${r.entry.title}`); await this.refreshTrash(); return true; }
+    const verb = 'entry' in r && r.entry?.kind === 'undo' ? 'redo' : 'undo';
+    if (r.why === 'nothing') new Notice(`Nothing to ${verb}.`);
+    else if (r.why === 'changed') new Notice(`Can't ${verb} "${r.title}": ${r.what} has changed since.`, 8000);
+    else if (r.why === 'failed') new Notice(r.trashFailed ? `Can't ${verb} "${r.title}": ${r.error}. ${putBackText(r.rollback)}` : `Undo failed: ${r.error}${r.rollback.conflicts.length ? '' : ' Nothing was changed.'}`, 8000);
+    else if (r.why === 'refused') new Notice(`Can't ${verb}: ${r.problems.map(p => p.message).join(' ')}`, 8000);
+    return false;
+  },
 } satisfies ThisType<ProjectNotebook>;

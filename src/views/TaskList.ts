@@ -184,7 +184,7 @@ export class TaskList extends MarkdownRenderChild {
     if (s.stepNumber) r.createSpan({ cls: 'pn-ordnum', text: String(s.stepNumber) });
     const cb = r.createEl('input', { type: 'checkbox', cls: 'task-list-item-checkbox' }); cb.checked = s.done;
     cb.onclick = ev => { ev.preventDefault(); if (plugin.exists(id)) plugin.requestDone(id, !plugin.isDone(id)); };
-    const a = r.createEl('a', { cls: 'internal-link pn-title' + (s.hasError ? ' pn-bad' : ''), text: s.title, attr: { 'data-href': id } }); a.onclick = ev => { ev.preventDefault(); plugin.openId(id, ev.ctrlKey || ev.metaKey); };
+    const a = r.createEl('a', { cls: 'internal-link pn-title pn-held' + (s.hasError ? ' pn-bad' : ''), text: s.title, attr: { 'data-href': id } }); a.onclick = ev => { ev.preventDefault(); plugin.openId(id, ev.ctrlKey || ev.metaKey); };
     if (s.hasError) r.createSpan({ cls: 'pn-badval', text: '⚠ (property error)' });
     if (s.isNextAction) r.createSpan({ cls: 'pn-tag is-next', text: 'next action' });
     if (s.count) r.createSpan({ cls: 'pn-count', text: s.count });

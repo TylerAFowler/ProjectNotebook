@@ -24,6 +24,10 @@ export const PAGES = [
 ];
 // The types the plugin creates and draws (the rest of the schema is defined but not built yet)
 export const BUILT: readonly string[] = ['Task', 'Project', 'Area', 'Meeting', 'Person', 'Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'] satisfies ObjectName[];
+// The types the SQLite prototype keeps in its database (PLAN, SQLite prototype, decision 3: the core); the rest are not imported
+export const IN_DATABASE: readonly string[] = ['Task', 'Project', 'Area', 'Person'] satisfies ObjectName[];
+// shown wherever the screens would list or open a type outside the prototype
+export const NOT_IN_PROTOTYPE = 'not in this prototype.';
 export const KNOWLEDGE = ['Note', 'Runbook', 'WriteUp', 'FilePath', 'WebLink'] as const satisfies readonly ObjectName[];
 export const KNOWLEDGE_LABEL: Record<string, string> = { Note: 'Note', Runbook: 'Runbook', WriteUp: 'Write-up', FilePath: 'File path', WebLink: 'Web link' } satisfies Record<typeof KNOWLEDGE[number], string>;
 export const TYPE_LABEL: Record<string, string> = { Task: 'task', Project: 'project', Area: 'area', Meeting: 'meeting', Person: 'person', ...Object.fromEntries(KNOWLEDGE.map(k => [k, KNOWLEDGE_LABEL[k]!.toLowerCase()])) } satisfies Partial<Record<ObjectName, string>>;

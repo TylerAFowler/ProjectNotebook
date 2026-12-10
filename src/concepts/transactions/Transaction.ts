@@ -3,13 +3,12 @@
 // =====================================================================================================
 // Step 3: transactions. Every write the app makes goes through one: the action collects a change set (create, set a
 // property, edit the body, attach, detach, trash); the change set is checked against the constraints on an overlay
-// view of the vault BEFORE any write; expectations that are about to break are asked about (forms only); then a
-// journal is written to the local state folder and the steps are carried out in the commit order (link notes first,
-// the main note last for creates; the main note first for deletes). Each step's state before is journaled before it
-// runs and its state after right after it. A failure rolls the done steps back; a journal left open by a crash is
-// rolled back at the next start. Finished journals are the Undo history (step 4). A note the system trash refuses
-// (Obsidian 1.15.1: trashFile resolves to false and leaves it) fails the action; a rollback that cannot trash a note
-// the action made moves it to .project-notebook/not-removed/ instead (the user, 5 Dec 2026).
+// view of the vault BEFORE any write; expectations that are about to break are asked about (forms only); then the
+// transaction manager (TransactionManager, SQLite prototype) writes it: the rows and the Undo history in one SQLite
+// transaction, then the notes in the commit order (link notes first, the main note last for creates; the main note
+// first for deletes). A note the system trash refuses (Obsidian 1.15.1: trashFile resolves to false and leaves it)
+// fails the action; a rollback that cannot trash a note the action made moves it to .project-notebook/not-removed/
+// instead (the user, 5 Dec 2026).
 // =====================================================================================================
 import { normalizePath, TFile } from 'obsidian';
 import type { ObjectName, PropsOf, PropName, Props, RelName } from '../../schema/schema-types';
@@ -40,8 +39,9 @@ export class Transaction {
   }
   change(id: string): Change {
     let c = this.changes.get(id); if (c) return c;
-    const f = this.store.file(id); if (!f) throw new Error(`No note with the ID ${id}`);
-    c = { id, path: f.path, kind: 'modify', link: this.store.isLinkNote(id), frontMatterOperations: [], bodyOps: [] }; this.changes.set(id, c); return c;
+    // a note with no file (phase 5: a closed working copy) is changed in the database; its file path is where it would be
+    if (!this.store.file(id) && !this.store.held.has(id)) throw new Error(`No note with the ID ${id}`);
+    c = { id, path: this.store.pathOf(id), kind: 'modify', link: this.store.isLinkNote(id), frontMatterOperations: [], bodyOps: [] }; this.changes.set(id, c); return c;
   }
   // a note made by this transaction. `name` is a schema object name; frontMatter holds its attributes; body the text below `# Title`
   create<N extends ObjectName>(name: N, title: string, props: Partial<PropsOf[N]> = {}, body = '') {
@@ -82,8 +82,8 @@ export class Transaction {
   trash(id: string) {
     const c = this.changes.get(id);
     if (c?.kind === 'create') { this.changes.delete(id); return; }
-    const f = this.store.file(id); if (!f) return;
-    this.changes.set(id, { id, path: f.path, kind: 'trash', link: this.store.isLinkNote(id), frontMatterOperations: [], bodyOps: [] });
+    if (!this.store.file(id) && !this.store.held.has(id)) return;
+    this.changes.set(id, { id, path: this.store.pathOf(id), kind: 'trash', link: this.store.isLinkNote(id), frontMatterOperations: [], bodyOps: [] });
   }
   // the title as this transaction leaves it
   titleOf(id: string): string { const c = this.changes.get(id); if (c?.kind === 'create') return titleText(c.frontMatter.title, id); return titleText(c?.newTitle ?? this.store.frontMatter(id)?.title, id); }
@@ -133,7 +133,7 @@ export class Transaction {
     if (!c) return this.store.frontMatter(id);
     if (c.kind === 'trash') return null;
     if (c.kind === 'create') return c.frontMatter;
-    if (!c._post || c._postN !== c.frontMatterOperations.length) { const m = JSON.parse(JSON.stringify(this.store.frontMatter(id) || {})); for (const fn of c.frontMatterOperations) fn(m); c._post = m; c._postN = c.frontMatterOperations.length; }
+    if (!c._post || c._postN !== c.frontMatterOperations.length) { const m = JSON.parse(JSON.stringify(this.store.writeBase(id) || {})); for (const fn of c.frontMatterOperations) fn(m); c._post = m; c._postN = c.frontMatterOperations.length; }
     return c._post;
   }
   exists(id: string | null | undefined): boolean { if (!id) return false; const c = this.changes.get(id); if (c) return c.kind !== 'trash'; return this.store.exists(id); }

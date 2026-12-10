@@ -37,7 +37,7 @@ export function livePreviewTitles(plugin: ProjectNotebook) {
     declare text: string; declare target: string;
     constructor(text: string, target: string) { super(); this.text = text; this.target = target; }
     eq(o: TitleWidget) { return o.text === this.text && o.target === this.target; }
-    toDOM() { const s = createSpan({ cls: 'cm-hmd-internal-link pn-lp-title' }); const a = s.createEl('a', { cls: 'internal-link', text: this.text, href: '#' }); a.onclick = e => { e.preventDefault(); plugin.app.workspace.openLinkText(this.target, '', e.ctrlKey || e.metaKey); }; return s; }
+    toDOM() { const s = createSpan({ cls: 'cm-hmd-internal-link pn-lp-title' }); s.dataset.pnTarget = this.target; const a = s.createEl('a', { cls: 'internal-link', text: this.text, href: '#' }); a.onclick = e => { e.preventDefault(); void plugin.openId(this.target.split('#')[0]!.split('/').pop()!, e.ctrlKey || e.metaKey); }; return s; }
     ignoreEvent() { return false; }
   }
   const build = (view: EditorView) => {

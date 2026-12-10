@@ -43,7 +43,7 @@ export const TitlesModel = {
   titleGroups(): Map<string, string[]> {
     return this.store.memo('titleGroups', '', () => {
       const r = this.rules.byId('E-unique-title'), names = new Set(r?.definition.objects || []), m = new Map<string, string[]>();
-      for (const [id] of this.store.files) { const n = this.store.nameOf(id), t = this.text(id, 'title'); if (!names.has(n as string) || this.archived(id) || this.bad(id, 'title') || this.store.broken.has(id)) continue; const k = `${n}|${normalizeText(t)}`; if (!m.has(k)) m.set(k, []); m.get(k)!.push(id); }
+      for (const id of this.store.ids()) { const n = this.store.nameOf(id), t = this.text(id, 'title'); if (!names.has(n as string) || this.archived(id) || this.bad(id, 'title') || this.store.broken.has(id)) continue; const k = `${n}|${normalizeText(t)}`; if (!m.has(k)) m.set(k, []); m.get(k)!.push(id); }
       return m;
     });
   },

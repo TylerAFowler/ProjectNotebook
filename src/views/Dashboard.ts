@@ -6,7 +6,7 @@ import { LogForm } from '../forms/LogForm';
 import { TaskForm } from '../forms/TaskForm';
 import type ProjectNotebook from '../ProjectNotebook';
 import type { ObjectName } from '../schema/schema-types';
-import { KNOWLEDGE_LABEL, KNOWLEDGE, TYPE_LABEL } from '../shared/constants';
+import { KNOWLEDGE_LABEL, KNOWLEDGE, TYPE_LABEL, IN_DATABASE, NOT_IN_PROTOTYPE } from '../shared/constants';
 import { today } from '../shared/dates';
 import { capitalize } from '../shared/util';
 import type { Block } from './Block';
@@ -17,7 +17,12 @@ import type { Row, DrawnValue } from './draw';
 // ---------- the object pages ----------
 export function Dashboard(block: Block) {
   const plugin = block.plugin, id = block.id, name = plugin.nameOf(id);
-  if (!name) { block.root.createDiv({ cls: 'pn-err', text: 'This block belongs on a Project Notebook note.' }); return; }
+  if (!name) {
+    const out = plugin.store.outsideName(id); // a type outside the SQLite prototype: not read, not drawn
+    if (out) block.root.createDiv({ cls: 'pn-empty pn-not-in-prototype', text: `${capitalize(TYPE_LABEL[out] || out)}: ${NOT_IN_PROTOTYPE}` });
+    else block.root.createDiv({ cls: 'pn-err', text: 'This block belongs on a Project Notebook note.' });
+    return;
+  }
   // property errors first (never dismissed)
   block.part(null, () => { const es = plugin.propErrors(id); return es.length ? es : null; }, (es, el) => drawPropErrors(plugin, id, es, el), { className: 'pn-errbar', always: true });
   // the line under the title: where it is, the facts, the actions (every type)
@@ -60,14 +65,18 @@ export function Dashboard(block: Block) {
   if (name === 'Person') {
     block.list('Open tasks they own', { list: 'personOwns', show: 'open' });
     block.list('Tasks to tell them about', { list: 'personNotify', show: 'open' }, { hideEmpty: true });
-    block.part('Meetings', () => { const all = plugin.byDateDesc(plugin.store.sources('Attendance', id).filter(m => plugin.attended(m).includes(id))), a = archiveSplit(block, 'meetings', all), ms = a.ids.slice(0, 20); return all.length ? { a, rows: ms.map(m => ({ id: m, cells: [readValue(plugin, m, 'date', formatDate), { id: m }] })) } : null; }, (s, el, part) => { if (s.rows.length) drawTable(plugin, el, ['Date', 'Meeting'], s.rows, part); archiveSwitch(block, 'meetings', el, s.a); });
+    if (!inPrototype('Meeting')) notInPrototype(block, 'Meetings'); else block.part('Meetings', () => { const all = plugin.byDateDesc(plugin.store.sources('Attendance', id).filter(m => plugin.attended(m).includes(id))), a = archiveSplit(block, 'meetings', all), ms = a.ids.slice(0, 20); return all.length ? { a, rows: ms.map(m => ({ id: m, cells: [readValue(plugin, m, 'date', formatDate), { id: m }] })) } : null; }, (s, el, part) => { if (s.rows.length) drawTable(plugin, el, ['Date', 'Meeting'], s.rows, part); archiveSwitch(block, 'meetings', el, s.a); });
     block.part('Projects', () => { const inv = plugin.store.sources('ProjectPerson', id), seen = new Set<string>(); for (const t of plugin.tasks()) if (!plugin.isDone(t) && (plugin.ownersOf(t).includes(id) || plugin.notifyOf(t).includes(id))) for (const h of plugin.containersOf(t)) seen.add(h); const all = plugin.byTitle([...new Set([...inv, ...seen])].filter(h => plugin.nameOf(h) === 'Project')), a = archiveSplit(block, 'projects', all); return all.length ? { a, rows: a.ids.map((p): Row => ({ id: p, cells: [{ id: p }, inv.includes(p) ? 'involved' : 'seen through tasks'] })) } : null; }, (s, el, part) => { if (s.rows.length) drawTable(plugin, el, ['Project', 'How'], s.rows, part); archiveSwitch(block, 'projects', el, s.a); });
     return;
   }
   // knowledge items: the facts line is all
 }
+// a part for a type outside the SQLite prototype (PLAN, SQLite prototype, decision 3)
+export const inPrototype = (name: string) => IN_DATABASE.includes(name);
+export function notInPrototype(block: Block, heading: string | null) { block.part(heading, () => ({ out: true }), (s, el) => { el.createDiv({ cls: 'pn-empty pn-not-in-prototype', text: `${heading ?? 'This page'}: ${NOT_IN_PROTOTYPE}` }); }); }
 function meetingsPart(block: Block, host: string) {
   const plugin = block.plugin;
+  if (!inPrototype('Meeting')) { notInPrototype(block, 'Meetings'); return; }
   block.part('Meetings', () => { const a = archiveSplit(block, 'meetings', plugin.meetingsOf(host)), ms = a.ids, now = today(), g = meetingGroups(plugin, ms, now); return { a, up: g.up, past: g.past.slice(0, 10), more: Math.max(0, g.past.length - 10), bad: g.bad }; }, (s, el, part) => {
     const row = (m: string): Row => ({ id: m, cells: [readValue(plugin, m, 'date', formatDate), { id: m }, String(plugin.store.sources('TaskFromMeeting', m).filter(t => !plugin.isDone(t)).length || '')] });
     if (!s.up.length && !s.past.length && !s.bad.length) emptyHint(plugin, el, 'No meetings yet.', '+ New meeting', () => plugin.openNewForm('Meeting', { homes: [host] }));
@@ -80,6 +89,7 @@ function meetingsPart(block: Block, host: string) {
 }
 function knowledgePart(block: Block, host: string) {
   const plugin = block.plugin;
+  if (!KNOWLEDGE.some(inPrototype)) { notInPrototype(block, 'Knowledge'); return; }
   block.part('Knowledge', () => { const k = plugin.knowledgeOf(host), a = archiveSplit(block, 'knowledge', k.items), r = archiveSplit(block, 'knowledge', k.related); return { a: { hidden: a.hidden + r.hidden, show: a.show }, items: a.ids, rel: r.ids }; }, (s, el, part) => {
     if (!s.items.length && !s.rel.length) emptyHint(plugin, el, 'No knowledge yet.');
     if (s.items.length) { const ul = el.createEl('ul'); for (const i of s.items) { const li = ul.createEl('li'); linkTo(plugin, li, i); li.createSpan({ cls: 'pn-sub', text: ' ' + KNOWLEDGE_LABEL[plugin.nameOf(i)!] }); part.shown.add(i); } }

@@ -20,9 +20,11 @@ export function linkTo(plugin: ProjectNotebook, parent: HTMLElement, id: string 
     return s;
   }
   const err = plugin.hasError(id);
-  const a = parent.createEl('a', { cls: 'internal-link ' + cls + (err ? ' pn-bad' : ''), text: text ?? plugin.label(id), attr: { 'data-href': id } });
+  // pn-held: a note the database holds is a note even with no file (phase 5), so Obsidian's unresolved style is not applied
+  const a = parent.createEl('a', { cls: 'internal-link ' + cls + (err ? ' pn-bad' : '') + (plugin.workingCopies.inDatabase(id) ? ' pn-held' : ''), text: text ?? plugin.label(id), attr: { 'data-href': id } });
   a.onclick = e => { e.preventDefault(); plugin.openId(id, e.ctrlKey || e.metaKey); };
   if (err) parent.createSpan({ cls: 'pn-badval', text: ' ⚠ (property error)' });
+  else if (plugin.workingCopies.isBlocked(id)) parent.createSpan({ cls: 'pn-badval pn-wc-mark', text: ' ⚠ (not saved)' });
   if (DRAW.arch === false && plugin.nameOf(id) && plugin.archived(id)) parent.createSpan({ cls: 'pn-sub pn-archlabel', text: ' (archived)' });
   return a;
 }

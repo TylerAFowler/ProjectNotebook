@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // People: the people list (You first), people picked in forms, delete (archive instead by default).
 // Its methods are mixed into the plugin (ProjectNotebook).
-import { Notice, TFile } from 'obsidian';
+import { Notice } from 'obsidian';
 import { Transaction } from '../concepts/transactions/Transaction';
 import { ask } from '../dialogs/AskDialog';
 import type { PersonRef } from '../forms/types';
@@ -28,14 +28,18 @@ export const PersonModel = {
     if (!a || a === 'back') return;
     if (a === 'archive') return this.archive(id);
     const transaction = new Transaction(this, `Delete person: ${name}`);
-    const f = this.fileOf(id), re = new RegExp(`\\[\\[${escapeRegExp(id)}(?:#[^|\\]]*)?(?:\\|[^\\]]*)?\\]\\]`, 'g');
+    const fp = this.store.pathOf(id), re = new RegExp(`\\[\\[${escapeRegExp(id)}(?:#[^|\\]]*)?(?:\\|[^\\]]*)?\\]\\]`, 'g');
     transaction.detachAllLinkNotes(id, true);
-    for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) {
-      if (!targets[f!.path] || src === f!.path) continue;
-      const sf = this.app.vault.getAbstractFileByPath(src); if (!(sf instanceof TFile)) continue;
-      if (transaction.changes.get(sf.basename)?.kind === 'trash') continue;
-      transaction.maintain(sf.basename).editFrontMatter(sf.basename, m => { for (const k of Object.keys(m)) { const v = m[k]; if (typeof v === 'string') m[k] = v.replace(re, name); else if (Array.isArray(v)) m[k] = (v as unknown[]).map(x => typeof x === 'string' ? x.replace(re, name) : x); } });
-      transaction.maintain(sf.basename).body(sf.basename, b => b.replace(re, name));
+    // the notes that link to them: files (Obsidian's index: resolved while the person has a file, unresolved while not),
+    // and notes with no file (phase 5: closed working copies), whose text is in the database
+    const holders = new Set<string>(), base = (p: string) => p.split('/').pop()!.replace(/\.md$/, '');
+    for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) if (targets[fp] && src !== fp) holders.add(base(src));
+    for (const [src, targets] of Object.entries(this.app.metadataCache.unresolvedLinks)) if (targets[id]) holders.add(base(src));
+    for (const x of this.store.held.keys()) if (x !== id && !this.fileOf(x) && (this.store.databaseText(x) ?? '').includes(`[[${id}`)) holders.add(x);
+    for (const x of holders) {
+      if (x === id || !this.store.exists(x) || transaction.changes.get(x)?.kind === 'trash') continue;
+      transaction.maintain(x).editFrontMatter(x, m => { for (const k of Object.keys(m)) { const v = m[k]; if (typeof v === 'string') m[k] = v.replace(re, name); else if (Array.isArray(v)) m[k] = (v as unknown[]).map(y => typeof y === 'string' ? y.replace(re, name) : y); } });
+      transaction.maintain(x).body(x, b => b.replace(re, name));
     }
     transaction.trash(id);
     const r = await this.runOrShow(transaction); if (!r?.ok) return;

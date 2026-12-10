@@ -80,7 +80,7 @@ export const SharedModel = {
   partsOf(id: string): string[] {
     return [...(this.store.memo('partsIndex', '', () => {
       const m = new Map<string, string[]>();
-      for (const [x] of this.store.files) { if (!this.nameOf(x)) continue; for (const p of this.parentsOf(x)) { if (!m.has(p)) m.set(p, []); m.get(p)!.push(x); } }
+      for (const x of this.store.ids()) { if (!this.nameOf(x)) continue; for (const p of this.parentsOf(x)) { if (!m.has(p)) m.set(p, []); m.get(p)!.push(x); } }
       return m;
     }).get(id) || [])];
   },

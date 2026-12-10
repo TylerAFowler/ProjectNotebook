@@ -4,7 +4,7 @@ import { SuggestModal, Notice } from 'obsidian';
 import { TaskForm } from '../forms/TaskForm';
 import type ProjectNotebook from '../ProjectNotebook';
 import { normalizeText } from '../shared/util';
-import { pageIsArchived, homesOfAny, recentItems, rank, renderRow } from './rank';
+import { pageIsArchived, homesOfAny, recentItems, findNotes, renderRow } from './rank';
 import type { JumpRow } from './rank';
 
 export class NavigationPalette extends SuggestModal<JumpRow> {
@@ -24,7 +24,7 @@ export class NavigationPalette extends SuggestModal<JumpRow> {
   getSuggestions(q: string) {
     const plugin = this.plugin;
     if (!q.trim()) { const rec: JumpRow[] = recentItems(plugin, this.current, this.includeArchive), seen = new Set(rec.map(r => r.id)); const open = this.curProject ? plugin.topTasksOf(this.curProject).filter(t => !plugin.isDone(t) && !seen.has(t)).slice(0, 5).map(id => ({ id, proj: this.curProject })) : []; return [...rec, ...open]; }
-    const r: JumpRow[] = rank(plugin, q, this.curProject, this.includeArchive).slice(0, 15);
+    const r: JumpRow[] = findNotes(plugin, q, this.curProject, this.includeArchive, 15);
     if (!this.exactTask(q)) r.push({ create: q.trim(), proj: this.curProject });
     return r;
   }

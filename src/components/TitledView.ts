@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 // =====================================================================================================
-// Our note view: Obsidian's own note view with only the tab text changed
+// Our note view: Obsidian's own note view with only the tab text changed, and (phase 5) a bar above the note while its
+// file is a blocked working copy (its changes can't be saved to the notebook), with Discard changes
 // =====================================================================================================
 import { MarkdownView } from 'obsidian';
 import type { View, TFile, WorkspaceLeaf, ViewStateResult } from 'obsidian';
@@ -14,7 +15,7 @@ export type MaybeFileView = View & { file?: TFile | null };
 type TitleBoxEvent = Event & { target: HTMLElement };
 
 export class TitledView extends MarkdownView {
-  declare plugin: ProjectNotebook; declare _done: boolean;
+  declare plugin: ProjectNotebook; declare _done: boolean; declare wcBar: HTMLDivElement | null;
   constructor(leaf: WorkspaceLeaf, plugin: ProjectNotebook) {
     super(leaf); this.plugin = plugin;
     // the header's title box and the inline title change the TITLE, not the file name (capture phase on our own
@@ -42,7 +43,28 @@ export class TitledView extends MarkdownView {
     for (const ev of ['beforeinput', 'paste', 'drop', 'cut']) this.containerEl.addEventListener(ev, e => { if (isTitleBox(e) && fixed()) { e.preventDefault(); e.stopPropagation(); } }, true);
     this.containerEl.addEventListener('blur', e => { if (!isTitleBox(e) || !fixed()) return; e.stopPropagation(); e.target.innerText = this.getDisplayText(); }, true);
   }
-  async onLoadFile(file: TFile) { await super.onLoadFile(file); this.containerEl.toggleClass('pn-fixed-title', this.plugin.isViewPage(file.basename)); }
+  async onLoadFile(file: TFile) { await super.onLoadFile(file); this.containerEl.toggleClass('pn-fixed-title', this.plugin.isViewPage(file.basename)); this.updateWorkingCopyBar(); }
+  // Obsidian saves typing as the view lets go of the file, after the tab is already gone: the working copy is held until
+  // that save is done, so its final import reads it
+  async onUnloadFile(file: TFile) {
+    this.wcBar?.remove(); this.wcBar = null;
+    const wc = this.plugin.workingCopies; wc?.hold(file.path);
+    try { await super.onUnloadFile(file); } finally { wc?.release(file.path); wc?.reconcile(); }
+  }
+  // the working copy's state: a bar while it is blocked (the database stays as it was; the app reads the note from the file)
+  updateWorkingCopyBar() {
+    const f = this.file, e = f ? this.plugin.workingCopies?.entries.get(f.path) : null;
+    if (!f || !e || e.state !== 'blocked') { this.wcBar?.remove(); this.wcBar = null; return; }
+    if (!this.wcBar) { this.wcBar = createDiv({ cls: 'pn-wc-bar' }); this.containerEl.insertBefore(this.wcBar, this.contentEl); }
+    const bar = this.wcBar, inDb = this.plugin.workingCopies.inDatabase(f.basename);
+    bar.empty();
+    const d = bar.createDiv({ cls: 'pn-properr' });
+    d.createEl('strong', { text: inDb ? 'Not saved to the notebook: ' : 'Not in the notebook yet: ' });
+    d.appendText(e.problems.map(p => p.message.replace(/\.$/, '')).join('; ') + '.');
+    d.createDiv({ cls: 'pn-sub', text: inDb ? 'The notebook keeps the last saved version. Until this note is fixed or its changes are discarded, Project Notebook shows what this file says.' : 'Fix it and it is added to the notebook; discarding moves this file to the trash.' });
+    const row = d.createDiv({ cls: 'pn-btnrow' }), b = row.createEl('button', { text: 'Discard changes', cls: 'pn-tbtn pn-wc-discard' });
+    b.onclick = () => { void this.plugin.workingCopies.discard(f.path); };
+  }
   getViewType() { return VIEW; }
   getDisplayText() { const id = this.file?.basename; return id && this.plugin.frontMatter(id)?.title != null ? titleText(this.plugin.frontMatter(id).title, id) : super.getDisplayText(); }
   async setState(state: unknown, result: ViewStateResult) { const swap = !!(state as { pnSwap?: boolean } | null)?.pnSwap; await super.setState(state, result); if (swap && result) result.history = false; }

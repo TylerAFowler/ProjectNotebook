@@ -28,6 +28,6 @@ export class SettingsTab extends PluginSettingTab {
     new Setting(c).setName('Clicking a broken link creates a note').setDesc('Obsidian\'s own behaviour. Off: a link that cannot be found reads as plain text.').addToggle(t => t.setValue(plugin.settings.brokenLinkCreates).onChange(async v => { plugin.settings.brokenLinkCreates = v; plugin.applyBodyClasses(); await plugin.save(); }));
     new Setting(c).setName('Restore drill-down on Back').addToggle(t => t.setValue(plugin.settings.restoreOnBack).onChange(async v => { plugin.settings.restoreOnBack = v; await plugin.save(); }));
     c.createEl('h3', { text: 'Where Undo is kept' });
-    c.createDiv({ cls: 'setting-item-description', text: plugin.journal?.directory || '' });
+    c.createDiv({ cls: 'setting-item-description', text: plugin.database ? `The history table of ${plugin.database.path}` : '' });
   }
 }

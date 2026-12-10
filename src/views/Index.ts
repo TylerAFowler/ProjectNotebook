@@ -5,6 +5,7 @@ import { TYPE_LABEL, KNOWLEDGE, KNOWLEDGE_LABEL } from '../shared/constants';
 import { today } from '../shared/dates';
 import { plural, capitalize, normalizeText } from '../shared/util';
 import type { Block } from './Block';
+import { inPrototype, notInPrototype } from './Dashboard';
 import { emptyHint, readValue, shortDate, drawTable, formatDate, linkTo, propErrorButtons, addButton, projectRow, meetingGroups } from './draw';
 import type { Row } from './draw';
 
@@ -21,7 +22,7 @@ export function Index(block: Block) {
     block.list('Mine', { list: 'mine', show: 'open', empty: 'Nothing here yet.' });
     block.list('Waiting on others', { list: 'waiting', show: 'open' }, { hideEmpty: true });
     block.list('Others waiting on me', { list: 'waitingOnMe', show: 'open' }, { hideEmpty: true });
-    block.part('Upcoming meetings', () => { const now = today(), work = (m: string) => { const hs = plugin.ownParentsOf(m); return !hs.length || hs.some(h => plugin.isWorkProject(h)); }, ms = plugin.ofName('Meeting').filter(m => (plugin.text(m, 'date') || '') >= now && work(m)).sort((a, b) => plugin.text(a, 'date')!.localeCompare(plugin.text(b, 'date')!)).slice(0, 10); return { rows: ms.map((m): Row => ({ id: m, cells: [formatDate(plugin.text(m, 'date')) + (plugin.text(m, 'time') ? ' ' + plugin.text(m, 'time') : ''), { id: m }, plugin.ownParentsOf(m).map(h => plugin.titleOf(h)).join(', ')] })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(plugin, el, 'No meetings coming up.', '+ New meeting', () => plugin.openNewForm('Meeting', {})); else drawTable(plugin, el, ['When', 'Meeting', 'Projects and areas'], s.rows, part); });
+    if (!inPrototype('Meeting')) notInPrototype(block, 'Upcoming meetings'); else block.part('Upcoming meetings', () => { const now = today(), work = (m: string) => { const hs = plugin.ownParentsOf(m); return !hs.length || hs.some(h => plugin.isWorkProject(h)); }, ms = plugin.ofName('Meeting').filter(m => (plugin.text(m, 'date') || '') >= now && work(m)).sort((a, b) => plugin.text(a, 'date')!.localeCompare(plugin.text(b, 'date')!)).slice(0, 10); return { rows: ms.map((m): Row => ({ id: m, cells: [formatDate(plugin.text(m, 'date')) + (plugin.text(m, 'time') ? ' ' + plugin.text(m, 'time') : ''), { id: m }, plugin.ownParentsOf(m).map(h => plugin.titleOf(h)).join(', ')] })) }; }, (s, el, part) => { if (!s.rows.length) emptyHint(plugin, el, 'No meetings coming up.', '+ New meeting', () => plugin.openNewForm('Meeting', {})); else drawTable(plugin, el, ['When', 'Meeting', 'Projects and areas'], s.rows, part); });
     block.part(null, () => ({ n: plugin.rules.warningsCount() }), (s, el) => { const d = el.createDiv({ cls: 'pn-warnlink' }); const pg = plugin.page('warnings'); d.appendText('Warnings: '); if (pg) linkTo(plugin, d, pg, plural(s.n, 'thing') + ' to sort'); else d.appendText(String(s.n)); });
     return;
   }
@@ -38,6 +39,18 @@ export function Index(block: Block) {
         tr.createEl('td', { text: i ? '' : r.type });
         const pd = tr.createEl('td'); pd.createEl('strong', { text: 'Property error: ' }); pd.appendText(e.text);
         propErrorButtons(plugin, r.id, e, tr.createEl('td'));
+      }
+    });
+    // phase 5: working copies whose changes the database refused (the file waits; the app reads the note from it)
+    block.part('Not saved to the notebook', () => { const ws = plugin.workingCopies.blocked(); return ws.length ? { rows: ws.map(w => ({ id: w.id, path: w.path, problems: w.problems.map(p => p.message).join('; '), inDb: plugin.workingCopies.inDatabase(w.id) })) } : null; }, (s, el, part) => {
+      el.createDiv({ cls: 'pn-sub', text: 'These notes have changes the notebook could not take. The notebook keeps the last saved version; until a note is fixed or its changes are discarded, its file is kept and Project Notebook shows what the file says.' });
+      const tb = el.createEl('table', { cls: 'pn-ntable pn-wc-table' }), hr = tb.createEl('thead').createEl('tr'); for (const c of ['Item', 'Problem', 'Action']) hr.createEl('th', { text: c });
+      const bd = tb.createEl('tbody');
+      for (const r of s.rows) {
+        const tr = bd.createEl('tr'); tr.dataset.id = r.id; part.shown.add(r.id);
+        const td = tr.createEl('td'); if (r.inDb || plugin.exists(r.id)) linkTo(plugin, td, r.id); else td.setText(r.path);
+        tr.createEl('td', { text: (r.inDb ? '' : 'Not in the notebook yet: ') + r.problems });
+        addButton(tr.createEl('td'), 'Discard changes', () => plugin.workingCopies.discard(r.path), 'pn-tbtn');
       }
     });
     block.list('Tasks with no project or area', { list: 'noHome', show: 'open' }, { hideEmpty: true });
@@ -59,6 +72,7 @@ export function Index(block: Block) {
     block.part(null, () => { const st = block.state, q = normalizeText(st.query); const ps = plugin.containers(['Project'], st.includeArchive).filter(p => (!q || (!plugin.bad(p, 'title') && normalizeText(plugin.titleOf(p)).includes(q))) && (!st.scope || (!plugin.bad(p, 'scope') && (plugin.text(p, 'scope') || 'work') === st.scope)) && (!st.area || (st.area === '-' ? !plugin.areasOf(p).length : plugin.areasOf(p).includes(st.area)))); return { rows: ps.map(p => { const r = projectRow(plugin, p, null); r.cells.splice(2, 0, plugin.bad(p, 'scope') ? [plugin.shown(p, 'scope'), true] : plugin.text(p, 'scope') || 'work'); return r; }), any: plugin.ofName('Project', true).length }; }, (s, el, part) => { if (!s.rows.length) emptyHint(plugin, el, s.any ? 'Nothing matches.' : 'No projects yet.'); else drawTable(plugin, el, ['Project', 'Areas', 'Scope', 'Next action', 'Open tasks', 'Next due'], s.rows, part); });
     return;
   }
+  if ((key === 'meetings' && !inPrototype('Meeting')) || (key === 'knowledge' && !KNOWLEDGE.some(inPrototype))) { notInPrototype(block, key === 'meetings' ? 'Meetings' : 'Knowledge'); return; }
   if (key === 'meetings') {
     block.state = { query: '', includeArchive: false };
     const bar = block.root.createDiv({ cls: 'pn-topbar' }); addButton(bar, '+ New meeting', () => plugin.openNewForm('Meeting', { fromAll: true }), 'pn-add');
