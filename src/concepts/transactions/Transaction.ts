@@ -48,12 +48,12 @@ export class Transaction {
     const o = this.store.schema.objects[name], id = this.newId(name);
     const fm: FrontMatter = { type: o.type, title, aliases: [title], created: nowStamp(), ...props };
     for (const k of Object.keys(fm)) if (fm[k] === undefined || fm[k] === null || fm[k] === '' || (Array.isArray(fm[k]) && !fm[k].length && k !== 'aliases')) delete fm[k];
-    this.changes.set(id, { id, path: normalizePath(`${o.folder}/${id}.md`), kind: 'create', link: false, name, frontMatter: fm, body: `# ${title}\n\n${body}`, frontMatterOperations: [], bodyOps: [] });
+    this.changes.set(id, { id, path: this.store.pathOf(id), kind: 'create', link: false, name, frontMatter: fm, body: `# ${title}\n\n${body}`, frontMatterOperations: [], bodyOps: [] });
     return id;
   }
   // a note at a fixed path (the fixed pages): its basename is its ID
   createAt(path: string, fm: FrontMatter, body: string) {
-    const id = path.split('/').pop()!.replace(/\.md$/, '');
+    const id = path.split('/').pop()!.replace(/\.(md|pnote)$/, '');
     this.changes.set(id, { id, path: normalizePath(path), kind: 'create', link: false, frontMatter: fm, body, frontMatterOperations: [], bodyOps: [] });
     return id;
   }
@@ -96,7 +96,7 @@ export class Transaction {
     if (this.linkNotes(rel, from, to).length) { for (const [k, v] of entriesOf(attrs)) this.setLinkAttributeProperty(rel, from, to, k, v); return; } // already linked: never a second link note
     const id = this.newId('Link');
     const fm: FrontMatter = { type: this.store.schema.linkNotes.note_type, rel, from: this.link(from), to: this.link(to), created: nowStamp(), ...attrs };
-    this.changes.set(id, { id, path: normalizePath(`${this.store.schema.linkNotes.folder}/${id}.md`), kind: 'create', link: true, frontMatter: fm, body: '', frontMatterOperations: [], bodyOps: [] });
+    this.changes.set(id, { id, path: this.store.pathOf(id), kind: 'create', link: true, frontMatter: fm, body: '', frontMatterOperations: [], bodyOps: [] });
   }
   detach(rel: RelName, from: string, to?: string | null) {
     const r = this.store.schema.relationships[rel];

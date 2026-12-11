@@ -8,10 +8,10 @@
 // =====================================================================================================
 // The plugin: wiring, events, commands, setup, the integrity check, panel state, our note view, drill-down memory
 // =====================================================================================================
-import { Plugin, normalizePath, Notice, TFile, parseYaml, Menu, stringifyYaml, MarkdownView, FileSystemAdapter, getFrontMatterInfo } from 'obsidian';
+import { Plugin, normalizePath, Notice, TFile, TFolder, parseYaml, Menu, stringifyYaml, MarkdownView, FileSystemAdapter, getFrontMatterInfo, editorInfoField } from 'obsidian';
 import * as nodeFs from 'fs';
 import * as nodePath from 'path';
-import type { WorkspaceLeaf, MarkdownPostProcessorContext, Hotkey, HoverPopover, HoverParent } from 'obsidian';
+import type { WorkspaceLeaf, OpenViewState, MarkdownPostProcessorContext, Hotkey, HoverPopover, HoverParent } from 'obsidian';
 import { Transaction as EditorTransaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { NavigatorPanel } from './components/NavigatorPanel';
@@ -24,6 +24,7 @@ import type { ReportRow } from './dialogs/ReportDialog';
 import { TextDialog } from './dialogs/TextDialog';
 import { headingHideField, livePreviewTitles, redrawLivePreviewTitles } from './editor/livePreview';
 import { TitleLinkSuggest } from './editor/TitleLinkSuggest';
+import { linkCatcher } from './editor/LinkPicker';
 import { LogForm } from './forms/LogForm';
 import { NoteForm } from './forms/NoteForm';
 import type { FormName } from './forms/NoteForm';
@@ -65,13 +66,17 @@ import { WorkingCopies } from './concepts/WorkingCopies';
 import type { HistoryEntry } from './concepts/transactions/TransactionManager';
 import type { Problem, CreateChange } from './concepts/transactions/types';
 import { undocumented } from './obsidian/undocumented';
+import { checkVersion, testedLine } from './obsidian/version';
+import type { VersionCheck } from './obsidian/version';
+import { exportToFiles } from './database/Export';
+import { ask } from './dialogs/AskDialog';
 import { ActionPalette } from './palettes/ActionPalette';
 import { NavigationPalette } from './palettes/NavigationPalette';
 import { PickPalette } from './palettes/PickPalette';
 import { DEFAULTS } from './settings/Settings';
 import type { Settings as PnSettings } from './settings/Settings';
 import { SettingsTab } from './settings/SettingsTab';
-import { VIEW, PANEL, STATE_DIR, IN_DATABASE, NOT_IN_PROTOTYPE, BUILT, TYPE_LABEL, KNOWLEDGE, KNOWLEDGE_LABEL, PAGES, RELATIONSHIP_LABEL, PREVIEW_CLOSE_MS } from './shared/constants';
+import { VIEW, PANEL, PNOTE, MANAGED, EXCLUDED_ENTRY, STATE_DIR, IN_DATABASE, NOT_IN_PROTOTYPE, BUILT, TYPE_LABEL, KNOWLEDGE, KNOWLEDGE_LABEL, PAGES, RELATIONSHIP_LABEL, PREVIEW_CLOSE_MS } from './shared/constants';
 import { iconOr, capitalize, normalizeText, plural, escapeRegExp, sleep, toArray } from './shared/util';
 import { Block } from './views/Block';
 import type { LiveChild } from './views/Block';
@@ -84,6 +89,9 @@ export interface PageAction { title: string; action: () => unknown; group: numbe
 export interface GlobalCommand { id: string; title: string; action: () => unknown }
 // a page left in a leaf, with the drill-down levels of its lists (Back and Forward put them back)
 interface Leaving { path: string; states: Record<string, string[]> }
+// a notebook link found under a click: the note, the link text (without display words), its heading or block, the note it
+// is in, and whether Obsidian's own opening reaches it rightly
+export interface LinkHit { id: string; raw: string; sub: string | null; source: string; obsidian: boolean }
 type Timer = ReturnType<typeof setTimeout>;
 
 // The plugin. The model bundles in objects/, interfaces/ and concepts/ are mixed into its prototype (end of file); the interface below
@@ -102,7 +110,7 @@ class ProjectNotebook extends Plugin implements Host {
   declare Transaction: typeof Transaction; declare StoreView: typeof StoreView; // for the check scripts
   declare TransactionRunner: { lastUndoable(p: ProjectNotebook): number | null; lastRedoable(p: ProjectNotebook): number | null }; // for the check scripts
   declare log: { time: number; event: string; extra: unknown }[]; declare lastInput: number;
-  declare ownWrites: Map<string, number>; declare titles: Map<string, string>; declare waiters: Map<string, ((indexed: boolean) => void)[]>;
+  declare titles: Map<string, string>; declare waiters: Map<string, ((indexed: boolean) => void)[]>;
   declare drill: Map<string, string[]>; declare history: Map<number, Leaving[]>; declare forward: Map<number, Leaving[]>;
   declare leafFile: Map<number, string | null>; declare leafIds: WeakMap<WorkspaceLeaf, number>; declare nextLeafId: number;
   declare backAt: number; declare forwardAt: number; declare navWhy: string;
@@ -110,15 +118,17 @@ class ProjectNotebook extends Plugin implements Host {
   declare stats: { updates: number; built: number; reused: number; removed: number; computeMs: number; skipped?: number; panelRenders?: number };
   declare panels: Set<NavigatorPanel>; declare pins: string[]; declare expanded: Map<string, boolean>; declare autoOpen: Set<string>;
   declare trash: Map<string, string>; declare trashTitles: Map<string, string | null>; declare nav: NavigatorState;
-  declare swapping: WeakSet<WorkspaceLeaf>; declare swapTries: WeakMap<WorkspaceLeaf, number>; declare swapRetry: WeakSet<WorkspaceLeaf>;
   declare debug: { failAtStep: number; pauseAtStep: number; pauseMs: number; spinInDbMs: number; skipFlush: boolean };
   declare device: string; declare busy: number; declare startMs: number;
   // start-up marks for the timing checks (performance.now() at each step)
   declare timing: Record<string, number>;
-  declare refreshing: boolean; declare viewBroken: boolean; declare globalCommands: GlobalCommand[];
+  declare refreshing: boolean; declare globalCommands: GlobalCommand[];
   declare lastAsk: { title: string; text: string | DocumentFragment | null; buttons: string[] };
   declare _busyT: ReturnType<typeof setInterval> | null; declare _raf: number | null; declare _lastEnd: number; declare _gap: number;
   declare _sweepT: Timer; declare _panelRaf: number | null; declare _expT: Timer; declare _navT: Timer;
+  declare pnoteCreator: boolean; // UP1 registered: Obsidian makes an empty .pnote for a link to a closed note (round 2)
+  // round 2, decision 10: the version check, whether it stopped the features, its notice; Obsidian quitting (decision 5)
+  declare versionCheck: VersionCheck; declare stopped: boolean; declare versionNotice: Notice | null; declare quitting: boolean;
   async onload() {
     // first, so it runs before any other clean-up when the plugin unloads (Obsidian closing, or the plugin switched off):
     // working copies are never closed (deleted) because the app is going away
@@ -128,19 +138,36 @@ class ProjectNotebook extends Plugin implements Host {
     window.__pn = this;
     this.Transaction = Transaction; this.StoreView = StoreView; // for the check scripts
     this.TransactionRunner = { lastUndoable: p => p.transactions.lastUndoable(), lastRedoable: p => p.transactions.lastRedoable() };
-    this.log = []; this.lastInput = 0; this.ownWrites = new Map(); this.titles = new Map(); this.waiters = new Map();
+    this.log = []; this.lastInput = 0; this.titles = new Map(); this.waiters = new Map();
     this.drill = new Map(); this.history = new Map(); this.forward = new Map(); this.leafFile = new Map(); this.leafIds = new WeakMap(); this.nextLeafId = 1; this.backAt = 0; this.forwardAt = 0;
     this.live = new Set(); this.showDone = new Map(); this.stats = { updates: 0, built: 0, reused: 0, removed: 0, computeMs: 0 };
     this.panels = new Set(); this.pins = []; this.expanded = new Map(); this.autoOpen = new Set();
-    this.trash = new Map(); this.trashTitles = new Map(); this.nav = { current: null, last: null, came: {}, recent: [], groups: {}, recentArch: false }; this.swapping = new WeakSet(); this.swapTries = new WeakMap(); this.swapRetry = new WeakSet();
+    this.trash = new Map(); this.trashTitles = new Map(); this.nav = { current: null, last: null, came: {}, recent: [], groups: {}, recentArch: false };
     this.debug = { failAtStep: 0, pauseAtStep: 0, pauseMs: 0, spinInDbMs: 0, skipFlush: false }; this._progress = null;
     this.device = this.app.loadLocalStorage('pn-device') as string | null || (() => { const d = 'dev-' + Math.random().toString(36).slice(2, 8); this.app.saveLocalStorage('pn-device', d); return d; })();
+    // Obsidian quitting (not the plugin switched off): onunload then leaves Obsidian's settings as they are
+    this.quitting = false; this.registerDomEvent(window, 'beforeunload', () => { this.quitting = true; });
+    // round 2, decision 10: an Obsidian newer than tested. A newer minor version stops the features here, unless the user
+    // chose "Continue anyway" for this version; a newer patch warns once per version
+    const v = this.versionCheck = checkVersion(); this.stopped = false; this.versionNotice = null;
+    this.note('version', v);
+    if (v.result === 'minor' && this.settings.continuedOn !== v.running) { this.stopFeatures(); return; }
+    if (v.result === 'minor') {
+      new Notice(`Project Notebook is running on Obsidian ${v.running}, which is newer than the versions it was tested with (up to ${testedLine(v.tested)}): you chose "Continue anyway" for this version.`, 10000);
+      this.note('version-continued-warning', v);
+    }
+    if (v.result === 'patch' && this.settings.versionWarned !== v.running) {
+      new Notice(`Project Notebook was tested with Obsidian up to ${v.tested}; this is ${v.running}. Updates like this one usually change nothing it relies on, so it runs as usual. If something looks wrong, tell the plugin's author. (Shown once for this version.)`, 0);
+      this.settings.versionWarned = v.running; await this.saveData(this.settings); this.note('version-warned', v);
+    }
+    await this.loadFeatures();
+  }
+  // everything the plugin does, from its schema on (onload; or "Continue anyway" on a version that stopped it)
+  async loadFeatures() {
     // step 1: the schema. A schema the plugin cannot read stops it here (nothing registered, nothing written)
-    let raw: unknown = null, problems: string[] = [];
-    try { raw = JSON.parse(await this.app.vault.adapter.read(normalizePath(`${this.manifest.dir}/schema.json`))); } catch (e) { problems = [`schema.json could not be read: ${(e as Error).message}`]; }
-    if (!problems.length) problems = Schema.check(raw);
-    if (problems.length) { this.schemaProblems = problems; console.error('PN schema', problems); new Notice(`Project Notebook did not start: its schema.json is not usable.\n${problems.slice(0, 5).join('\n')}`, 0); return; }
-    this.schema = new Schema(raw as SchemaJson); // checked just above
+    const schema = await this.readSchema();
+    if (Array.isArray(schema)) { const problems = schema; this.schemaProblems = problems; console.error('PN schema', problems); new Notice(`Project Notebook did not start: its schema.json is not usable.\n${problems.slice(0, 5).join('\n')}`, 0); return; }
+    this.schema = schema;
     // the database (SQLite prototype): node:sqlite must exist; without it, or without a database, the plugin stops here
     const engine = Database.loadEngine();
     this.timing.engine = performance.now();
@@ -167,6 +194,9 @@ class ProjectNotebook extends Plugin implements Host {
     this.applyBodyClasses();
     for (const t of ['pointerdown', 'keydown'] as const) this.registerDomEvent(document, t, () => { this.lastInput = Date.now(); }, { capture: true });
     this.registerView(VIEW, leaf => new TitledView(leaf, this));
+    // round 2: the database's notes are .pnote files, opened in our view (Markdown files still open in Obsidian's view)
+    this.registerExtensions([PNOTE], VIEW);
+    this.registerPnoteCreator();
     this.registerView(PANEL, leaf => new NavigatorPanel(leaf, this));
     this.app.workspace.onLayoutReady(() => this.start());
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
@@ -181,12 +211,55 @@ class ProjectNotebook extends Plugin implements Host {
     this.registerMarkdownCodeBlockProcessor('pn-view', block('view'));
     this.registerMarkdownCodeBlockProcessor('pn-page', block('page'));
     this.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
-    this.registerEditorExtension([headingHideField(this), livePreviewTitles(this), this.aliasPickListener(), this.transactions.locks.extension()]);
+    this.registerEditorExtension([headingHideField(this), livePreviewTitles(this), this.aliasPickListener(), this.transactions.locks.extension(), linkCatcher(this)]);
     this.registerEditorSuggest(new TitleLinkSuggest(this));
     this.commands();
     this.addRibbonIcon(iconOr('book-open', 'folder'), 'Project Notebook: Navigator', () => this.ensurePanel(true));
     this.addSettingTab(new SettingsTab(this));
     this.timing.loaded = performance.now();
+  }
+  // the schema from schema.json, or the problems that make it unusable
+  async readSchema(): Promise<Schema | string[]> {
+    let raw: unknown = null, problems: string[] = [];
+    try { raw = JSON.parse(await this.app.vault.adapter.read(normalizePath(`${this.manifest.dir}/schema.json`))); } catch (e) { problems = [`schema.json could not be read: ${(e as Error).message}`]; }
+    if (!problems.length) problems = Schema.check(raw);
+    return problems.length ? problems : new Schema(raw as SchemaJson); // checked just above
+  }
+  // Round 2, decision 10: the features stopped on an Obsidian newer than tested (a newer minor version). Stopped = as if
+  // the plugin were switched off, apart from a notice and two commands: no database opened (only read, by an export the
+  // user asks for), no view or file type registered, nothing written to the vault or Obsidian's settings, no undocumented
+  // calls. Notes left open stay as files and are committed when the plugin runs again
+  stopFeatures() {
+    const v = this.versionCheck; this.stopped = true; this.note('version-stopped', v);
+    this.addCommand({ id: 'export-files', name: 'Export notes to Markdown files', callback: () => this.exportFiles() });
+    this.addCommand({ id: 'continue-anyway', name: `Continue anyway on Obsidian ${v.running}`, callback: () => this.continueAnyway() });
+    const n = this.versionNotice = new Notice(createFragment(d => {
+      d.createDiv({ text: `Project Notebook is stopped: this Obsidian (${v.running}) is newer than the versions it was tested with (up to ${testedLine(v.tested)}).` });
+      d.createDiv({ text: 'So that nothing is changed by mistake, it does not open its database and writes nothing. Your notes stay as they are; notes left open stay as files and are saved to the notebook when it runs again.' });
+      d.createDiv({ text: 'Export to files writes every note as a Markdown file into a new folder in this vault. To go back, install Obsidian ' + testedLine(v.tested) + ' (its installer) and turn off Settings → General → Automatic updates, or wait for a Project Notebook update tested with this version.' });
+      const row = d.createDiv({ cls: 'pn-notice-btns' });
+      const btn = (label: string, fn: () => unknown) => { const b = row.createEl('button', { text: label }); b.onclick = e => { e.stopPropagation(); void fn(); }; };
+      btn('Export to files', () => this.exportFiles()); btn('Continue anyway', () => this.continueAnyway()); btn('Close', () => n.hide());
+    }), 0);
+  }
+  async exportFiles() {
+    const schema = await this.readSchema();
+    if (Array.isArray(schema)) { new Notice(`Project Notebook could not export: its schema.json is not usable.\n${schema.slice(0, 5).join('\n')}`, 0); return null; }
+    try {
+      const r = await exportToFiles(this, schema); this.note('export', r);
+      new Notice(`Project Notebook exported ${plural(r.written, 'note')} to the folder "${r.folder}"${r.fromFiles ? ` (${r.fromFiles} from their open files)` : ''}.`, 0);
+      return r;
+    } catch (e) { console.error('PN export', e); new Notice(`Project Notebook could not export: ${(e as Error).message}`, 0); return null; }
+  }
+  async continueAnyway() {
+    const v = this.versionCheck; if (!this.stopped) return false;
+    const a = await ask(this, `Continue on Obsidian ${v.running}?`, `Project Notebook has not been tested with this version of Obsidian. It may misbehave: its database, its notes and the parts of Obsidian it relies on could be affected. Exporting to files first keeps a copy you can read without the plugin. Your choice is remembered for Obsidian ${v.running}; a later version asks again.`, [['cancel', 'Cancel', { cancel: true }], ['go', 'Continue anyway', { warning: true }]]);
+    if (a !== 'go' || !this.stopped) return false;
+    this.settings.continuedOn = v.running; await this.saveData(this.settings);
+    this.stopped = false; this.versionNotice?.hide(); this.versionNotice = null; this.removeCommand('continue-anyway');
+    this.note('version-continued', v);
+    await this.loadFeatures();
+    return true;
   }
   async start() {
     const t0 = this.timing.layoutReady = performance.now();
@@ -196,7 +269,9 @@ class ProjectNotebook extends Plugin implements Host {
     // listen before the first await: Obsidian may still be re-reading notes changed while it was closed, and the
     // store was just built from its saved index
     this.registerEvent(this.app.metadataCache.on('changed', f => this.onChanged(f)));
-    this.registerEvent(this.app.vault.on('create', f => { this.store.onCreate(f); if (f instanceof TFile) this.workingCopies.onCreate(f); this.bump(); }));
+    // Obsidian's index does not read .pnote files, so 'changed' never fires for them: their saves come as 'modify'
+    this.registerEvent(this.app.vault.on('modify', f => { if (f instanceof TFile && f.extension === PNOTE) void this.onChanged(f); }));
+    this.registerEvent(this.app.vault.on('create', f => { this.store.onCreate(f); this.bump(); }));
     this.registerEvent(this.app.vault.on('delete', f => { this.store.onDelete(f); this.workingCopies.onDelete(f.path); this.bump(); setTimeout(() => this.refreshTrash(), 300); }));
     this.registerEvent(this.app.vault.on('rename', (f, old) => { this.store.onRename(f, old); this.workingCopies.onDelete(old); this.bump(); }));
     await this.rules.loadExceptions();
@@ -205,15 +280,18 @@ class ProjectNotebook extends Plugin implements Host {
     if (rec && (rec.written.length || rec.conflicts.length)) new Notice(`Project Notebook: "${rec.title}" was interrupted last time; its notes have been brought in line with the database (${plural(rec.written.length, 'note')} written${rec.conflicts.length ? `; could not write ${rec.conflicts.join(', ')}` : ''}).`, 0);
     try { Object.assign(this.nav, JSON.parse(await this.app.vault.adapter.read(`${STATE_DIR}/nav-${this.device}.json`))); } catch { }
     this.registerEvent(this.app.metadataCache.on('resolved', () => this.bump()));
-    this.registerEvent(this.app.workspace.on('layout-change', () => { this.swapLeaves('layout-change'); this.trackLeaves(); this.updateLive(c => c.dirty); this.workingCopies.reconcile(); }));
+    this.registerEvent(this.app.workspace.on('layout-change', () => { this.trackLeaves(); this.updateLive(c => c.dirty); this.workingCopies.reconcile(); }));
     // pressing the mouse on the panel makes it the active leaf; redrawing it then would replace the row under the mouse
     // before the button is released, and the click would be lost. Redraw only when the highlighted note changed.
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => { this.updateLive(c => c.dirty); const a = this.mainFile()?.basename || null; if ([...this.panels].some(p => p.lastActive !== a)) this.renderPanels(); }));
-    this.registerEvent(this.app.workspace.on('file-open', f => { this.workingCopies.reconcile(); if (this.refreshing) return; this.swapLeaves('file-open'); this.trackLeaves(); this.onOpenNav(f); this.renderPanels(); }));
+    this.registerEvent(this.app.workspace.on('file-open', f => { this.workingCopies.reconcile(); if (this.refreshing) return; this.trackLeaves(); this.onOpenNav(f); this.renderPanels(); }));
     await this.refreshTrash();
     this.startMs = Math.round(performance.now() - t0);
     this.timing.started = performance.now();
-    this.swapLeaves('start'); this.trackLeaves(); this.bump();
+    this.trackLeaves(); this.bump();
+    // the managed folder exists, so Obsidian's new .pnote files for links to closed notes go there (registerPnoteCreator)
+    if (!this.app.vault.getAbstractFileByPath(MANAGED)) { try { await this.app.vault.createFolder(MANAGED); } catch (e) { console.error('PN managed folder', e); } }
+    this.excludeManaged();
     await this.loadPanelState();
     if (this.settings.setupDone) await this.ensurePages();
     await this.ensurePanel();
@@ -223,7 +301,34 @@ class ProjectNotebook extends Plugin implements Host {
     // working copies at start (phase 5): after the one-time import, so no note's file is removed before it is in the database
     void this.importIfNeeded().then(() => { this.timing.imported = performance.now(); return this.database?.meta('imported') ? this.workingCopies.startup() : null; }).then(() => { this.timing.ready = performance.now(); });
   }
-  onunload() { document.body.removeClass('pn-broken-plain'); clearInterval(this._busyT!); this.database?.close(); this.database = null; }
+  onunload() {
+    document.body.removeClass('pn-broken-plain'); clearInterval(this._busyT!); this.database?.close(); this.database = null;
+    // switched off (or uninstalled, which switches it off first): the Excluded files entry the plugin added goes again
+    if (!this.quitting && !this.stopped) this.excludeManaged(false);
+  }
+  // Round 2, decision 5: the managed folder in Obsidian's Excluded files (UP3: undocumented getConfig / setConfig), the
+  // user's own entries kept as they are. Added at every start unless an entry already covers it (so never twice); removed
+  // only when the plugin itself added it. Without the calls, or with a setting of a shape not known, nothing is changed
+  // (the folder is then only hidden in the file explorer, by styles.css)
+  excludeManaged(on = true) {
+    const vault = undocumented('UP3', this.app.vault), key = 'userIgnoreFilters';
+    if (typeof vault.getConfig !== 'function' || typeof vault.setConfig !== 'function') { this.note('excluded-files', { on, done: false, why: 'getConfig / setConfig missing' }); return; }
+    try {
+      const raw = vault.getConfig(key) ?? [];
+      if (!Array.isArray(raw)) { this.note('excluded-files', { on, done: false, why: 'not a list', raw }); return; }
+      const cur = raw as unknown[], covers = (x: unknown) => x === EXCLUDED_ENTRY || x === MANAGED;
+      if (on) {
+        if (cur.some(covers)) { this.note('excluded-files', { on, done: false, why: 'already there', added: this.settings.excludedAdded }); return; }
+        vault.setConfig(key, [...cur, EXCLUDED_ENTRY]);
+        this.settings.excludedAdded = true; void this.saveData(this.settings);
+      } else {
+        if (!this.settings.excludedAdded) return;
+        if (cur.includes(EXCLUDED_ENTRY)) vault.setConfig(key, cur.filter(x => x !== EXCLUDED_ENTRY));
+        this.settings.excludedAdded = false; void this.saveData(this.settings);
+      }
+      this.note('excluded-files', { on, done: true, now: vault.getConfig(key) });
+    } catch (e) { console.error('PN excluded files', e); this.note('excluded-files', { on, done: false, why: (e as Error).message }); }
+  }
   // the one-time import (SQLite prototype): a database never filled gets the vault's notes, once Obsidian has read them all
   async importIfNeeded() {
     const database = this.database; if (!database || database.meta('imported')) return;
@@ -294,8 +399,8 @@ class ProjectNotebook extends Plugin implements Host {
   note(ev: string, extra?: unknown) { this.log.push({ time: Date.now(), event: ev, extra }); if (this.log.length > 800) this.log.shift(); }
   async save() { await this.saveData(this.settings); this.database?.setMeta('you', this.settings.you); }
   applyBodyClasses() { document.body.toggleClass('pn-broken-plain', !this.settings.brokenLinkCreates); }
-  isLocal(path: string) { const own = this.ownWrites.get(path); return (own && Date.now() - own < 3000) || (Date.now() - this.lastInput < 3000 && document.hasFocus()); }
-  ownWrite(path: string) { const own = this.ownWrites.get(path); return !!own && Date.now() - own < 4000; }
+  // the user typed or clicked in the last 3 s (a change Obsidian reports was made here, not by another app writing the file)
+  recentInput() { return Date.now() - this.lastInput < 3000 && document.hasFocus(); }
   mainFile() { return (this.app.workspace.getMostRecentLeaf()?.view as MaybeFileView | undefined)?.file || null; }
   // every note the plugin opens goes through its working copy: the file written from the database first (phase 5)
   async openId(id: string | null | undefined, newTab = false) { if (id) await this.workingCopies.open(id, newTab); }
@@ -374,21 +479,25 @@ class ProjectNotebook extends Plugin implements Host {
   async onChanged(f: TFile) {
     this.store.onChanged(f);
     const w = this.waiters.get(f.path); if (w) { this.waiters.delete(f.path); for (const r of w) r(true); }
-    // a working copy's save is imported (phase 5): valid text becomes rows, refused text makes the copy blocked
+    // a working copy's save is checked, not committed (round 2, phase 3): blocked when the database would refuse it; the store
+    // reads an open note from its file
     const imp = this.workingCopies.onChanged(f.path); if (imp) await imp;
     this.bump();
     const id = f.basename, fm = this.store.frontMatter(id);
     if (!fm || !this.nameOf(id)) return;
+    // the plugin's own write (round 2, phase 6; was a 4 s window after any write of the path): the file says what the plugin
+    // last wrote there (TransactionManager.written), the whole text, or for the title the title in that text
+    const wrote = this.transactions.written.get(f.path), ownText = wrote !== undefined && this.transactions.readText(f.path) === wrote;
     // a title changed: by us (the tab follows) or outside our forms (aliases and heading follow). A title or aliases
     // that cannot be read are not acted on: the last readable title is kept, so fixing them carries the change through
     if (typeof fm.title === 'string' && !this.bad(id, 'aliases')) {
       const t = fm.title, old = this.titles.get(id); this.titles.set(id, t);
-      if (old !== undefined && old !== t && t.trim()) { if (this.ownWrite(f.path)) this.refreshViews(id, t); else await this.afterOutsideTitle(id, old, t); }
+      if (old !== undefined && old !== t && t.trim()) { if (wrote !== undefined && this.workingCopies.propertiesOf(wrote)?.title === t) this.refreshViews(id, t); else await this.afterOutsideTitle(id, old, t); }
     } else if (this.bad(id, 'title')) void this.refreshViews(id, null);
     // done ticked outside our controls (the properties pane): the date follows, unless a value it needs cannot be read
-    if (fm.type === 'task' && !this.ownWrite(f.path) && this.isLocal(f.path) && this.doneKnown(id) && !this.bad(id, 'done_date') && !this.bad(id, 'status')) {
+    if (fm.type === 'task' && !ownText && this.recentInput() && this.doneKnown(id) && !this.bad(id, 'done_date') && !this.bad(id, 'status')) {
       const done = fm.done === true, needs = done ? !fm.done_date : !!fm.done_date || fm.status === 'cancelled';
-      if (needs) { const transaction = new Transaction(this, `Done: ${this.titleOf(id)}`, { raw: true }); this.stampDone(transaction, id, done, false); await this.runOrShow(transaction); }
+      if (needs) { const transaction = new Transaction(this, `Done: ${this.titleOf(id)}`, { raw: true, pending: true }); this.stampDone(transaction, id, done, false); await this.runOrShow(transaction); }
     }
   }
   get cacheVersion() { return this.store.version; }
@@ -462,7 +571,7 @@ class ProjectNotebook extends Plugin implements Host {
       rows.push({ id: key, label: `${name}${inT ? ' (deleted)' : ''}`, rule: 'C-link-ends-exist', what: `${inT ? 'In .trash' : 'Cannot be found'}; ${plural(uses.length, 'link')} still point${uses.length === 1 ? 's' : ''} at it: ${uses.slice(0, 8).join('; ')}${uses.length > 8 ? '; …' : ''}`, action: inT ? ['Restore', () => this.restoreId(m.end!)] : null });
     }
     // a link Obsidian cannot resolve because its note has no file (a closed working copy, phase 5) is not broken
-    for (const [src, m] of Object.entries(this.app.metadataCache.unresolvedLinks)) for (const target of Object.keys(m)) { const id = src.split('/').pop()!.replace(/\.md$/, ''); if (this.workingCopies.inDatabase(target.split('/').pop()!.split('#')[0]!.replace(/\.md$/, '')) || missing.has(target) || edges.some(e => (e.via || e.from) === id && (e.text === target || e.to === target))) continue; add(id, 'link', `[[${target}]] cannot be found`, this.trash.has(target) ? ['Restore', () => this.restoreId(target)] : null); }
+    for (const [src, m] of Object.entries(this.app.metadataCache.unresolvedLinks)) for (const target of Object.keys(m)) { const id = src.split('/').pop()!.replace(/\.(md|pnote)$/, ''); if (this.workingCopies.inDatabase(target.split('/').pop()!.split('#')[0]!.replace(/\.(md|pnote)$/, '')) || missing.has(target) || edges.some(e => (e.via || e.from) === id && (e.text === target || e.to === target))) continue; add(id, 'link', `[[${target}]] cannot be found`, this.trash.has(target) ? ['Restore', () => this.restoreId(target)] : null); }
     // a note of ours whose file name is not an ID (a copy made in Explorer, a renamed file): ignored by the plugin
     for (const f of this.app.vault.getMarkdownFiles()) { const ty = this.app.metadataCache.getFileCache(f)?.frontmatter?.type; if ((this.schema.nameOfType(ty) || ty === 'link') && !this.schema.idRe.test(f.basename)) { const orig = f.basename.match(/^(.+?) \d+$/)?.[1]; rows.push({ id: f.path, label: f.path, rule: 'C-unique-id', what: `Has type: ${ty} but its file name is not an ID${orig && this.exists(orig) ? ` (a copy of ${this.titleOf(orig)}?)` : ''}. Project Notebook ignores it; delete it, or keep it as a plain note.` }); } }
     const seen = new Set<string>(), out = rows.filter(r => { const k = r.id + r.rule + r.what; if (seen.has(k)) return false; seen.add(k); return true; });
@@ -504,34 +613,36 @@ class ProjectNotebook extends Plugin implements Host {
   }
 
   // ---------- our note view ----------
-  swapLeaves(why: string) {
-    if (!this.settings.ownView || this.viewBroken) return;
-    const ws = this.app.workspace;
-    ws.iterateAllLeaves(leaf => {
-      const root = leaf.getRoot(); if (root === ws.leftSplit || root === ws.rightSplit) return;
-      const v = leaf.view as MaybeFileView; if (!v || v.getViewType() !== 'markdown' || !v.file || this.swapping.has(leaf)) return;
-      this.swapping.add(leaf); this.viewChanges++;
-      const st = leaf.getViewState();
-      // a swap asked for while the tab is still opening its note returns without taking, and the tab's own file-open and
-      // layout-change events ask again at once. Only the spaced retries count as tries (one pending per tab): counting
-      // every ask used up the tries within milliseconds (seen with the working copies, whose file is written just
-      // before the tab opens it)
-      leaf.setViewState({ ...st, type: VIEW, state: { ...st.state, pnSwap: true } }, leaf.getEphemeralState())
-        .then(() => { if (leaf.view?.getViewType() === VIEW) { this.swapTries.delete(leaf); return; } const n = (this.swapTries.get(leaf) || 0) + (why === 'retry' ? 1 : 0); this.swapTries.set(leaf, n); if (n > 3) { this.swapTries.delete(leaf); this.viewFailed('the view did not take'); return; } if (this.swapRetry.has(leaf)) return; this.swapRetry.add(leaf); setTimeout(() => { this.swapRetry.delete(leaf); this.swapLeaves('retry'); }, 250 * Math.max(1, n)); })
-        .catch(e => this.viewFailed(e)).finally(() => { this.swapping.delete(leaf); this.viewDone(); });
-    });
+  // A link to a note with no file, opened by Obsidian itself (not caught by our link opener), makes Obsidian create the
+  // file first. Undocumented (UP1, Claude's judgement for the prototype): with a file parent creator for .pnote it makes
+  // an empty .pnote (in the managed folder for ID-only links) and opens it in our view, whose setState fills it from the
+  // database before anything reads it. Missing: Obsidian makes "ID.pnote.md" instead; the link opener stays the way in
+  registerPnoteCreator() {
+    const fm = undocumented('UP1', this.app.fileManager);
+    this.pnoteCreator = false;
+    if (typeof fm.registerFileParentCreator !== 'function') { console.warn('PN: no file parent creator in this Obsidian; links to closed notes open through the plugin only'); return; }
+    fm.registerFileParentCreator(PNOTE, () => { const f = this.app.vault.getAbstractFileByPath(MANAGED); return f instanceof TFolder ? f : this.app.vault.getRoot(); });
+    this.pnoteCreator = true;
+    this.register(() => fm.unregisterFileCreator?.(PNOTE));
   }
-  // a view change of ours finished (a leaf swapped to our view, refreshed, or put back): working copies no tab shows
+  // open a file in a tab through the plugin: straight in our view (notebook notes always; pages and other Markdown notes
+  // while the setting is on), as Obsidian's openFile does with the view type of its choice
+  async openIn(leaf: WorkspaceLeaf, file: TFile, state?: OpenViewState) {
+    const type = file.extension === PNOTE || this.settings.ownView ? VIEW : 'markdown';
+    await leaf.setViewState({ type, state: { ...state?.state, file: file.path }, active: state?.active ?? true, group: state?.group }, state?.eState);
+  }
+  // a view change of ours finished (a tab refreshed, or moved between views by the setting): working copies no tab shows
   // are closed only once none is in progress, so a note between two views is never taken for closed
   viewDone() { this.viewChanges = Math.max(0, this.viewChanges - 1); if (!this.viewChanges) this.workingCopies.reconcile(); }
   refreshWorkingCopyBars() { this.app.workspace.iterateAllLeaves(l => { if (l.view instanceof TitledView) l.view.updateWorkingCopyBar(); }); }
-  viewFailed(e: unknown) { console.error('PN view', e); if (this.viewBroken) return; this.viewBroken = true; new Notice('Project Notebook: its note view did not open, so notes stay in Obsidian\'s own view until a restart.', 0); }
+  // the setting changed: open tabs on Markdown notes the plugin knows (pages, Archive, types outside) follow it. Notebook
+  // notes (.pnote) stay in our view: it is their file type's view
   async setOwnView(on: boolean) {
     this.settings.ownView = on; await this.save();
-    if (on) { this.viewBroken = false; this.swapLeaves('setting'); return; }
-    const leaves: WorkspaceLeaf[] = []; this.app.workspace.iterateAllLeaves(l => { if (l.view?.getViewType() === VIEW) leaves.push(l); });
+    const from = on ? 'markdown' : VIEW, to = on ? VIEW : 'markdown', leaves: WorkspaceLeaf[] = [];
+    this.app.workspace.iterateAllLeaves(l => { const f = (l.view as MaybeFileView | undefined)?.file; if (l.view?.getViewType() === from && f && f.extension !== PNOTE && this.store.file(f.basename) === f) leaves.push(l); });
     this.viewChanges++;
-    try { for (const l of leaves) { const st = l.getViewState(); await l.setViewState({ ...st, type: 'markdown', state: { ...st.state, pnSwap: undefined } }, l.getEphemeralState()); } } finally { this.viewDone(); }
+    try { for (const l of leaves) { const st = l.getViewState(); await l.setViewState({ ...st, type: to }, l.getEphemeralState()); } } finally { this.viewDone(); }
   }
   async refreshViews(id: string, t: string | null) {
     const f = this.fileOf(id); if (!f) return;
@@ -543,7 +654,7 @@ class ProjectNotebook extends Plugin implements Host {
         const st = leaf.getViewState(), es = leaf.getEphemeralState(), active = this.app.workspace.getActiveViewOfType(TitledView)?.leaf === leaf;
         this.refreshing = true;
         try { await leaf.setViewState({ type: 'empty', state: {} }); } finally { setTimeout(() => { this.refreshing = false; }, 0); }
-        await leaf.setViewState({ ...st, state: { ...st.state, pnSwap: true } }, es);
+        await leaf.setViewState({ ...st, state: { ...st.state, pnRefresh: true } }, es);
         if (active) this.app.workspace.setActiveLeaf(leaf, { focus: false });
       } catch (e) { console.error(e); }
     } } finally { this.viewDone(); }
@@ -609,35 +720,61 @@ class ProjectNotebook extends Plugin implements Host {
     if (restored.length) this.updateLive(c => restored.some(p => c.stateKey?.()?.startsWith(p)));
   }
 
-  // ---------- links to notes the database holds open through the plugin (phase 5) ----------
-  // A note with no file yet would be made by Obsidian as an empty note. Clicks on such links in Reading view (Obsidian's
-  // link drawing) and Live Preview (Obsidian's links and our title widget) are taken first (capture phase on the
-  // document) and open the note through its working copy. The plugin's own lists already call openId. Links with the
-  // cursor in them (Live Preview editing), Source mode and other windows are left to Obsidian.
+  // ---------- links to notes the database holds (phase 5; round 2, phase 4) ----------
+  // Links Obsidian can open itself are left to it: `[[ID.pnote]]` (and `[[ID.pnote#…]]` to a note that has its file).
+  // A closed note's file is then made empty by Obsidian in the managed folder (UP1) and filled by our view's setState
+  // before anything reads it. Clicks on the links Obsidian would open wrongly are taken first (capture phase on the
+  // document) and open the note through the plugin: `[[ID]]` (no extension: Obsidian would make an empty `ID.md`),
+  // `[[ID.pnote#…]]` to a closed note (Obsidian drops the heading or block when it makes the file), a `.pnote` link with
+  // another folder (Obsidian would make the file there), and every notebook link when UP1 is missing (#93). Our Live
+  // Preview title widget is ours either way. Links with the cursor in them (Live Preview editing), Source mode and other
+  // windows are left to Obsidian.
   installLinkOpener() {
     const handler = (e: MouseEvent) => {
       if (e.button !== 0 && e.button !== 1) return;
       const el = e.target as Element | null; if (!el?.closest) return;
-      const id = this.linkTargetAt(el); if (!id) return;
+      const hit = this.linkTargetAt(el); if (!hit) return;
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      if (e.type === 'click' || e.type === 'auxclick') { this.note('link-open', { id, how: e.type }); void this.openId(id, e.button === 1 || e.ctrlKey || e.metaKey); }
+      if (e.type === 'click' || e.type === 'auxclick') { this.note('link-open', { id: hit.id, how: e.type, sub: hit.sub, obsidian: hit.obsidian }); void this.openLink(hit, e.button === 1 || e.ctrlKey || e.metaKey); }
     };
     for (const t of ['mousedown', 'click', 'auxclick'] as const) this.registerDomEvent(document, t, handler, { capture: true });
   }
-  // the note a click on this element would open, when it is a note the database holds; null otherwise
-  linkTargetAt(el: Element): string | null {
-    const pick = (raw: string | null | undefined) => { if (!raw) return null; const id = raw.split('#')[0]!.split('|')[0]!.split('/').pop()!.replace(/\.md$/, ''); return id && this.workingCopies.inDatabase(id) ? id : null; };
-    const w = el.closest<HTMLElement>('.pn-lp-title'); if (w) return pick(w.dataset.pnTarget);
-    // (also the plugin's own lists drawn in a note: their onclick would run, but so would Obsidian's link handling after it)
-    const a = el.closest('a.internal-link'); if (a) return a.closest('.markdown-preview-view, .markdown-rendered') ? pick(a.getAttribute('data-href')) : null;
+  // a notebook link: through Obsidian's own path when it opens it rightly, else through the plugin (the file written first)
+  async openLink(hit: LinkHit, newTab: boolean) {
+    if (hit.obsidian) { await this.app.workspace.openLinkText(hit.raw, hit.source, newTab); return; }
+    await this.workingCopies.open(hit.id, newTab, hit.sub ? { eState: { subpath: hit.sub } } : undefined);
+  }
+  // whether Obsidian's own opening of this link text reaches the note rightly (see installLinkOpener)
+  obsidianOpens(raw: string, id: string) {
+    const i = raw.indexOf('#'), path = i < 0 ? raw : raw.slice(0, i);
+    if (!this.pnoteCreator || !new RegExp(`\\.${PNOTE}$`, 'i').test(path)) return false;
+    if (path.includes('/') && path !== this.store.managedPath(id)) return false;
+    return i < 0 || !!this.store.file(id);
+  }
+  // the notebook link a click on this element would open, when the plugin takes it; null: not a notebook link, or
+  // one Obsidian opens itself
+  linkTargetAt(el: Element): LinkHit | null {
+    let source = ''; this.app.workspace.iterateAllLeaves(l => { if (!source && l.view.containerEl.contains(el)) source = (l.view as MaybeFileView).file?.path ?? ''; });
+    const parse = (raw: string | null | undefined, src: string, always = false): LinkHit | null => {
+      if (!raw) return null;
+      const link = raw.split('|')[0]!, i = link.indexOf('#'), id = (i < 0 ? link : link.slice(0, i)).split('/').pop()!.replace(/\.(md|pnote)$/, '');
+      if (!id || !this.workingCopies.inDatabase(id)) return null;
+      const obsidian = this.obsidianOpens(link, id);
+      return obsidian && !always ? null : { id, raw: link, sub: i < 0 ? null : link.slice(i), source: src, obsidian };
+    };
+    const w = el.closest<HTMLElement>('.pn-lp-title');
+    if (w) { const ed = w.closest<HTMLElement>('.cm-editor'), v = ed ? EditorView.findFromDOM(ed) : null; return parse(w.dataset.pnTarget, v?.state.field(editorInfoField, false)?.file?.path ?? source, true); }
+    // (also the plugin's own lists drawn in a note: their onclick would run, but so would Obsidian's link handling after
+    // it; and the properties' links, in Live Preview too)
+    const a = el.closest('a.internal-link, .metadata-container .internal-link'); if (a) return a.closest('.markdown-preview-view, .markdown-rendered, .metadata-container') ? parse(a.getAttribute('data-href'), source) : null;
     const lp = el.closest('.cm-hmd-internal-link'), ed = lp?.closest<HTMLElement>('.cm-editor');
     if (!lp || !ed || !ed.closest('.is-live-preview')) return null;
     const view = EditorView.findFromDOM(ed); if (!view) return null;
     const pos = view.posAtDOM(lp), line = view.state.doc.lineAt(pos), sel = view.state.selection.main;
-    for (const m of line.text.matchAll(/\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g)) {
+    for (const m of line.text.matchAll(/\[\[([^\]|\n]+)(?:\|[^\]\n]*)?\]\]/g)) {
       const s0 = line.from + m.index, e0 = s0 + m[0].length; if (pos < s0 || pos > e0) continue;
       if (sel.from <= e0 && sel.to >= s0) return null; // the cursor is in it: editing, left to Obsidian
-      return pick(m[1]);
+      return parse(m[1], view.state.field(editorInfoField, false)?.file?.path ?? source);
     }
     return null;
   }
@@ -645,7 +782,7 @@ class ProjectNotebook extends Plugin implements Host {
   // ---------- Reading view: bare links show the title; the heading that repeats the title hidden; "+ Add progress note" under Log ----------
   postProcess(el: HTMLElement, ctx: MarkdownPostProcessorContext) {
     for (const a of el.querySelectorAll<HTMLElement>('a.internal-link[data-href]')) this.titleLink(a);
-    const id = ctx.sourcePath.split('/').pop()!.replace(/\.md$/, ''), t = this.text(id, 'title');
+    const id = ctx.sourcePath.split('/').pop()!.replace(/\.(md|pnote)$/, ''), t = this.text(id, 'title');
     if (t != null) for (const h of el.querySelectorAll('h1')) if (h.textContent!.trim() === t.trim()) h.addClass('pn-title-h1');
     if (!this.isTask(id)) return;
     const lh = [...el.querySelectorAll('h2')].find(h => h.textContent!.trim() === 'Log');
@@ -655,7 +792,7 @@ class ProjectNotebook extends Plugin implements Host {
   // title. Words typed by hand ([[ID|this task]]) are left as written.
   titleLink(a: HTMLElement) {
     const href = a.getAttribute('data-href') || '', i = href.indexOf('#'), path = i < 0 ? href : href.slice(0, i), sub = i < 0 ? '' : href.slice(i + 1);
-    const words = (a.textContent || '').trim(), target = path.split('/').pop()!;
+    const words = (a.textContent || '').trim(), target = path.split('/').pop()!.replace(new RegExp(`\\.${PNOTE}$`), '');
     // a note with no file (phase 5) is still a note: Obsidian marks the link unresolved; pn-held draws it as a link and keeps
     // it clickable (the broken-link setting's plain style leaves it alone)
     a.toggleClass('pn-held', this.workingCopies.inDatabase(target));
@@ -689,10 +826,11 @@ class ProjectNotebook extends Plugin implements Host {
   // ---------- the Navigator's state, Home at start ----------
   async openHomeAtStart() {
     const h = this.fileOf(this.page('home')); if (!h) return;
-    let shown = null as WorkspaceLeaf | null; this.app.workspace.iterateRootLeaves(l => { if (!shown && (l.view as MaybeFileView | undefined)?.file === h) shown = l; });
+    // a tab not shown yet since the start (deferred) has no view file: found by its state's file (round 2, phase 6)
+    let shown = null as WorkspaceLeaf | null; this.app.workspace.iterateRootLeaves(l => { if (!shown && ((l.view as MaybeFileView | undefined)?.file === h || (l.getViewState().state as { file?: unknown } | undefined)?.file === h.path)) shown = l; });
     if (shown) { this.app.workspace.setActiveLeaf(shown, { focus: true }); return; }
     const cur = this.app.workspace.getMostRecentLeaf();
-    await (cur && !(cur.view as MaybeFileView | undefined)?.file ? cur : this.app.workspace.getLeaf('tab')).openFile(h);
+    await this.openIn(cur && !(cur.view as MaybeFileView | undefined)?.file ? cur : this.app.workspace.getLeaf('tab'), h);
   }
   async ensurePanel(reveal = false) {
     let leaf = this.app.workspace.getLeavesOfType(PANEL)[0];

@@ -2,13 +2,20 @@
 // Copyright 2026 Tyler Fowler
 // =====================================================================================================
 // Our note view: Obsidian's own note view with only the tab text changed, and (phase 5) a bar above the note while its
-// file is a blocked working copy (its changes can't be saved to the notebook), with Discard changes
+// file is a blocked working copy (its changes can't be saved to the notebook), with Discard changes. Round 2: the view
+// of .pnote files (registerExtensions), so notebook notes open straight in it; it writes a missing or empty notebook
+// note's file from the database before loading it (setState). Round 2, phase 3: the bar shows while the file can't be
+// committed (a save is checked; the commit comes when the last tab closes). Round 2, phase 4: heading and block links
+// into a notebook note scroll to it here (Obsidian finds them through its metadata cache, which keeps nothing for a
+// .pnote); a Markdown file that is not one of the plugin's notes (a .md link clicked in a notebook note keeps the tab in
+// this view) is shown as Obsidian's own view shows it: file name as title, the title boxes rename the file
 // =====================================================================================================
 import { MarkdownView } from 'obsidian';
 import type { View, TFile, WorkspaceLeaf, ViewStateResult } from 'obsidian';
 import { titleText } from '../objects/propertyValues';
 import type ProjectNotebook from '../ProjectNotebook';
-import { VIEW } from '../shared/constants';
+import { VIEW, PNOTE } from '../shared/constants';
+import { outline } from '../editor/LinkPicker';
 
 // a view that may show a file (FileView and its kind; other views have none)
 export type MaybeFileView = View & { file?: TFile | null };
@@ -22,7 +29,7 @@ export class TitledView extends MarkdownView {
     // view's container). Only for notes with a `title`.
     // a cast, not `targetNode`: paste and cut are not UIEvents. Listened for on our container, so the target is a node
     const isTitleBox = (e: Event): e is TitleBoxEvent => { const n = e.target as Node | null; return n !== null && n.instanceOf(HTMLElement) && (n.classList.contains('view-header-title') || n.classList.contains('inline-title')); };
-    const wants = () => this.file && plugin.frontMatter(this.file.basename)?.title != null && !plugin.isViewPage(this.file.basename) && this.getMode() !== 'preview';
+    const wants = () => this.file && !this.plain() && plugin.frontMatter(this.file.basename)?.title != null && !plugin.isViewPage(this.file.basename) && this.getMode() !== 'preview';
     const commit = async (el: HTMLElement) => { const t = el.innerText.replace(/\s+/g, ' ').trim(); const cur = this.getDisplayText(); if (t && t !== cur) { plugin.note('title-box', { id: this.file!.basename, t }); await plugin.changeTitle(this.file!.basename, t); } else el.innerText = cur; };
     this.containerEl.addEventListener('keydown', e => {
       if (!isTitleBox(e) || !wants()) return;
@@ -33,7 +40,7 @@ export class TitledView extends MarkdownView {
     // a view's title is fixed, and Reading view is for reading: there the title boxes take no typing (also
     // from F2 to rename), and leaving one puts the title back before Obsidian's own handler could rename the file. Titles change
     // from the Edit form, the Change title command, or the title boxes in Editing view
-    const fixed = () => this.file && (plugin.isViewPage(this.file.basename) || this.getMode() === 'preview');
+    const fixed = () => this.file && !this.plain() && (plugin.isViewPage(this.file.basename) || this.getMode() === 'preview');
     const MOVE = ['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Shift', 'Control', 'Alt', 'Meta'];
     this.containerEl.addEventListener('keydown', e => {
       if (!isTitleBox(e) || !fixed() || MOVE.includes(e.key) || ((e.ctrlKey || e.metaKey) && ['c', 'a'].includes(e.key.toLowerCase()))) return;
@@ -59,13 +66,53 @@ export class TitledView extends MarkdownView {
     const bar = this.wcBar, inDb = this.plugin.workingCopies.inDatabase(f.basename);
     bar.empty();
     const d = bar.createDiv({ cls: 'pn-properr' });
-    d.createEl('strong', { text: inDb ? 'Not saved to the notebook: ' : 'Not in the notebook yet: ' });
+    d.createEl('strong', { text: inDb ? 'Can\'t be saved to the notebook: ' : 'Not in the notebook yet: ' });
     d.appendText(e.problems.map(p => p.message.replace(/\.$/, '')).join('; ') + '.');
-    d.createDiv({ cls: 'pn-sub', text: inDb ? 'The notebook keeps the last saved version. Until this note is fixed or its changes are discarded, Project Notebook shows what this file says.' : 'Fix it and it is added to the notebook; discarding moves this file to the trash.' });
+    d.createDiv({ cls: 'pn-sub', text: inDb ? 'The notebook keeps the last saved version. This file is kept, and Project Notebook shows what it says, until it is fixed or its changes are discarded.' : 'Fix it and it is added to the notebook; discarding moves this file to the trash.' });
     const row = d.createDiv({ cls: 'pn-btnrow' }), b = row.createEl('button', { text: 'Discard changes', cls: 'pn-tbtn pn-wc-discard' });
     b.onclick = () => { void this.plugin.workingCopies.discard(f.path); };
   }
   getViewType() { return VIEW; }
-  getDisplayText() { const id = this.file?.basename; return id && this.plugin.frontMatter(id)?.title != null ? titleText(this.plugin.frontMatter(id).title, id) : super.getDisplayText(); }
-  async setState(state: unknown, result: ViewStateResult) { const swap = !!(state as { pnSwap?: boolean } | null)?.pnSwap; await super.setState(state, result); if (swap && result) result.history = false; }
+  getDisplayText() { const id = this.file?.basename; return id && !this.plain() && this.plugin.frontMatter(id)?.title != null ? titleText(this.plugin.frontMatter(id).title, id) : super.getDisplayText(); }
+  // a Markdown file that is none of the plugin's notes (decision 9): shown as a plain Markdown note
+  plain() { const f = this.file; return !!f && f.extension === 'md' && !this.plugin.isOurs(f.basename) && !this.plugin.store.schema.nameOfType(this.plugin.frontMatter(f.basename)?.type); }
+  // a heading or block link into a notebook note: Obsidian looks the subpath up in its metadata cache (nothing for a
+  // .pnote), so the line is found in the note's text here and handed on as the line to scroll to and highlight
+  setEphemeralState(state: unknown) {
+    const s = state as Record<string, unknown> | null, sub = typeof s?.subpath === 'string' ? s.subpath : null, f = this.file;
+    if (s && sub && f?.extension === PNOTE && s.line === undefined) {
+      const at = subpathLines(this.data, sub);
+      this.plugin.note('subpath', { path: f.path, sub, line: at?.start ?? null });
+      if (at) { const { subpath: _drop, ...rest } = s; void _drop; super.setEphemeralState({ ...rest, line: at.start, startLoc: at.startLoc, endLoc: at.endLoc }); return; }
+    }
+    super.setEphemeralState(state);
+  }
+  // Every way a note reaches this view comes here before the view reads its file: our own opens, Back / Forward, restored
+  // tabs (also deferred ones when first shown), and Obsidian's own opening of a link to a closed note (it makes an empty
+  // .pnote first). A notebook note's missing or empty file is written from the database before Obsidian's view loads it;
+  // without that, a missing file makes Obsidian close the tab
+  async setState(state: unknown, result: ViewStateResult) {
+    const s = state as { file?: unknown; pnRefresh?: boolean } | null, file = typeof s?.file === 'string' ? s.file : null;
+    const wc = this.plugin.workingCopies, ready = file && wc ? await wc.forView(file) : null;
+    try { await super.setState(ready && ready !== file ? { ...s, file: ready } : state, result); }
+    finally { if (ready) { wc.release(ready); wc.reconcile(); } }
+    if (s?.pnRefresh && result) result.history = false;
+  }
+}
+
+// where a link's subpath (#Heading, #Parent#Child, #^block) is in a note's text: Obsidian's way of naming them (heading
+// text compared without the characters a link cannot hold, case and spaces ignored)
+const norm = (h: string) => h.replace(/[#|^\\[\]:%]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+export function subpathLines(text: string, sub: string) {
+  const o = outline(text), loc = (line: number, col = 0) => ({ line, col, offset: o.lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0) + col });
+  const parts = sub.split('#').filter(Boolean); if (!parts.length) return null;
+  const last = parts[parts.length - 1]!;
+  if (last.startsWith('^')) { const b = o.blocks.find(x => x.block === last.slice(1)); return b ? { start: b.line, startLoc: loc(b.line), endLoc: loc(b.line, o.lines[b.line]!.length) } : null; }
+  let from = 0;
+  for (const p of parts) {
+    const i = o.headings.findIndex((h, k) => k >= from && norm(h.heading) === norm(p)); if (i < 0) return null;
+    from = i;
+  }
+  const h = o.headings[from]!, next = o.headings.find((x, k) => k > from && x.level <= h.level), end = next ? next.line - 1 : o.lines.length - 1;
+  return { start: h.line, startLoc: loc(h.line), endLoc: loc(end, o.lines[end]!.length) };
 }

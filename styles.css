@@ -70,10 +70,11 @@
 
 /* the heading that repeats the title is hidden on the page itself, shown in embeds and hover previews */
 .workspace-leaf-content[data-type="project-notebook-note"] .markdown-reading-view .pn-title-h1:not(.markdown-embed *) { display: none; }
-/* setting "Clicking a broken link creates a note" off: a link that cannot be found reads as plain text (rule 8) */
+/* setting "Clicking a broken link creates a note" off: a link that cannot be found reads as plain text (rule 8). Round 2,
+   phase 4: not links to notebook notes (pn-held) nor the properties' links (as in Reading view, where they never were) */
 body.pn-broken-plain .markdown-rendered a.internal-link.is-unresolved:not(.pn-held),
-body.pn-broken-plain .cm-s-obsidian .is-unresolved,
-body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-events: none; color: var(--text-normal); text-decoration: none; opacity: 1; cursor: text; }
+body.pn-broken-plain .cm-s-obsidian .is-unresolved:not(.pn-held *, .metadata-container *),
+body.pn-broken-plain .cm-s-obsidian .is-unresolved:not(.pn-held *, .metadata-container *) .cm-underline { pointer-events: none; color: var(--text-normal); text-decoration: none; opacity: 1; cursor: text; }
 .pn-plain { color: inherit; }
 .pn-restore { font-size: var(--font-ui-smaller); margin-left: .4em; cursor: pointer; }
 .pn-tasklist .pn-tag.is-blocked{background:rgba(var(--color-red-rgb),.18)}
@@ -183,6 +184,8 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 a.internal-link.pn-bad { color: var(--text-error); }
 .pn-errbar { margin: .3em 0 .6em; }
 .pn-wc-bar { padding: 0 var(--size-4-4); }
+/* Live Preview: Obsidian's own text of a link to a notebook note with no file (round 2, phase 4: our mark) */
+.cm-s-obsidian .pn-held .is-unresolved { --link-unresolved-color: var(--link-color); --link-unresolved-opacity: 1; --link-unresolved-filter: none; --link-unresolved-decoration-style: solid; }
 a.internal-link.pn-held { --link-unresolved-color: var(--link-color); --link-unresolved-opacity: 1; --link-unresolved-filter: none; --link-unresolved-decoration-style: solid; }
 .pn-properr { border-left: 3px solid var(--text-error); background: rgba(var(--color-red-rgb), .08); padding: .35em .6em; margin: .25em 0; border-radius: 4px; }
 .pn-properr .pn-btnrow { margin-top: .3em; display: flex; gap: .4em; flex-wrap: wrap; }
@@ -191,3 +194,5 @@ a.internal-link.pn-held { --link-unresolved-color: var(--link-color); --link-unr
 .pn-nav-row.pn-bad { color: var(--text-error); }
 .pn-row > .pn-badval { font-size: var(--font-ui-smaller); white-space: nowrap; }
 .pn-due.pn-badval { color: var(--text-error); }
+/* round 2, decision 4: the managed folder (the notebook's note files) is not shown in the file explorer */
+.nav-folder:has(> .nav-folder-title[data-path="project-notebook"]){display:none}

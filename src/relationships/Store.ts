@@ -13,12 +13,16 @@
 // Phase 5 (working copies): a note's file exists only while a tab shows it. A working copy the database refused (broken
 // YAML, no title, a wrong-type value, a refused link) is "blocked": until it is fixed or its changes discarded, the
 // store reads that note from its file, as for notes the database does not hold (`fileTruth`).
+// Round 2, phase 1: the notes the database holds are `.pnote` files in one managed folder (MANAGED). Obsidian keeps no
+// properties of a `.pnote` in its index, so the store reads them from the file itself (`frontMatterOfFile`).
+// Round 2, phase 3: every working copy is read from its file (the file wins while open; committed later).
 // =====================================================================================================
-import { parseYaml, stringifyYaml, normalizePath, TFile } from 'obsidian';
+import { parseYaml, stringifyYaml, normalizePath, TFile, FileSystemAdapter, getFrontMatterInfo } from 'obsidian';
+import * as nodeFs from 'fs';
 import type { App, TAbstractFile } from 'obsidian';
 import type { RelName, ObjectName } from '../schema/schema-types';
-import { LAST } from '../shared/constants';
-import { keysOf } from '../shared/util';
+import { LAST, MANAGED, PNOTE } from '../shared/constants';
+import { keysOf, idOfPath } from '../shared/util';
 import type { Host } from '../Host';
 import { typeFits, linkParts, textKey } from '../objects/propertyValues';
 import type { FrontMatter } from '../objects/propertyValues';
@@ -51,6 +55,9 @@ export function brokenReason(text: string): Broken | null {
   }
 }
 
+// a file that can be a note: Markdown, or a `.pnote` (round 2)
+export const isNoteFile = (f: TAbstractFile | null | undefined): f is TFile => f instanceof TFile && (f.extension === 'md' || f.extension === PNOTE);
+
 export class Store {
   plugin: Host; app: App; schema: Schema;
   files = new Map<string, TFile>();       // id -> TFile (every Markdown file by basename)
@@ -66,7 +73,8 @@ export class Store {
   byPrefix = new Map<string, ObjectName | 'Link'>(); // ID prefix (without the dash) -> object name
   database: Database | null; layout: Layout | null;   // null: no database, everything read from the notes (as before phase 4)
   held = new Map<string, FrontMatter>();  // the database's objects and link notes: id -> their properties, rebuilt from the rows
-  fileTruth = new Set<string>();          // blocked working copies: read from their file, not the database (phase 5)
+  fileTruth = new Set<string>();          // working copies: read from their file, not the database (phase 5: blocked ones; round 2, phase 3: every one, the file wins while open)
+  pnoteProps = new Map<string, { text: string; fm: FrontMatter | undefined }>(); // path -> a .pnote's properties, read from its text
   constructor(plugin: Host, schema: Schema, database: Database | null = null, layout: Layout | null = null) {
     this.plugin = plugin; this.app = plugin.app; this.schema = schema; this.database = database; this.layout = layout;
     for (const rn of keysOf(schema.relationships)) { this.outgoing.set(rn, new Map()); this.incoming.set(rn, new Map()); }
@@ -80,9 +88,12 @@ export class Store {
   pathOf(id: string): string {
     const f = this.files.get(id); if (f) return f.path;
     const n = this.byPrefix.get(id.split('-')[0]!);
+    if (this.layout && n && (n === 'Link' || this.inPrototype(n)) && this.schema.idRe.test(id)) return this.managedPath(id);
     if (n === 'Link') return normalizePath(`${this.schema.linkNotes.folder}/${id}.md`);
     return n && this.schema.idRe.test(id) ? normalizePath(`${this.schema.objects[n].folder}/${id}.md`) : `${id}.md`;
   }
+  // where the database's notes are written (round 2): `<MANAGED>/<ID>.pnote`, one flat folder
+  managedPath(id: string) { return normalizePath(`${MANAGED}/${id}.${PNOTE}`); }
   exists(id: string | null | undefined): id is string { return !!id && (this.held.has(id) || this.files.has(id)); }
   // every ID the store knows: the database's, then the notes it does not hold
   *ids(): Generator<string> { yield* this.held.keys(); for (const id of this.files.keys()) if (!this.held.has(id)) yield id; }
@@ -91,7 +102,19 @@ export class Store {
   // over: a value that cannot be read is never written over), else the database's
   writeBase(id: string | null | undefined): FrontMatter | undefined { return id && this.hasError(id) ? this.fileFrontMatter(id) : this.frontMatter(id); }
   // the properties in the note's file as Obsidian's index has them (property errors; notes the database does not hold)
-  fileFrontMatter(id: string | null | undefined): FrontMatter | undefined { const f = this.file(id); return f ? this.app.metadataCache.getFileCache(f)?.frontmatter : undefined; }
+  fileFrontMatter(id: string | null | undefined): FrontMatter | undefined { const f = this.file(id); return f ? this.frontMatterOfFile(f) : undefined; }
+  // a file's properties: Obsidian's index for Markdown; read from the file for a `.pnote` (Obsidian's index keeps none),
+  // undefined when they cannot be read (as Obsidian's index gives none for broken YAML)
+  frontMatterOfFile(f: TFile): FrontMatter | undefined {
+    if (f.extension !== PNOTE) return this.app.metadataCache.getFileCache(f)?.frontmatter;
+    const ad = this.app.vault.adapter; let text: string;
+    try { if (!(ad instanceof FileSystemAdapter)) return undefined; text = nodeFs.readFileSync(ad.getFullPath(f.path), 'utf8'); } catch { this.pnoteProps.delete(f.path); return undefined; }
+    const c = this.pnoteProps.get(f.path); if (c && c.text === text) return c.fm;
+    let fm: FrontMatter | undefined;
+    try { const info = getFrontMatterInfo(text); const v: unknown = info.exists ? parseYaml(info.frontmatter) : null; fm = v && typeof v === 'object' && !Array.isArray(v) ? v as FrontMatter : undefined; } catch { fm = undefined; }
+    this.pnoteProps.set(f.path, { text, fm });
+    return fm;
+  }
   // a note's type: its `type`; when that cannot be read (broken YAML, `type` not text), the one its ID gives. Types
   // outside the prototype give null (outsideName tells them)
   nameOf(id: string | null | undefined): ObjectName | null {
@@ -139,7 +162,7 @@ export class Store {
     const id = f.basename; if (this.checking.has(id)) return; this.checking.add(id);
     void this.app.vault.cachedRead(f).then(text => {
       this.checking.delete(id);
-      if (this.files.get(id) !== f || this.app.metadataCache.getFileCache(f)?.frontmatter) { if (this.broken.delete(id)) { this.version++; this.plugin.bump(); } return; }
+      if (this.files.get(id) !== f || this.frontMatterOfFile(f)) { if (this.broken.delete(id)) { this.version++; this.plugin.bump(); } return; }
       const b = brokenReason(text), cur = this.broken.get(id);
       if (JSON.stringify(b) === JSON.stringify(cur ?? null)) return;
       if (b) this.broken.set(id, b); else this.broken.delete(id);
@@ -156,7 +179,7 @@ export class Store {
   // a link value -> { to: id | null, text } (an ID-shaped target is taken as is; a typed title is resolved by Obsidian)
   resolve(value: unknown, sourcePath?: string): Resolved | null {
     const p = linkParts(value); if (!p) return null; if (p.bad) return { to: null, text: p.text, bad: true };
-    const base = p.target.split('/').pop()!.replace(/\.md$/, '');
+    const base = idOfPath(p.target);
     if (this.schema.idRe.test(base)) return { to: base, text: p.text };
     const f = this.app.metadataCache.getFirstLinkpathDest(p.target, sourcePath || '');
     return { to: f ? f.basename : null, text: p.text, typed: true };
@@ -189,21 +212,27 @@ export class Store {
     const t0 = performance.now();
     this.files.clear(); this.duplicateIds.clear(); this.contrib.clear(); this.broken.clear(); this.held.clear();
     for (const m of this.outgoing.values()) m.clear(); for (const m of this.incoming.values()) m.clear();
-    for (const f of this.app.vault.getMarkdownFiles()) this.addFile(f);
+    const notes = this.app.vault.getFiles().filter(isNoteFile);
+    for (const f of notes) this.addFile(f);
     this.loadDatabase();
-    for (const f of this.app.vault.getMarkdownFiles()) this.ingest(f);
+    for (const f of notes) this.ingest(f);
     this.version++; this.stats.builds++; this.stats.buildMs = Math.round(performance.now() - t0);
   }
+  // Round 2, phase 4: an empty Markdown file named by a note the database holds is what Obsidian makes for an `[[ID]]`
+  // link it cannot resolve (opened by Obsidian itself, not through the plugin). It is not that note's file: the note
+  // stays its .pnote (or its row). The plugin leaves the file as Obsidian made it (no filling or removing after Obsidian)
+  strayEmpty(f: TFile) { return f.extension === 'md' && f.stat.size === 0 && !!this.database?.meta('imported') && this.fromDatabase(f.basename) !== null; }
   addFile(f: TFile) {
+    if (this.strayEmpty(f)) return;
     const id = f.basename, cur = this.files.get(id);
     if (cur && cur.path !== f.path) { const d = this.duplicateIds.get(id) || [cur.path]; if (!d.includes(f.path)) d.push(f.path); this.duplicateIds.set(id, d); return; }
     this.files.set(id, f);
   }
   // a note's file read again: its property errors always; its properties and links only when the database does not hold it
   ingest(f: TAbstractFile) {
-    if (!(f instanceof TFile) || f.extension !== 'md') return;
+    if (!isNoteFile(f)) return;
     const id = f.basename; if (this.files.get(id) !== f) return;
-    const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+    const fm = this.frontMatterOfFile(f);
     if (fm) this.broken.delete(id); else if (this.schema.idRe.test(id)) this.checkBroken(f);
     if (this.held.has(id)) return;
     this.retract(id);
@@ -303,10 +332,11 @@ export class Store {
     }
     this.contrib.delete(id);
   }
-  onChanged(f: TAbstractFile) { if (!(f instanceof TFile) || f.extension !== 'md') return; if (!this.files.has(f.basename)) this.addFile(f); this.ingest(f); this.version++; }
-  onCreate(f: TAbstractFile) { if (!(f instanceof TFile) || f.extension !== 'md') return; this.addFile(f); this.ingest(f); this.version++; }
+  onChanged(f: TAbstractFile) { if (!isNoteFile(f)) return; if (!this.files.has(f.basename)) this.addFile(f); this.ingest(f); this.version++; }
+  onCreate(f: TAbstractFile) { if (!isNoteFile(f)) return; this.addFile(f); this.ingest(f); this.version++; }
   onDelete(f: TAbstractFile) {
-    if (!(f instanceof TFile) || f.extension !== 'md') return;
+    if (!isNoteFile(f)) return;
+    this.pnoteProps.delete(f.path);
     const id = f.basename;
     if (this.files.get(id) === f) {
       if (!this.held.has(id)) this.retract(id); // the database's objects stay: the note is a copy of them
@@ -317,7 +347,7 @@ export class Store {
     this.version++;
   }
   onRename(f: TAbstractFile, oldPath: string) {
-    const oldId = oldPath.split('/').pop()!.replace(/\.md$/, '');
+    const oldId = idOfPath(oldPath); this.pnoteProps.delete(oldPath);
     if (f instanceof TFile && (this.files.get(oldId)?.path === f.path || this.files.get(oldId) === f)) { if (oldId !== f.basename) { if (!this.held.has(oldId)) this.retract(oldId); this.files.delete(oldId); this.broken.delete(oldId); this.addFile(f); this.ingest(f); } }
     else this.onCreate(f);
     this.version++;

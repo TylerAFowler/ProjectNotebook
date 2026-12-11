@@ -11,7 +11,7 @@ import { Derived } from '../rules/Derived';
 import type { Rules } from '../rules/Rules';
 import { StoreView } from '../rules/StoreView';
 import type { ObjectName, Props, RelName } from '../schema/schema-types';
-import { PAGES, TYPE_LABEL, HANGING, KNOWLEDGE } from '../shared/constants';
+import { PAGES, TYPE_LABEL, HANGING, KNOWLEDGE, PNOTE } from '../shared/constants';
 import { today } from '../shared/dates';
 import { capitalize, escapeRegExp } from '../shared/util';
 import { PERSON_BODY } from './Person';
@@ -70,7 +70,8 @@ export const SharedModel = {
   // the plugin's own pages are views, not objects: their titles are fixed; Knowledge is one
   isViewPage(id: string | null | undefined) { return !!id && PAGES.some(p => this.page(p.key) === id); },
   page(key: string): string | null { const p = PAGES.find(x => x.key === key); const f = p && this.app.vault.getAbstractFileByPath(p.file); return f instanceof TFile ? f.basename : null; },
-  linkText(id: string) { return `[[${id}]]`; },
+  // round 2: a notebook note (a .pnote) is linked by its file name, so Obsidian can open it (and make its file when closed)
+  linkText(id: string) { return this.workingCopies.inDatabase(id) ? `[[${id}.${PNOTE}]]` : `[[${id}]]`; },
   // a reference as the views draw it: { id, text, state: ok | deleted | missing }
   reference(e: Edge | null | undefined) { if (!e) return null; if (e.to && this.store.exists(e.to)) return { id: e.to, text: this.label(e.to), state: 'ok' }; if (e.to && this.trash.has(e.to)) return { id: e.to, text: `${this.trashTitle(e.to) || e.text}`, state: 'deleted' }; return { id: e.to, text: e.text || e.to || '?', state: 'missing' }; },
   // ---------- tasks ----------

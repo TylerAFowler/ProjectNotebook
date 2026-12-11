@@ -20,6 +20,12 @@
 // note's text from its file when it has one, else from the database; after the commit only the notes that have a file
 // (and pages and other notes the database does not hold) are written. Typed changes are imported by WorkingCopies
 // through this queue (importRows), outside the Undo history.
+// Round 2, phase 3: a note's file is a long-running transaction (EF's change tracker). Saves are checked, not
+// committed; a working copy is committed (commitText: its rows, one history entry = one Undo step, no note written) when
+// its last tab closes, at start-up for files left over, and here before any action that changes it (runNow: the flush,
+// then the pending files of the notes it changes, then the action). Undo does not commit first: a note with pending
+// changes is "changed since". A transaction marked `pending` (the plugin's own follow-ups to typing: aliases and heading
+// after a title typed in the properties, the done date) edits open notes' files only, like typing.
 // =====================================================================================================
 import { MarkdownView, FileSystemAdapter, TFile, stringifyYaml, parseYaml, getFrontMatterInfo } from 'obsidian';
 import * as nodeFs from 'fs';
@@ -113,13 +119,11 @@ export class TransactionManager {
     }
     if (waits.length) await Promise.race([Promise.all(waits), sleep(2000)]);
     if (saved.length) this.plugin.note('tx-flushed', saved);
-    for (const p of saved) this.plugin.workingCopies.importSaved(p); // typed text in the database before anything reads it
     return saved;
   }
   // text null = the note should not exist (throws TrashFailed when the system trash refuses it)
   async putText(path: string, text: string | null, id: string) {
     const vault = this.plugin.app.vault, f = vault.getAbstractFileByPath(path);
-    this.plugin.ownWrites.set(path, Date.now());
     if (text === null) this.written.delete(path); else this.written.set(path, text);
     if (text === null) { if (f instanceof TFile) { if (!(await this.plugin.app.fileManager.trashFile(f))) throw new TrashFailed(path, this.plugin.titleOf(id)); } else if (await vault.adapter.exists(path)) await vault.adapter.remove(path); return; }
     if (f instanceof TFile) { await vault.modify(f, text); return; }
@@ -134,7 +138,6 @@ export class TransactionManager {
       if (!(await ad.exists(NOT_REMOVED))) await ad.mkdir(NOT_REMOVED);
       let to = `${NOT_REMOVED}/${name}`;
       for (let n = 2; await ad.exists(to); n++) to = `${NOT_REMOVED}/${base} ${n}${ext}`;
-      this.plugin.ownWrites.set(path, Date.now());
       await ad.rename(path, to);
       this.plugin.note('not-removed', { path, to });
       return to;
@@ -144,14 +147,36 @@ export class TransactionManager {
   // transaction, outside the Undo history; `inside` runs in the same transaction (the working copy's metadata). Throws
   // the database's refusal (nothing written)
   importRows(id: string, rows: TableRow[], inside?: () => void): RowStep[] {
-    const steps = this.database.transaction(() => {
-      const out: RowStep[] = [], want = new Set(rows.map(r => keyText(r.table, r.key)));
-      for (const r of this.databaseRowsOf(id)) if (!want.has(keyText(r.table, r.key))) { this.database.remove(r.table, r.key); out.push({ t: r.table, k: r.key, b: r.row, a: null }); }
-      for (const r of rows) { const b = this.database.row(r.table, r.key); if (!sameRow(b, r.row)) { this.database.put(r.table, r.key, r.row); out.push({ t: r.table, k: r.key, b, a: r.row }); } }
+    return this.database.transaction(() => { const out = this.applyImport(id, rows); inside?.(); return out; }, { deferForeignKeys: true });
+  }
+  // inside a SQLite transaction: a note's rows made equal to `rows`; the steps taken
+  private applyImport(id: string, rows: TableRow[]): RowStep[] {
+    const out: RowStep[] = [], want = new Set(rows.map(r => keyText(r.table, r.key)));
+    for (const r of this.databaseRowsOf(id)) if (!want.has(keyText(r.table, r.key))) { this.database.remove(r.table, r.key); out.push({ t: r.table, k: r.key, b: r.row, a: null }); }
+    for (const r of rows) { const b = this.database.row(r.table, r.key); if (!sameRow(b, r.row)) { this.database.put(r.table, r.key, r.row); out.push({ t: r.table, k: r.key, b, a: r.row }); } }
+    return out;
+  }
+  // a working copy's rows checked by the database and nothing kept (a save). Throws the database's refusal
+  checkRows(id: string, rows: TableRow[]) { this.database.check(() => { this.applyImport(id, rows); }); }
+  // a working copy committed (WorkingCopies, inside the queue): its rows made equal to its text's, a history entry (one
+  // Undo step; its note step is the file's text before and after, written back by Undo / Redo only while the file
+  // exists) and the working copy's metadata (`inside`), in one SQLite transaction. No note is written: the file already
+  // says it. Rows unchanged: no history entry. Throws the database's refusal (nothing written)
+  commitText(c: { id: string; path: string; before: string | null; after: string; rows: TableRow[]; title: string }, inside?: () => void): { n: number | null; steps: RowStep[] } {
+    const r = this.database.transaction(() => {
+      const steps = this.applyImport(c.id, c.rows); let n: number | null = null;
+      if (steps.length) {
+        const changes: Changes = { rows: steps, notes: [{ id: c.id, path: c.path, before: c.before, after: c.after }] };
+        n = this.database.addHistory({ at: nowStamp(), title: c.title, kind: 'commit', undo_of: null, changes: JSON.stringify(changes) });
+      }
       inside?.();
-      return out;
+      return { n, steps };
     }, { deferForeignKeys: true });
-    return steps;
+    this.plugin.store.reload(this.touched(r.steps));
+    if (r.n !== null) this.database.trimHistory(Math.max(1, Number(this.plugin.settings.undoHistory) || 100));
+    this.plugin.store.version++;
+    this.plugin.note('committed', { title: c.title, n: r.n, rows: r.steps.length });
+    return r;
   }
   touchedIds(steps: RowStep[]) { return [...this.touched(steps)]; }
   // the text a change starts from: the note's file when it has one, else the note written from the database (a closed
@@ -184,8 +209,14 @@ export class TransactionManager {
     try {
       lock();
       if (!this.plugin.debug.skipFlush) await this.flush(); // skipFlush: for the check that shows what the flush prevents
+      const changes = [...transaction.changes.values()], wc = this.plugin.workingCopies;
+      // the plugin's own follow-up to typing in open notes: their files edited, nothing committed
+      if (transaction.options.pending && changes.every(c => c.kind === 'modify' && wc.entries.has(c.path))) return await this.editFiles(transaction);
       await this.plugin.rules.beforeCommit(transaction);                 // relationship hooks (e.g. NextAction cleared)
       lock();
+      // the action reads the committed state: the pending changes of the open notes it changes go in first (each its own
+      // Undo step); one that cannot go in stays blocked, and the action edits its file as before (#51)
+      wc.commitBefore([...transaction.changes.values()].map(c => c.path));
       if (!transaction.options.raw) {
         const bad = this.plugin.rules.constraints(transaction.view(), transaction);
         if (bad.length) { this.plugin.note('refused', bad); return { ok: false, why: 'refused', problems: bad }; }
@@ -198,6 +229,18 @@ export class TransactionManager {
       for (const [rule, id] of transaction.exceptions) this.plugin.rules.addException(rule, id);
       return { ...r, notes: transaction.notes, notStored: plan.notStored };
     } finally { this.locks.unlock(locked); }
+  }
+  // a `pending` transaction: each open note's file edited as the change leaves it, then checked (no commit, no history)
+  private async editFiles(transaction: Transaction): Promise<Result> {
+    const paths: string[] = [];
+    for (const c of this.order(transaction)) {
+      const cur = this.readText(c.path), after = this.textAfter(c, cur);
+      if (after === null || after === cur) continue;
+      await this.putText(c.path, after, c.id); paths.push(c.path);
+    }
+    for (const p of paths) { const t = this.readText(p); if (t !== null) this.plugin.workingCopies.validate(p, t); }
+    this.plugin.note('tx-pending', { title: transaction.title, files: paths });
+    return { ok: true, title: transaction.title, notes: transaction.notes, notStored: [] };
   }
   // the commit order of the notes: link-note creates, edits, main-note creates, main-note trashes, link-note trashes
   private order(transaction: Transaction) {

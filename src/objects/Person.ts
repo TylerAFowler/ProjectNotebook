@@ -32,7 +32,7 @@ export const PersonModel = {
     transaction.detachAllLinkNotes(id, true);
     // the notes that link to them: files (Obsidian's index: resolved while the person has a file, unresolved while not),
     // and notes with no file (phase 5: closed working copies), whose text is in the database
-    const holders = new Set<string>(), base = (p: string) => p.split('/').pop()!.replace(/\.md$/, '');
+    const holders = new Set<string>(), base = (p: string) => p.split('/').pop()!.replace(/\.(md|pnote)$/, '');
     for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) if (targets[fp] && src !== fp) holders.add(base(src));
     for (const [src, targets] of Object.entries(this.app.metadataCache.unresolvedLinks)) if (targets[id]) holders.add(base(src));
     for (const x of this.store.held.keys()) if (x !== id && !this.fileOf(x) && (this.store.databaseText(x) ?? '').includes(`[[${id}`)) holders.add(x);

@@ -90,6 +90,15 @@ export class Database {
     this.db.exec('BEGIN IMMEDIATE');
     try { if (opts.deferForeignKeys) this.db.exec('PRAGMA defer_foreign_keys = ON'); const r = fn(); this.db.exec('COMMIT'); return r; } catch (e) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw e; }
   }
+  // fn's writes checked by SQLite (constraints, rule triggers, references at the end) and then undone: nothing is kept.
+  // Throws what SQLite refused (round 2, phase 3: a save is checked, not committed)
+  check(fn: () => void) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.exec('PRAGMA defer_foreign_keys = ON'); fn();
+      if (this.statement('PRAGMA foreign_key_check').all().length) throw new Error('FOREIGN KEY constraint failed');
+    } finally { if (this.db.isTransaction) this.db.exec('ROLLBACK'); }
+  }
   // inside a transaction: fn's changes kept, or undone alone when it throws (the error is returned, not thrown)
   attempt(fn: () => void): string | null {
     this.db.exec('SAVEPOINT attempt');

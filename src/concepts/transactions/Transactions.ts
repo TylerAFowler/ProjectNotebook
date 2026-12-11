@@ -12,7 +12,7 @@ import type { TransactionError } from './errors';
 import type { Transaction } from './Transaction';
 import type { Rollback } from './TransactionManager';
 
-const nameOfPath = (path: string) => path.split('/').pop()!.replace(/\.md$/, '');
+const nameOfPath = (path: string) => path.split('/').pop()!.replace(/\.(md|pnote)$/, '');
 // "2 notes … and are" / "N-… … and is": the part of a notice about notes moved to NOT_REMOVED
 export const movedText = (moved: string[]) => moved.length ? `${moved.length === 1 ? nameOfPath(moved[0]!) : plural(moved.length, 'note')} could not be moved to the system trash and ${moved.length === 1 ? 'is' : 'are'} now in ${NOT_REMOVED}/.` : '';
 export const putBackText = (rb: Rollback) => { const moved = movedText(rb.moved); return `${rb.conflicts.length ? `Could not put back: ${rb.conflicts.join(', ')}.` : moved ? '' : 'Nothing was changed.'}${moved ? (rb.conflicts.length ? ' ' : '') + moved : ''}`; };

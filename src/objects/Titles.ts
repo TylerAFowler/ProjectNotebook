@@ -35,7 +35,7 @@ export const TitlesModel = {
   },
   // a title changed outside our forms (Obsidian's File properties pane, another device): the rest follows
   async afterOutsideTitle(id: string, old: string, t: string) {
-    const transaction = new Transaction(this, `Title: ${old} → ${t}`, { raw: true });
+    const transaction = new Transaction(this, `Title: ${old} → ${t}`, { raw: true, pending: true });
     this.retitleIn(transaction, id, t, old, true);
     await this.runOrShow(transaction);
     await this.refreshViews(id, t);

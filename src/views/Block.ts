@@ -27,7 +27,7 @@ export class Block extends MarkdownRenderChild {
   declare plugin: ProjectNotebook; declare app: App; declare mode: 'view' | 'page'; declare config: Record<string, unknown>; declare id: string; declare parts: Part[];
   declare lists: { taskList: TaskList; wrapper: HTMLDivElement; options: { hideEmpty?: boolean } }[]; declare showOther: Map<string, boolean>;
   declare root: HTMLDivElement; declare observer: IntersectionObserver; declare dirty: boolean; declare state: PageState;
-  constructor(plugin: ProjectNotebook, el: HTMLElement, sourcePath: string, mode: 'view' | 'page', cfg?: Record<string, unknown> | null) { super(el); this.plugin = plugin; this.app = plugin.app; this.mode = mode; this.config = cfg || {}; this.id = sourcePath.split('/').pop()!.replace(/\.md$/, ''); this.parts = []; this.lists = []; this.showOther = new Map(); }
+  constructor(plugin: ProjectNotebook, el: HTMLElement, sourcePath: string, mode: 'view' | 'page', cfg?: Record<string, unknown> | null) { super(el); this.plugin = plugin; this.app = plugin.app; this.mode = mode; this.config = cfg || {}; this.id = sourcePath.split('/').pop()!.replace(/\.(md|pnote)$/, ''); this.parts = []; this.lists = []; this.showOther = new Map(); }
   // the page's state: an object's own; a view is active, apart from the Archive page
   pageArchived() { return this.mode === 'view' ? this.plugin.archived(this.id) : this.plugin.pageKeyOf(this.id) === 'archive'; }
   onload() {

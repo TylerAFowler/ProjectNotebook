@@ -6,6 +6,16 @@ export const VIEW = 'project-notebook-note';       // our note view's type
 export const PANEL = 'project-notebook-panel';     // the Navigator (NavigatorPanel)
 export const PREVIEW_CLOSE_MS = 100;               // a link preview closes this long after the mouse leaves it
 export const STATE_DIR = '.project-notebook';      // plugin state in the vault (pins, Navigator, panel, exceptions)
+// SQLite prototype round 2: notes the database holds are files of their own type, opened in our view, in one managed
+// folder Obsidian indexes (a dot folder is ignored by Obsidian, so it cannot be STATE_DIR)
+export const PNOTE = 'pnote';
+export const MANAGED = 'project-notebook';
+// round 2, decision 5: the managed folder's entry in Obsidian's Excluded files (a path prefix: the slash keeps a folder such
+// as `project-notebook2/` out of it)
+export const EXCLUDED_ENTRY = `${MANAGED}/`;
+// round 2, decision 10: the last Obsidian version the plugin was tested with. A newer patch (1.15.2) warns once; a newer
+// minor or major (1.16.0) stops the plugin's features until the user chooses "Continue anyway" for that version
+export const TESTED_UP_TO = '1.15.1';
 // the "…-has-home" expectations behind the Hanging switch, and the type each one is about
 export const HANGING: Record<string, ObjectName> = { 'E-task-has-home': 'Task', 'E-project-in-area': 'Project', 'E-knowledge-has-home': 'Note', 'E-meeting-has-home': 'Meeting', 'E-series-has-home': 'RecurringMeeting', 'E-issue-has-home': 'Issue', 'E-requirement-has-home': 'Requirement' } satisfies Partial<Record<ExpectationId, ObjectName>>;
 export const HANGING_LABEL: Record<string, string> = { 'E-task-has-home': 'Tasks', 'E-project-in-area': 'Projects', 'E-knowledge-has-home': 'Knowledge', 'E-meeting-has-home': 'Meetings', 'E-series-has-home': 'Series', 'E-issue-has-home': 'Issues', 'E-requirement-has-home': 'Requirements' } satisfies Partial<Record<ExpectationId, string>>;
