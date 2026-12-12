@@ -62,7 +62,10 @@ export class Rules {
   // ---------- inside a transaction ----------
   // relationship hooks that add steps to the same transaction (NextAction: cleared when its task is finished, moved
   // out or deleted; "no prompt and no change to the order")
-  async beforeCommit(transaction: Transaction) {
+  beforeCommit(transaction: Transaction): Promise<void> { this.relationshipHooks(transaction); return Promise.resolve(); }
+  // the same hooks, synchronous (round 3, phase 4, decision 7: a commit of an open note's pieces runs them too, so
+  // every note the commit affects is written in its one SQLite transaction)
+  relationshipHooks(transaction: Transaction) {
     const v = transaction.view();
     for (const e of transaction.store.allEdges('NextAction')) {
       if (!v.exists(e.from) || !e.to || v.target('NextAction', e.from) !== e.to) continue;

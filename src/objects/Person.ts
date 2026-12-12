@@ -35,7 +35,13 @@ export const PersonModel = {
     const holders = new Set<string>(), base = (p: string) => p.split('/').pop()!.replace(/\.(md|pnote)$/, '');
     for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) if (targets[fp] && src !== fp) holders.add(base(src));
     for (const [src, targets] of Object.entries(this.app.metadataCache.unresolvedLinks)) if (targets[id]) holders.add(base(src));
-    for (const x of this.store.held.keys()) if (x !== id && !this.fileOf(x) && (this.store.databaseText(x) ?? '').includes(`[[${id}`)) holders.add(x);
+    // round 3, phase 5: open notes too (a .pnote is in neither of Obsidian's link lists, so an open note that linked the
+    // person was missed): the database's text, and the open file's for a link typed and not committed yet
+    for (const x of this.store.held.keys()) {
+      if (x === id) continue;
+      const f = this.fileOf(x), typed = f ? this.transactions.readText(f.path) ?? '' : '';
+      if ((this.store.databaseText(x) ?? '').includes(`[[${id}`) || typed.includes(`[[${id}`)) holders.add(x);
+    }
     for (const x of holders) {
       if (x === id || !this.store.exists(x) || transaction.changes.get(x)?.kind === 'trash') continue;
       transaction.maintain(x).editFrontMatter(x, m => { for (const k of Object.keys(m)) { const v = m[k]; if (typeof v === 'string') m[k] = v.replace(re, name); else if (Array.isArray(v)) m[k] = (v as unknown[]).map(y => typeof y === 'string' ? y.replace(re, name) : y); } });

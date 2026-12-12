@@ -8,9 +8,11 @@
 // committed (a save is checked; the commit comes when the last tab closes). Round 2, phase 4: heading and block links
 // into a notebook note scroll to it here (Obsidian finds them through its metadata cache, which keeps nothing for a
 // .pnote); a Markdown file that is not one of the plugin's notes (a .md link clicked in a notebook note keeps the tab in
-// this view) is shown as Obsidian's own view shows it: file name as title, the title boxes rename the file
+// this view) is shown as Obsidian's own view shows it: file name as title, the title boxes rename the file. Round 3,
+// phase 4 (decision 7): Ctrl+S checks the note and commits it at once (a key on the view's own public scope, which
+// Obsidian consults before its own "Save current file" hotkey: measured in 1.15.1, p4/probe/ctrls.mjs)
 // =====================================================================================================
-import { MarkdownView } from 'obsidian';
+import { MarkdownView, Scope } from 'obsidian';
 import type { View, TFile, WorkspaceLeaf, ViewStateResult } from 'obsidian';
 import { titleText } from '../objects/propertyValues';
 import type ProjectNotebook from '../ProjectNotebook';
@@ -49,6 +51,9 @@ export class TitledView extends MarkdownView {
     }, true);
     for (const ev of ['beforeinput', 'paste', 'drop', 'cut']) this.containerEl.addEventListener(ev, e => { if (isTitleBox(e) && fixed()) { e.preventDefault(); e.stopPropagation(); } }, true);
     this.containerEl.addEventListener('blur', e => { if (!isTitleBox(e) || !fixed()) return; e.stopPropagation(); e.target.innerText = this.getDisplayText(); }, true);
+    // Ctrl+S (Mod+S): registered on the scope Obsidian gives the view (a new one only if it has none). Any return value
+    // keeps Obsidian's own save from running (measured), so saveKey saves the editor itself first
+    (this.scope ?? (this.scope = new Scope(plugin.app.scope))).register(['Mod'], 'S', () => { void plugin.saveKey(this); return false; });
   }
   async onLoadFile(file: TFile) { await super.onLoadFile(file); this.containerEl.toggleClass('pn-fixed-title', this.plugin.isViewPage(file.basename)); this.updateWorkingCopyBar(); }
   // Obsidian saves typing as the view lets go of the file, after the tab is already gone: the working copy is held until
@@ -75,7 +80,8 @@ export class TitledView extends MarkdownView {
   getViewType() { return VIEW; }
   getDisplayText() { const id = this.file?.basename; return id && !this.plain() && this.plugin.frontMatter(id)?.title != null ? titleText(this.plugin.frontMatter(id).title, id) : super.getDisplayText(); }
   // a Markdown file that is none of the plugin's notes (decision 9): shown as a plain Markdown note
-  plain() { const f = this.file; return !!f && f.extension === 'md' && !this.plugin.isOurs(f.basename) && !this.plugin.store.schema.nameOfType(this.plugin.frontMatter(f.basename)?.type); }
+  // (round 3, decision 1: whatever type its properties name, unless it is Archive or a note of a type outside the prototype)
+  plain() { const f = this.file; return !!f && f.extension === 'md' && !this.plugin.isOurs(f.basename) && !this.plugin.store.outsideName(f.basename); }
   // a heading or block link into a notebook note: Obsidian looks the subpath up in its metadata cache (nothing for a
   // .pnote), so the line is found in the note's text here and handed on as the line to scroll to and highlight
   setEphemeralState(state: unknown) {

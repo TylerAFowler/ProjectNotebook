@@ -14,7 +14,7 @@ export interface Host {
   rules: Rules;
   settings: Settings;
   busy: number;
-  debug: { failAtStep: number; pauseAtStep: number; pauseMs: number; spinInDbMs: number; skipFlush: boolean };
+  debug: { failAtStep: number; pauseAtStep: number; pauseMs: number; spinInDbMs: number; skipFlush: boolean; skipPatch: boolean };
   trash: Map<string, string>;          // .trash: ID -> path of its newest copy
   note(ev: string, extra?: unknown): void;
   bump(): void;

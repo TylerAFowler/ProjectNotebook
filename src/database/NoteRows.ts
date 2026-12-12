@@ -6,12 +6,20 @@ import { frontMatterText, isBlank, typeFits } from '../objects/propertyValues';
 import type { FrontMatter } from '../objects/propertyValues';
 import type { Row } from './Database';
 import type { Layout, ObjectTable, LinkTable, Column } from './Layout';
-import { stored } from './NoteImport';
+import { stored } from './DatabaseBuild';
+import { SECTIONS, SECTION_OBJECTS } from './Layout';
+import { parseSections, matchSections, linksOf, newSectionId } from '../objects/Section';
+import type { SectionRow } from '../objects/Section';
 
 // =====================================================================================================
 // A note as database rows (SQLite prototype, phase 3): its object row and the links it holds (its pointers), or a link
 // note's one link. Worked out from the note's properties and text as a transaction leaves them, the same way the
-// one-time import reads a note (NoteImport), so a note written by a transaction and an imported note give the same rows.
+// database build reads a note (DatabaseBuild), so a note written by a transaction and a built note give the same rows.
+// Round 3, phase 2: an object's rows include its sections and the IDs each links to (objects/Section.ts), matched to the
+// sections the database holds for it by heading and place (decision 4), so an unchanged section keeps its ID and row.
+// Round 3, phase 3: the object row has no `body` (SQLite keeps that search cache from the sections, Layout.bodySql), so
+// a change to one section is that section's row only; a commit of chosen pieces gives the section IDs it already knows
+// (`ids`, in the order the text parses into) instead of matching them again.
 // =====================================================================================================
 
 // one row and where it goes; `key` names it (object tables: id; relationship tables: from_id, to_id); `rank` orders
@@ -38,7 +46,22 @@ export class NoteRows {
     const t = this.layout.objectOfType(fm.type);
     return t && !t.singleton ? t : null;
   }
-  rowsOf(id: string, path: string, fm: FrontMatter | null | undefined, text: string, typeOf: TypeOf): NoteAsRows {
+  // an object's sections as rows (and the IDs each links to), each matched to a stored section of the note: `stored` and
+  // `storedTitle` when given (a note not in the database yet), else what the database holds
+  sectionRows(id: string, table: ObjectTable, title: string | null, body: string, stored?: SectionRow[], storedTitle?: string | null, given?: readonly (string | null)[]): TableRow[] {
+    const db = this.store.database, schema = this.store.schema;
+    const was = stored ?? db?.sectionsOf(id) ?? [];
+    const wasTitle = storedTitle !== undefined ? storedTitle : (() => { const t = db?.row(table.name, { id })?.title; return typeof t === 'string' ? t : null; })();
+    const parsed = parseSections(body, title), ids = given && given.length === parsed.length ? [...given] : matchSections(parsed, was, title, wasTitle), taken = new Set([...was.map(r => r.id), ...ids.filter((x): x is string => x !== null)]);
+    const out: TableRow[] = [], rank = this.layout.rankOf(SECTIONS);
+    parsed.forEach((p, ord) => {
+      const sid = ids[ord] ?? newSectionId(id, taken);
+      out.push({ table: SECTIONS, key: { id: sid }, row: { id: sid, note: id, ord, level: p.level, heading: p.heading, text: p.text }, rank });
+      for (const o of linksOf(p.text, x => schema.idRe.test(x))) out.push({ table: SECTION_OBJECTS, key: { section: sid, object: o }, row: { section: sid, object: o }, rank: rank + 1 });
+    });
+    return out;
+  }
+  rowsOf(id: string, path: string, fm: FrontMatter | null | undefined, text: string, typeOf: TypeOf, held?: { sections: SectionRow[]; title: string | null }, ids?: readonly (string | null)[]): NoteAsRows {
     const schema = this.store.schema, out: NoteAsRows = { rows: [], table: null, dropped: [] };
     if (!fm) return out;
     if (fm.type === schema.linkNotes.note_type) {
@@ -66,9 +89,11 @@ export class NoteRows {
       if (l.linkNote || !p || !l.fromTypes.includes(table.type) || isBlank(fm[p])) continue;
       known.add(p); for (const a of l.attributes) known.add(a.name);
     }
-    row.body = text.slice(frontMatterText(text).length);
+    // the body is the sections' (round 3, phase 3: the object row's `body` search cache is SQLite's, never written here)
+    const body = text.slice(frontMatterText(text).length);
     row.extra = JSON.stringify(Object.fromEntries(Object.entries(fm).filter(([k]) => !known.has(k))));
     out.rows.push({ table: table.name, key: { id }, row, rank: -1 });
+    out.rows.push(...this.sectionRows(id, table, typeof row.title === 'string' ? row.title : null, body, held?.sections, held?.title, ids));
     for (const e of this.store.edgesOfFrontMatter(id, fm, path)) {
       const l = this.layout.link(e.relationship); if (!l || l.linkNote) continue;
       const r = this.linkRow(l, e, typeOf, null);

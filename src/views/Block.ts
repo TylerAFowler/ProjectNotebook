@@ -8,6 +8,7 @@ import { Index } from './Index';
 import { TaskList } from './TaskList';
 import type { ListConfig } from './TaskList';
 import { Dashboard } from './Dashboard';
+import { idOfPath } from '../shared/util';
 
 // what the plugin keeps redrawing: the blocks and the task lists in them
 export type LiveChild = Block | TaskList;
@@ -15,6 +16,7 @@ export type LiveChild = Block | TaskList;
 // =====================================================================================================
 // Step 11: what the plugin draws. An object's note holds one ```pn-view``` block and a fixed page one ```pn-page```
 // block; the plugin draws everything into it from the type (a plugin update changes a page without rewriting it).
+// Round 3: the views' pages (`.pnview`) are drawn by PageView with a page Block of their own (no Markdown).
 // A Block is a list of parts; each part works out a small spec and is redrawn only when the spec changes. Task lists
 // are TaskList children with their own drill-down.
 // =====================================================================================================
@@ -27,7 +29,7 @@ export class Block extends MarkdownRenderChild {
   declare plugin: ProjectNotebook; declare app: App; declare mode: 'view' | 'page'; declare config: Record<string, unknown>; declare id: string; declare parts: Part[];
   declare lists: { taskList: TaskList; wrapper: HTMLDivElement; options: { hideEmpty?: boolean } }[]; declare showOther: Map<string, boolean>;
   declare root: HTMLDivElement; declare observer: IntersectionObserver; declare dirty: boolean; declare state: PageState;
-  constructor(plugin: ProjectNotebook, el: HTMLElement, sourcePath: string, mode: 'view' | 'page', cfg?: Record<string, unknown> | null) { super(el); this.plugin = plugin; this.app = plugin.app; this.mode = mode; this.config = cfg || {}; this.id = sourcePath.split('/').pop()!.replace(/\.(md|pnote)$/, ''); this.parts = []; this.lists = []; this.showOther = new Map(); }
+  constructor(plugin: ProjectNotebook, el: HTMLElement, sourcePath: string, mode: 'view' | 'page', cfg?: Record<string, unknown> | null) { super(el); this.plugin = plugin; this.app = plugin.app; this.mode = mode; this.config = cfg || {}; this.id = idOfPath(sourcePath); this.parts = []; this.lists = []; this.showOther = new Map(); }
   // the page's state: an object's own; a view is active, apart from the Archive page
   pageArchived() { return this.mode === 'view' ? this.plugin.archived(this.id) : this.plugin.pageKeyOf(this.id) === 'archive'; }
   onload() {

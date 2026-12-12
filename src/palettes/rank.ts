@@ -45,9 +45,12 @@ export function findNotes(plugin: ProjectNotebook, q: string, curProject: string
   q = q.trim(); const db = plugin.database; if (!q || !db) return [];
   const store = plugin.store, pieces = q.split(/\s+/).map(wordsOf).filter(p => p.length);
   const hits: { id: string; named: boolean; score: number; body?: string }[] = [];
-  for (const h of db.search(q)) if (!store.fileTruth.has(h.id) && plugin.nameOf(h.id)) hits.push(h);
+  // round 3, phase 3: an open note whose file has modified sections is matched against its file too (the search table
+  // has its committed text)
+  const fromFile = (id: string) => store.fileTruth.has(id) || store.textPending.has(id);
+  for (const h of db.search(q)) if (!fromFile(h.id) && plugin.nameOf(h.id)) hits.push(h);
   if (pieces.length) for (const id of store.ids()) {
-    if (store.held.has(id) && !store.fileTruth.has(id)) continue;
+    if (store.held.has(id) && !fromFile(id)) continue;
     const n = plugin.nameOf(id); if (!n) continue;
     const text = plugin.transactions.readText(store.pathOf(id)); if (text === null) continue;
     const info = getFrontMatterInfo(text), body = text.slice(info.contentStart);

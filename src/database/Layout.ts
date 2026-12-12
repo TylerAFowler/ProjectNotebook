@@ -11,8 +11,15 @@ import { q, lit } from './sql';
 // object type in the database, one per relationship among them, `object` (every ID with its type, so a link can point
 // at "an area or a project"), `search` (FTS5, `searchSql`), `history` (Undo) and `meta`. The design's constraints are written as
 // SQLite constraints and triggers, so invalid data never enters the database.
+// Round 3, phase 2 (decision 3): `sections` (each object's body as its sections, objects/Section.ts) and `section_objects`
+// (which IDs each section's text links to). Layout version 2: a version-1 database is refused at open (prepareLayout).
+// Round 3, phase 3 (decisions 5, 6): an object row's `body` (the search cache) is kept by SQLite from the note's sections
+// and title (triggers, `bodySql`); the plugin never writes it and it is in no history step, so a commit, an action or an
+// Undo that changes one section writes that section's row only. Layout version 3.
 // =====================================================================================================
-export const LAYOUT_VERSION = 1;
+export const LAYOUT_VERSION = 3;
+export const SECTIONS = 'sections';
+export const SECTION_OBJECTS = 'section_objects';
 // the search table's layout (phase 6): a database with another one gets its search table made again (Database.prepareSearch)
 export const SEARCH_LAYOUT = 'fts5(title, aliases, type, body) contentless detail=full';
 
@@ -58,6 +65,7 @@ export class Layout {
   constructor(schema: Schema, inDatabase: readonly string[]) {
     this.schema = schema;
     const names = Object.keys(schema.objects) as ObjectName[];
+    for (const n of [...names, ...Object.keys(schema.singletons), ...Object.keys(schema.relationships)]) if (n === SECTIONS || n === SECTION_OBJECTS) throw new Error(`${n} is a table the database keeps for itself`);
     const typeOf = new Map<string, string>();
     for (const n of names) {
       if (!inDatabase.includes(n)) { this.outside.objects.push(n); continue; }
@@ -88,6 +96,9 @@ export class Layout {
     const rank = { Composition: 0, Aggregation: 1, Association: 2 };
     this.links.sort((a, b) => rank[a.relationship.kind] - rank[b.relationship.kind]);
   }
+  // the order rows are written in: object rows (-1), the relationship tables in the layout's order, then a note's sections
+  // and their links (written after the object they belong to, removed before it)
+  rankOf(table: string) { const i = this.links.findIndex(l => l.name === table); return i >= 0 ? i : table === SECTIONS ? this.links.length : table === SECTION_OBJECTS ? this.links.length + 1 : -1; }
   object(name: string) { return this.objects.find(o => o.name === name) || null; }
   link(name: string) { return this.links.find(l => l.name === name) || null; }
   objectOfType(type: string) { return this.objects.find(o => o.type === type) || null; }
@@ -102,8 +113,35 @@ export class Layout {
     ];
     for (const o of this.objects) out.push(...this.objectSql(o));
     for (const l of this.links) out.push(...this.linkSql(l));
-    out.push(...this.compositionTriggers(), ...ruleTriggers(this));
+    out.push(...this.sectionSql(), ...this.compositionTriggers(), ...ruleTriggers(this));
     return out;
+  }
+  // a note's sections, in order (`ord`), for every object the database holds (link notes have none: their text below the
+  // properties is not stored). level 0 = the text before the first heading (heading NULL); level 1 with heading NULL = the
+  // title section (its `# Title` line is drawn from the object's title); otherwise heading = the heading's text and
+  // `text` the section as typed from its heading line on. No UNIQUE (note, ord): sections swapping places are updated
+  // one row at a time. `section_objects`: every ID a section's text links to, whether or not the database holds it (a
+  // link to a missing note is still a link; no reference to `object`)
+  sectionSql(): string[] {
+    return [
+      `CREATE TABLE ${SECTIONS} (\n  id TEXT PRIMARY KEY,\n  note TEXT NOT NULL REFERENCES object (id),\n  ord INTEGER NOT NULL,\n  level INTEGER NOT NULL CHECK (level BETWEEN 0 AND 6),\n  heading TEXT CHECK (heading IS NOT NULL OR level <= 1),\n  text TEXT NOT NULL\n) STRICT`,
+      `CREATE INDEX ${q(SECTIONS + '_note')} ON ${SECTIONS} (note, ord)`,
+      `CREATE TABLE ${SECTION_OBJECTS} (\n  section TEXT NOT NULL REFERENCES ${SECTIONS} (id),\n  object TEXT NOT NULL,\n  PRIMARY KEY (section, object)\n) STRICT`,
+      `CREATE INDEX ${q(SECTION_OBJECTS + '_object')} ON ${SECTION_OBJECTS} (object)`,
+      ...this.bodySql(),
+    ];
+  }
+  // round 3, phase 3: each object row's `body` = its sections' text in order, the title section's `# Title` line drawn
+  // from the row's title (what objects/Section.ts generateBody makes), kept by triggers on `sections` and on the title
+  bodySql(): string[] {
+    const body = (t: string) => `coalesce((SELECT group_concat(CASE WHEN s.level = 1 AND s.heading IS NULL THEN '# ' || coalesce(${t}.title, '') || char(10) || s.text ELSE s.text END, '' ORDER BY s.ord) FROM ${SECTIONS} s WHERE s.note = ${t}.id), '')`;
+    const set = (ids: string) => this.objects.map(o => `UPDATE ${q(o.name)} SET body = ${body(q(o.name))} WHERE id IN (${ids});`).join(' ');
+    return [
+      `CREATE TRIGGER ${q(SECTIONS + '_body_insert')} AFTER INSERT ON ${SECTIONS} BEGIN ${set('new.note')} END`,
+      `CREATE TRIGGER ${q(SECTIONS + '_body_update')} AFTER UPDATE ON ${SECTIONS} BEGIN ${set('old.note, new.note')} END`,
+      `CREATE TRIGGER ${q(SECTIONS + '_body_delete')} AFTER DELETE ON ${SECTIONS} BEGIN ${set('old.note')} END`,
+      ...this.objects.map(o => `CREATE TRIGGER ${q(o.name + '_body_title')} AFTER UPDATE OF title ON ${q(o.name)} BEGIN UPDATE ${q(o.name)} SET body = ${body(q(o.name))} WHERE id = new.id; END`),
+    ];
   }
   objectSql(o: ObjectTable): string[] {
     const t = q(o.name), type = lit(o.type);

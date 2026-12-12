@@ -10,6 +10,11 @@ export const STATE_DIR = '.project-notebook';      // plugin state in the vault 
 // folder Obsidian indexes (a dot folder is ignored by Obsidian, so it cannot be STATE_DIR)
 export const PNOTE = 'pnote';
 export const MANAGED = 'project-notebook';
+// round 3, decision 2: the plugin's views are `<View name>.pnview` files at the vault root, opened in their own view
+// (PageView) and drawn by code: the file is only the view's address (it stays empty). Linkable, permanent: recreated
+// when missing (at start-up, and as soon as the vault reports one deleted or renamed away)
+export const PNVIEW = 'pnview';
+export const PAGE_VIEW = 'project-notebook-page';
 // round 2, decision 5: the managed folder's entry in Obsidian's Excluded files (a path prefix: the slash keeps a folder such
 // as `project-notebook2/` out of it)
 export const EXCLUDED_ENTRY = `${MANAGED}/`;
@@ -21,15 +26,16 @@ export const HANGING: Record<string, ObjectName> = { 'E-task-has-home': 'Task', 
 export const HANGING_LABEL: Record<string, string> = { 'E-task-has-home': 'Tasks', 'E-project-in-area': 'Projects', 'E-knowledge-has-home': 'Knowledge', 'E-meeting-has-home': 'Meetings', 'E-series-has-home': 'Series', 'E-issue-has-home': 'Issues', 'E-requirement-has-home': 'Requirements' } satisfies Partial<Record<ExpectationId, string>>;
 export const LOG_TYPES = ['work', 'issue', 'discussion', 'decision', 'next', 'delay'];
 export const PRIORITIES = ['', 'high', 'medium', 'low'];
-// Fixed pages (singletons with fixed names, made at setup). type: page + page: <key>; Archive.md is the schema's
-// singleton (type: archive). Each holds one ```pn-page``` block; the plugin draws everything.
+// Fixed pages (made at setup). Round 3: the six views are `<View name>.pnview` files (PNVIEW), known by their path;
+// Archive.md is still the schema's singleton (type: archive) as in round 2, a Markdown page holding one ```pn-page```
+// block. The plugin draws everything.
 export const PAGES = [
-  { key: 'home', file: 'Home.md', title: 'Home', type: 'page' },
-  { key: 'warnings', file: 'Warnings.md', title: 'Warnings', type: 'page' },
-  { key: 'projects', file: 'Projects.md', title: 'Projects', type: 'page' },
-  { key: 'meetings', file: 'Meetings.md', title: 'Meetings', type: 'page' },
-  { key: 'people', file: 'People.md', title: 'People', type: 'page' },
-  { key: 'knowledge', file: 'Knowledge.md', title: 'Knowledge', type: 'page' },
+  { key: 'home', file: 'Home.pnview', title: 'Home', type: 'page' },
+  { key: 'warnings', file: 'Warnings.pnview', title: 'Warnings', type: 'page' },
+  { key: 'projects', file: 'Projects.pnview', title: 'Projects', type: 'page' },
+  { key: 'meetings', file: 'Meetings.pnview', title: 'Meetings', type: 'page' },
+  { key: 'people', file: 'People.pnview', title: 'People', type: 'page' },
+  { key: 'knowledge', file: 'Knowledge.pnview', title: 'Knowledge', type: 'page' },
   { key: 'archive', file: 'Archive.md', title: 'Archive', type: 'archive' },
 ];
 // The types the plugin creates and draws (the rest of the schema is defined but not built yet)

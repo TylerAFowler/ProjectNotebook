@@ -16,12 +16,22 @@
 // Round 2, phase 1: the notes the database holds are `.pnote` files in one managed folder (MANAGED). Obsidian keeps no
 // properties of a `.pnote` in its index, so the store reads them from the file itself (`frontMatterOfFile`).
 // Round 2, phase 3: every working copy is read from its file (the file wins while open; committed later).
+// Round 3, phase 1 (decision 1): `.md` files are user files. With a database, a Markdown file is never one of the
+// database's objects or links: its properties do not make it a task, project, area or person (nameOf null), it gives no
+// links, and a Markdown file named by a note the database holds is not that note's file. Markdown files still known:
+// Archive.md (the singleton, round 2's page) and notes of types outside the prototype (not read, as before). The
+// views are `.pnview` files (known by name, no properties).
+// Round 3, phase 3 (decision 5): an open note is read per piece. Its unmodified pieces come from the database, its
+// modified ones (pieces the file changed since it was written: WorkingCopies) from the file: `pieceProps` holds such a
+// note's properties made that way (with the links its pointers give), `textPending` the notes whose sections the file
+// changed (search reads their text from the file). Only a blocked working copy is still read wholly from its file
+// (`fileTruth`: its property errors are the file's). A change is worked out on the database's properties (`writeBase`).
 // =====================================================================================================
 import { parseYaml, stringifyYaml, normalizePath, TFile, FileSystemAdapter, getFrontMatterInfo } from 'obsidian';
 import * as nodeFs from 'fs';
 import type { App, TAbstractFile } from 'obsidian';
 import type { RelName, ObjectName } from '../schema/schema-types';
-import { LAST, MANAGED, PNOTE } from '../shared/constants';
+import { LAST, MANAGED, PNOTE, PNVIEW } from '../shared/constants';
 import { keysOf, idOfPath } from '../shared/util';
 import type { Host } from '../Host';
 import { typeFits, linkParts, textKey } from '../objects/propertyValues';
@@ -31,6 +41,7 @@ import type { Schema } from '../schema/Schema';
 import type { Edge, Resolved } from './types';
 import type { Database, Row } from '../database/Database';
 import type { Layout, ObjectTable, LinkTable, Column } from '../database/Layout';
+import { generateBody, sectionOfRow } from '../objects/Section';
 
 // a note named by an ID whose properties cannot be read (broken YAML, or no property block): known by its ID, read
 // from and written to by nothing (step 4c). `line` is the line in the file (the opening --- is line 1)
@@ -55,8 +66,8 @@ export function brokenReason(text: string): Broken | null {
   }
 }
 
-// a file that can be a note: Markdown, or a `.pnote` (round 2)
-export const isNoteFile = (f: TAbstractFile | null | undefined): f is TFile => f instanceof TFile && (f.extension === 'md' || f.extension === PNOTE);
+// a file the store knows by its ID: Markdown, a `.pnote` (round 2) or a view's `.pnview` (round 3)
+export const isNoteFile = (f: TAbstractFile | null | undefined): f is TFile => f instanceof TFile && (f.extension === 'md' || f.extension === PNOTE || f.extension === PNVIEW);
 
 export class Store {
   plugin: Host; app: App; schema: Schema;
@@ -75,6 +86,8 @@ export class Store {
   held = new Map<string, FrontMatter>();  // the database's objects and link notes: id -> their properties, rebuilt from the rows
   fileTruth = new Set<string>();          // working copies: read from their file, not the database (phase 5: blocked ones; round 2, phase 3: every one, the file wins while open)
   pnoteProps = new Map<string, { text: string; fm: FrontMatter | undefined }>(); // path -> a .pnote's properties, read from its text
+  pieceProps = new Map<string, FrontMatter>(); // round 3, phase 3: an open note's properties, modified ones from its file, the rest from the database
+  textPending = new Set<string>();             // round 3, phase 3: open notes whose file has modified sections
   constructor(plugin: Host, schema: Schema, database: Database | null = null, layout: Layout | null = null) {
     this.plugin = plugin; this.app = plugin.app; this.schema = schema; this.database = database; this.layout = layout;
     for (const rn of keysOf(schema.relationships)) { this.outgoing.set(rn, new Map()); this.incoming.set(rn, new Map()); }
@@ -100,7 +113,8 @@ export class Store {
   frontMatter(id: string | null | undefined): FrontMatter | undefined { return id ? this.held.get(id) ?? this.fileFrontMatter(id) : undefined; }
   // the properties a change starts from: the note's file's when it has a property error (what the change would write
   // over: a value that cannot be read is never written over), else the database's
-  writeBase(id: string | null | undefined): FrontMatter | undefined { return id && this.hasError(id) ? this.fileFrontMatter(id) : this.frontMatter(id); }
+  // (round 3, phase 3: an open note with modified pieces: the database's, not the file's, which are not committed)
+  writeBase(id: string | null | undefined): FrontMatter | undefined { return id && this.hasError(id) ? this.fileFrontMatter(id) : (id && this.pieceProps.has(id) ? this.fromDatabase(id)?.fm : undefined) ?? this.frontMatter(id); }
   // the properties in the note's file as Obsidian's index has them (property errors; notes the database does not hold)
   fileFrontMatter(id: string | null | undefined): FrontMatter | undefined { const f = this.file(id); return f ? this.frontMatterOfFile(f) : undefined; }
   // a file's properties: Obsidian's index for Markdown; read from the file for a `.pnote` (Obsidian's index keeps none),
@@ -120,8 +134,10 @@ export class Store {
   nameOf(id: string | null | undefined): ObjectName | null {
     if (!id) return null;
     const h = this.held.get(id); if (h) return typeof h.type === 'string' ? this.schema.nameOfType(h.type) : null;
-    const n = this.fileName(id); return n && this.inPrototype(n) ? n : null;
+    const n = this.fileName(id); return n && this.inPrototype(n) && !this.userFile(this.files.get(id)) ? n : null;
   }
+  // round 3, decision 1: with a database, a Markdown file is the user's, never one of the database's notes
+  userFile(f: TFile | null | undefined) { return !!f && !!this.layout && f.extension === 'md'; }
   fileName(id: string): ObjectName | null {
     const fm = this.fileFrontMatter(id);
     if (fm && typeof fm.type === 'string') return this.schema.nameOfType(fm.type);
@@ -213,18 +229,20 @@ export class Store {
     this.files.clear(); this.duplicateIds.clear(); this.contrib.clear(); this.broken.clear(); this.held.clear();
     for (const m of this.outgoing.values()) m.clear(); for (const m of this.incoming.values()) m.clear();
     const notes = this.app.vault.getFiles().filter(isNoteFile);
-    for (const f of notes) this.addFile(f);
+    // the database first: a Markdown file named by one of its notes is then left out (notTheNotesFile)
     this.loadDatabase();
+    for (const f of notes) this.addFile(f);
     for (const f of notes) this.ingest(f);
     this.version++; this.stats.builds++; this.stats.buildMs = Math.round(performance.now() - t0);
   }
-  // Round 2, phase 4: an empty Markdown file named by a note the database holds is what Obsidian makes for an `[[ID]]`
-  // link it cannot resolve (opened by Obsidian itself, not through the plugin). It is not that note's file: the note
-  // stays its .pnote (or its row). The plugin leaves the file as Obsidian made it (no filling or removing after Obsidian)
-  strayEmpty(f: TFile) { return f.extension === 'md' && f.stat.size === 0 && !!this.database?.meta('imported') && this.fromDatabase(f.basename) !== null; }
+  // A Markdown file named by a note the database holds is not that note's file: the note stays its .pnote (or its row),
+  // and the file is left as it is. Round 2, phase 4 had this for the empty `ID.md` Obsidian makes for an `[[ID]]` link it
+  // opened itself; round 3 (decision 1: `.md` files are user files) for every Markdown file
+  notTheNotesFile(f: TFile) { return this.userFile(f) && this.schema.idRe.test(f.basename) && (this.held.has(f.basename) || this.fromDatabase(f.basename) !== null || this.app.vault.getAbstractFileByPath(this.managedPath(f.basename)) instanceof TFile); }
   addFile(f: TFile) {
-    if (this.strayEmpty(f)) return;
+    if (this.notTheNotesFile(f)) return;
     const id = f.basename, cur = this.files.get(id);
+    if (cur && this.userFile(cur) && f.extension === PNOTE && this.schema.idRe.test(id)) { this.files.set(id, f); return; }
     if (cur && cur.path !== f.path) { const d = this.duplicateIds.get(id) || [cur.path]; if (!d.includes(f.path)) d.push(f.path); this.duplicateIds.set(id, d); return; }
     this.files.set(id, f);
   }
@@ -233,10 +251,10 @@ export class Store {
     if (!isNoteFile(f)) return;
     const id = f.basename; if (this.files.get(id) !== f) return;
     const fm = this.frontMatterOfFile(f);
-    if (fm) this.broken.delete(id); else if (this.schema.idRe.test(id)) this.checkBroken(f);
+    if (fm) this.broken.delete(id); else if (this.schema.idRe.test(id) && !this.userFile(f)) this.checkBroken(f);
     if (this.held.has(id)) return;
     this.retract(id);
-    if (this.outsideName(id)) return;
+    if (this.outsideName(id) || this.userFile(f)) return;
     const edges = this.edgesOfFrontMatter(id, fm, f.path).filter(e => !this.layout || this.layout.link(e.relationship));
     if (!edges.length) return;
     this.contribute(id, edges);
@@ -259,13 +277,13 @@ export class Store {
     this.held.clear();
     const pointers = new Map<string, { l: LinkTable; row: Row }[]>();
     for (const l of layout.links) for (const row of db.rows(l.name)) {
-      if (l.linkNote) { const id = String(row.link_note); if (this.fileTruth.has(id)) continue; this.retract(id); this.held.set(id, this.linkNoteProps(l, row)); this.contribute(id, [this.edgeOfRow(l, row)]); }
+      if (l.linkNote) { const id = String(row.link_note); if (this.fileTruth.has(id)) continue; this.retract(id); if (this.byPieces(id)) continue; this.held.set(id, this.linkNoteProps(l, row)); this.contribute(id, [this.edgeOfRow(l, row)]); }
       else { const k = String(row.from_id), list = pointers.get(k) || []; list.push({ l, row }); pointers.set(k, list); }
     }
     for (const t of layout.objects) for (const row of db.rows(t.name)) {
       const id = String(row.id), ps = pointers.get(id) || [];
       if (this.fileTruth.has(id)) continue;
-      this.retract(id); this.held.set(id, this.objectProps(t, row, ps));
+      this.retract(id); if (this.byPieces(id)) continue; this.held.set(id, this.objectProps(t, row, ps));
       if (ps.length) this.contribute(id, ps.map(p => this.edgeOfRow(p.l, p.row)));
     }
     this.version++; this.stats.loadMs = performance.now() - t0;
@@ -277,20 +295,32 @@ export class Store {
     for (const id of new Set(ids)) {
       this.retract(id); this.held.delete(id);
       const d = this.fileTruth.has(id) ? null : this.fromDatabase(id);
+      if (d && this.byPieces(id)) continue;
       if (d) { this.held.set(id, d.fm); if (d.edges.length) this.contribute(id, d.edges); }
       else { const f = this.files.get(id); if (f) this.ingest(f); }
     }
     this.version++;
   }
+  // round 3, phase 3: an open note with modified properties: held as the file's modified ones over the database's, its
+  // links worked out from those properties (a pointer typed in the file counts). False when it has none
+  private byPieces(id: string): boolean {
+    const fm = this.pieceProps.get(id); if (!fm || !this.layout) return false;
+    this.held.set(id, fm);
+    const edges = this.edgesOfFrontMatter(id, fm, this.pathOf(id)).filter(e => !!this.layout!.link(e.relationship));
+    if (edges.length) this.contribute(id, edges);
+    return true;
+  }
   // an object or link note as the database holds it: its properties (the shape of a note's), the links it holds, and
-  // its body (link notes have none); null when the database does not hold it
+  // its body (link notes have none); null when the database does not hold it. Round 3, phase 2: the body is generated
+  // from the note's sections (the title section's `# Title` line from the title property); the row's `body` column is
+  // only the search cache
   fromDatabase(id: string): { fm: FrontMatter; edges: Edge[]; body: string } | null {
     const db = this.database, layout = this.layout; if (!db || !layout) return null;
     const type = db.typeOf(id), t = type ? layout.objectOfType(type) : null, row = t ? db.row(t.name, { id }) : null;
     if (t && row) {
       const ps: { l: LinkTable; row: Row }[] = [];
       for (const l of layout.links) if (!l.linkNote) for (const r of db.rowsWhere(l.name, 'from_id', id)) ps.push({ l, row: r });
-      return { fm: this.objectProps(t, row, ps), edges: ps.map(p => this.edgeOfRow(p.l, p.row)), body: typeof row.body === 'string' ? row.body : '' };
+      return { fm: this.objectProps(t, row, ps), edges: ps.map(p => this.edgeOfRow(p.l, p.row)), body: generateBody(db.sectionsOf(id).map(sectionOfRow), typeof row.title === 'string' ? row.title : null) };
     }
     for (const l of layout.links) {
       if (!l.linkNote) continue;

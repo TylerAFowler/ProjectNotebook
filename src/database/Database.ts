@@ -4,7 +4,8 @@ import type * as Sqlite from 'node:sqlite';
 import type { DatabaseSync, StatementSync, SQLInputValue } from 'node:sqlite';
 import * as nodeFs from 'fs';
 import * as nodePath from 'path';
-import { LAYOUT_VERSION, SEARCH_LAYOUT } from './Layout';
+import { LAYOUT_VERSION, SEARCH_LAYOUT, SECTIONS, SECTION_OBJECTS } from './Layout';
+import type { SectionRow } from '../objects/Section';
 import type { Layout, ObjectTable, LinkTable } from './Layout';
 import { q } from './sql';
 
@@ -99,6 +100,12 @@ export class Database {
       if (this.statement('PRAGMA foreign_key_check').all().length) throw new Error('FOREIGN KEY constraint failed');
     } finally { if (this.db.isTransaction) this.db.exec('ROLLBACK'); }
   }
+  // round 3, phase 3: what fn reads after its writes, with nothing kept (a dry run: Undo works out which pieces it would
+  // change). SQLite's refusals are thrown
+  peek<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try { this.db.exec('PRAGMA defer_foreign_keys = ON'); return fn(); } finally { if (this.db.isTransaction) this.db.exec('ROLLBACK'); }
+  }
   // inside a transaction: fn's changes kept, or undone alone when it throws (the error is returned, not thrown)
   attempt(fn: () => void): string | null {
     this.db.exec('SAVEPOINT attempt');
@@ -122,6 +129,12 @@ export class Database {
   }
   rows(table: string): Row[] { return this.statement(`SELECT * FROM ${q(table)}`).all() as Row[]; }
   rowsWhere(table: string, column: string, value: SQLInputValue): Row[] { return this.statement(`SELECT * FROM ${q(table)} WHERE ${q(column)} = ?`).all(value) as Row[]; }
+  // a note's sections in order, and the IDs each section links to (round 3, phase 2)
+  sectionsOf(note: string): SectionRow[] {
+    // STRICT columns: id, note, heading, text are text (heading may be null), ord and level integers
+    return (this.statement(`SELECT id, note, ord, level, heading, text FROM ${SECTIONS} WHERE note = ? ORDER BY ord`).all(note) as unknown as SectionRow[]).map(r => ({ ...r }));
+  }
+  sectionLinks(section: string): string[] { return (this.statement(`SELECT object FROM ${SECTION_OBJECTS} WHERE section = ? ORDER BY object`).all(section) as unknown as { object: string }[]).map(r => r.object); }
   // the row as given: updated in place when its key exists (so the ID registry and search follow through their
   // triggers), inserted otherwise
   put(table: string, key: Row, row: Row) {
@@ -152,9 +165,11 @@ export class Database {
       path TEXT PRIMARY KEY, id TEXT NOT NULL, base TEXT NOT NULL,
       state TEXT NOT NULL CHECK (state IN ('clean', 'blocked')), problems TEXT NOT NULL DEFAULT '[]', opened TEXT NOT NULL
     ) STRICT`);
+    // round 3, phase 3: the section IDs of the base's sections, in order (per-piece tracking)
+    if (!(this.db.prepare(`SELECT 1 FROM pragma_table_info('working_copy') WHERE name = 'base_ids'`).get())) this.db.exec(`ALTER TABLE working_copy ADD COLUMN base_ids TEXT NOT NULL DEFAULT '[]'`);
   }
-  workingCopies(): WorkingCopyRow[] { return (this.statement('SELECT * FROM working_copy ORDER BY path').all() as Row[]).map(r => ({ path: String(r.path), id: String(r.id), base: String(r.base), state: r.state === 'blocked' ? 'blocked' : 'clean', problems: JSON.parse(String(r.problems)) as WorkingCopyProblem[], opened: String(r.opened) })); }
-  putWorkingCopy(w: WorkingCopyRow) { this.statement('INSERT INTO working_copy (path, id, base, state, problems, opened) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET id = excluded.id, base = excluded.base, state = excluded.state, problems = excluded.problems').run(w.path, w.id, w.base, w.state, JSON.stringify(w.problems), w.opened); }
+  workingCopies(): WorkingCopyRow[] { return (this.statement('SELECT * FROM working_copy ORDER BY path').all() as Row[]).map(r => ({ path: String(r.path), id: String(r.id), base: String(r.base), baseIds: JSON.parse(typeof r.base_ids === 'string' ? r.base_ids : '[]') as (string | null)[], state: r.state === 'blocked' ? 'blocked' : 'clean', problems: JSON.parse(String(r.problems)) as WorkingCopyProblem[], opened: String(r.opened) })); }
+  putWorkingCopy(w: WorkingCopyRow) { this.statement('INSERT INTO working_copy (path, id, base, base_ids, state, problems, opened) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET id = excluded.id, base = excluded.base, base_ids = excluded.base_ids, state = excluded.state, problems = excluded.problems').run(w.path, w.id, w.base, JSON.stringify(w.baseIds), w.state, JSON.stringify(w.problems), w.opened); }
   removeWorkingCopy(path: string) { this.statement('DELETE FROM working_copy WHERE path = ?').run(path); }
   // ---------- history (Undo) ----------
   addHistory(h: Omit<HistoryRow, 'n' | 'undone_by'>): number {
@@ -180,7 +195,8 @@ export interface SearchHit { id: string; type: string; score: number; named: boo
 // a note's file that is a working copy: `base` = the text last written from or imported into the database; `blocked` =
 // its text could not be imported (the problems say why), so it waits and the app reads the note from it
 export interface WorkingCopyProblem { rule: string; message: string }
-export interface WorkingCopyRow { path: string; id: string; base: string; state: 'clean' | 'blocked'; problems: WorkingCopyProblem[]; opened: string }
+// round 3, phase 3: `baseIds` = the stored section each of the base's sections is (in the base's order)
+export interface WorkingCopyRow { path: string; id: string; base: string; baseIds: (string | null)[]; state: 'clean' | 'blocked'; problems: WorkingCopyProblem[]; opened: string }
 // one finished action: `changes` is the JSON text the transaction manager wrote (its row and note steps)
 export interface HistoryRow { n: number; at: string; title: string; kind: string; undo_of: number | null; undone_by: number | null; changes: string }
 const rowOfHistory = (r: Row): HistoryRow => ({

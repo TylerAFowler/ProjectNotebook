@@ -11,7 +11,7 @@ import { Derived } from '../rules/Derived';
 import type { Rules } from '../rules/Rules';
 import { StoreView } from '../rules/StoreView';
 import type { ObjectName, Props, RelName } from '../schema/schema-types';
-import { PAGES, TYPE_LABEL, HANGING, KNOWLEDGE, PNOTE } from '../shared/constants';
+import { PAGES, TYPE_LABEL, HANGING, KNOWLEDGE, PNOTE, PNVIEW } from '../shared/constants';
 import { today } from '../shared/dates';
 import { capitalize, escapeRegExp } from '../shared/util';
 import { PERSON_BODY } from './Person';
@@ -66,7 +66,8 @@ export const SharedModel = {
   label(id: string) { return this.isYou(id) ? 'You' : this.titleOf(id); },
   // ---------- property values (step 4c): typed readers. A value of the wrong type cannot be read: null, like not set ----------
   isOurs(id: string) { const n = this.store.nameOf(id); return !!n || !!this.pageKeyOf(id); },
-  pageKeyOf(id: string): string | null { const fm = this.store.frontMatter(id); if (!fm) return null; if (fm.type === 'page' && typeof fm.page === 'string' && fm.page) return fm.page; if (fm.type === 'archive') return 'archive'; return null; },
+  // round 3: a view is known by its `.pnview` file's path (PAGES); Archive by its singleton type, as in round 2
+  pageKeyOf(id: string): string | null { const f = this.store.file(id); if (f?.extension === PNVIEW) return PAGES.find(p => p.file === f.path)?.key ?? null; return this.store.frontMatter(id)?.type === 'archive' ? 'archive' : null; },
   // the plugin's own pages are views, not objects: their titles are fixed; Knowledge is one
   isViewPage(id: string | null | undefined) { return !!id && PAGES.some(p => this.page(p.key) === id); },
   page(key: string): string | null { const p = PAGES.find(x => x.key === key); const f = p && this.app.vault.getAbstractFileByPath(p.file); return f instanceof TFile ? f.basename : null; },
