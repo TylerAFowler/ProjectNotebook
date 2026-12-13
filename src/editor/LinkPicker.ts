@@ -11,6 +11,9 @@
 //   - `Name#` / `Name#^` (also `Name^`; no name: the note typed in): for a notebook note, its headings / blocks with an ID, read from its text (the
 //     open file if it has one, else the database); for any other file the text goes back into the note (`[[Name#…`, the
 //     `#…` as typing) and Obsidian's own list takes over.
+//   - Round 4, phase 3 (decision 12): `Name#` on a notebook note (and `#` alone in one) lists its sections first (as the
+//     plugin has them now: an open editor's, else the database's), then any heading lines left in its text; a section
+//     chosen is linked by ID only, `[[ID.pnote#^<section ID>]]` (its name is drawn, so a rename breaks nothing).
 //   - Escape (or a click outside): `[[` and what was typed go back, as typed; the next key opens Obsidian's list.
 //   - `![[` (embeds) is left to Obsidian.
 // =====================================================================================================
@@ -27,6 +30,7 @@ import { toArray } from '../shared/util';
 type Pick =
   | { kind: 'note'; id: string; row: FoundRow; score: number }
   | { kind: 'file'; file: TFile; label: string; alias: string | null; matches: SearchMatches | null; score: number }
+  | { kind: 'section'; id: string; section: string; name: string; level: number; matches: SearchMatches | null }
   | { kind: 'heading'; id: string; heading: string; level: number; matches: SearchMatches | null }
   | { kind: 'block'; id: string; block: string; text: string; matches: SearchMatches | null };
 
@@ -65,8 +69,8 @@ export class LinkPicker extends SuggestModal<Pick> {
   plugin: ProjectNotebook; view: EditorView; at: number; autoClose: boolean; source: string; done = false;
   constructor(plugin: ProjectNotebook, view: EditorView, at: number, autoClose: boolean, source: string) {
     super(plugin.app); this.plugin = plugin; this.view = view; this.at = at; this.autoClose = autoClose; this.source = source;
-    this.setPlaceholder('Link to a note or file (# headings, ^ blocks)');
-    this.setInstructions([{ command: '↵', purpose: 'insert link' }, { command: '#', purpose: 'headings' }, { command: '^', purpose: 'blocks' }, { command: 'esc', purpose: "type [[ for Obsidian's list" }]);
+    this.setPlaceholder('Link to a note or file (# sections and headings, ^ blocks)');
+    this.setInstructions([{ command: '↵', purpose: 'insert link' }, { command: '#', purpose: 'sections' }, { command: '^', purpose: 'blocks' }, { command: 'esc', purpose: "type [[ for Obsidian's list" }]);
     this.inputEl.addEventListener('input', () => this.handBackIfFile());
     this.modalEl.addClass('pn-link-list');
   }
@@ -108,7 +112,10 @@ export class LinkPicker extends SuggestModal<Pick> {
     const tg = this.target(sp.name);
     if (!tg || tg.kind !== 'note') return [];
     const o = outline(this.noteText(tg.id)), fz = sp.rest.trim() ? prepareFuzzySearch(sp.rest.trim()) : null;
-    if (sp.mark === '#') return o.headings.map(h => ({ h, r: fz ? fz(h.heading) : null })).filter(x => !fz || x.r).map(x => ({ kind: 'heading' as const, id: tg.id, heading: x.h.heading, level: x.h.level, matches: x.r?.matches ?? null }));
+    if (sp.mark === '#') {
+      const secs = this.plugin.sectionsNow(tg.id).map(x => ({ x, r: fz ? fz(x.name) : null })).filter(y => !fz || y.r).map(y => ({ kind: 'section' as const, id: tg.id, section: y.x.id, name: y.x.name, level: y.x.level, matches: y.r?.matches ?? null }));
+      return [...secs, ...o.headings.map(h => ({ h, r: fz ? fz(h.heading) : null })).filter(x => !fz || x.r).map(x => ({ kind: 'heading' as const, id: tg.id, heading: x.h.heading, level: x.h.level, matches: x.r?.matches ?? null }))];
+    }
     return o.blocks.map(b => ({ b, r: fz ? fz(b.text + ' ' + b.block) : null })).filter(x => !fz || x.r).map(x => ({ kind: 'block' as const, id: tg.id, block: x.b.block, text: x.b.text, matches: null }));
   }
   renderSuggestion(p: Pick, el: HTMLElement) {
@@ -118,11 +125,13 @@ export class LinkPicker extends SuggestModal<Pick> {
       el.createDiv({ cls: 'pn-jb-sub', text: [p.alias ? `alias of ${p.file.basename}` : null, p.file.parent && !p.file.parent.isRoot() ? p.file.parent.path : null, p.file.extension !== 'md' ? p.file.extension.toUpperCase() : null].filter(Boolean).join(' · ') || 'file' });
       return;
     }
+    if (p.kind === 'section') { const d = el.createDiv({ cls: 'pn-jb-title' }); renderMatches(d, p.name, p.matches); el.createDiv({ cls: 'pn-jb-sub', text: `Section${p.level > 1 ? `, level ${p.level}` : ''} · ${this.plugin.titleOf(p.id)}` }); return; }
     if (p.kind === 'heading') { const d = el.createDiv({ cls: 'pn-jb-title' }); renderMatches(d, p.heading, p.matches); el.createDiv({ cls: 'pn-jb-sub', text: `H${p.level} · ${this.plugin.titleOf(p.id)}` }); return; }
     el.createDiv({ cls: 'pn-jb-title', text: p.text || p.block }); el.createDiv({ cls: 'pn-jb-sub', text: `^${p.block} · ${this.plugin.titleOf(p.id)}` });
   }
   linkFor(p: Pick): string {
     if (p.kind === 'note') return `[[${p.id}.${PNOTE}]]`;
+    if (p.kind === 'section') return `[[${p.id}.${PNOTE}#^${p.section}]]`;
     if (p.kind === 'heading') return `[[${p.id}.${PNOTE}#${p.heading}]]`;
     if (p.kind === 'block') return `[[${p.id}.${PNOTE}#^${p.block}]]`;
     return this.app.fileManager.generateMarkdownLink(p.file, this.source, '', p.alias ?? (p.file.extension === 'md' ? p.file.basename : undefined));

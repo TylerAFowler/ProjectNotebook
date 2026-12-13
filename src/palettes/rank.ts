@@ -20,7 +20,7 @@ export function rank(plugin: ProjectNotebook, q: string, curProject: string | nu
   q = q.trim(); if (!q) return [];
   const fz = prepareFuzzySearch(q), out: FoundRow[] = [];
   for (const id of plugin.store.ids()) {
-    const n = plugin.nameOf(id); if (!n) continue;
+    const n = plugin.nameOf(id); if (!n || !plugin.listed(id)) continue;
     const arch = plugin.archived(id); if (arch && !includeArchived) continue;
     const fm = plugin.frontMatter(id), t = plugin.titleOf(id), al = toArray(fm.aliases).map(String);
     let best: SearchResult | null = null, on: string | null = null;
@@ -45,10 +45,14 @@ export function findNotes(plugin: ProjectNotebook, q: string, curProject: string
   q = q.trim(); const db = plugin.database; if (!q || !db) return [];
   const store = plugin.store, pieces = q.split(/\s+/).map(wordsOf).filter(p => p.length);
   const hits: { id: string; named: boolean; score: number; body?: string }[] = [];
-  for (const h of db.search(q)) if (!store.fileTruth.has(h.id) && plugin.nameOf(h.id)) hits.push(h);
+  // round 3, phase 3: an open note whose file has modified sections is matched against its file too (the search table
+  // has its committed text)
+  const fromFile = (id: string) => store.fileTruth.has(id) || store.textPending.has(id);
+  // round 4, phase 4: log entries are not in search (UNLISTED)
+  for (const h of db.search(q)) if (!fromFile(h.id) && plugin.listed(h.id)) hits.push(h);
   if (pieces.length) for (const id of store.ids()) {
-    if (store.held.has(id) && !store.fileTruth.has(id)) continue;
-    const n = plugin.nameOf(id); if (!n) continue;
+    if (store.held.has(id) && !fromFile(id)) continue;
+    const n = plugin.nameOf(id); if (!n || !plugin.listed(id)) continue;
     const text = plugin.transactions.readText(store.pathOf(id)); if (text === null) continue;
     const info = getFrontMatterInfo(text), body = text.slice(info.contentStart);
     const names = [wordsOf(plugin.titleOf(id)), ...toArray(store.frontMatter(id)?.aliases).map(a => wordsOf(String(a))), [TYPE_LABEL[n] ?? '']];
@@ -105,6 +109,6 @@ export function renderRow(plugin: ProjectNotebook, it: JumpRow, el: HTMLElement)
   el.createDiv({ cls: 'pn-jb-sub', text: [TYPE_LABEL[plugin.nameOf(it.id!)!], it.proj && it.proj !== it.id ? plugin.titleOf(it.proj) : null, it.recent ? 'recent' : null].filter(Boolean).join(' · ') });
   if (it.snippet) renderMatches(el.createDiv({ cls: 'pn-jb-sub pn-jb-snippet' }), it.snippet.text, it.snippet.matches);
 }
-export function recentItems(plugin: ProjectNotebook, exclude: string | null | undefined, arch: boolean): FoundRow[] { return plugin.nav.recent.map(r => r.id).filter(id => id !== exclude && plugin.exists(id) && plugin.nameOf(id) && (arch || !plugin.archived(id))).slice(0, 7).map(id => ({ id, proj: homesOfAny(plugin, id)[0] || null, recent: true, arch: plugin.archived(id) })); }
+export function recentItems(plugin: ProjectNotebook, exclude: string | null | undefined, arch: boolean): FoundRow[] { return plugin.nav.recent.map(r => r.id).filter(id => id !== exclude && plugin.exists(id) && plugin.listed(id) && (arch || !plugin.archived(id))).slice(0, 7).map(id => ({ id, proj: homesOfAny(plugin, id)[0] || null, recent: true, arch: plugin.archived(id) })); }
 // the archive check box of the Navigation palette and @@ (tools follow the open page; Alt+A switches it)
 export const pageIsArchived = (plugin: ProjectNotebook, id: string | null | undefined) => !!id && !!plugin.nameOf(id) && plugin.archived(id);

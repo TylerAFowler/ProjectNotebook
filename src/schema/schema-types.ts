@@ -4,21 +4,22 @@
 // can hold anything.
 
 export type ObjectName =
-  | 'Area' | 'Email' | 'EmailChain' | 'ExternalProject' | 'FilePath' | 'Issue' | 'Meeting' | 'Note'
-  | 'Person' | 'Project' | 'RecurringMeeting' | 'Requirement' | 'Runbook' | 'Snapshot' | 'Task'
+  | 'Area' | 'Email' | 'EmailChain' | 'ExternalProject' | 'FilePath' | 'Issue' | 'LogEntry' | 'Meeting'
+  | 'Note' | 'Person' | 'Project' | 'RecurringMeeting' | 'Requirement' | 'Runbook' | 'Snapshot' | 'Task'
   | 'WebLink' | 'WriteUp';
 export type InterfaceName = 'IArchivable' | 'IContainer' | 'IKnowledge' | 'IProject' | 'IWorkContainer' | 'IWorkItem';
 export type SingletonName = 'Archive';
 export type RelName =
   | 'ArchivedIn' | 'Attendance' | 'DependsOn' | 'EmailChainIn' | 'EmailInChain' | 'EmailParticipant'
-  | 'ExternalProjectOwner' | 'IssueIn' | 'IssueNotify' | 'KnowledgeFor' | 'KnowledgeIn' | 'MeetingIn'
-  | 'MeetingOfSeries' | 'Mentions' | 'NextAction' | 'NotifyWhenDone' | 'ProjectInArea' | 'ProjectPerson'
-  | 'ProjectRelatedTo' | 'RelatedTo' | 'RequirementDiscussedIn' | 'RequirementIn' | 'RequirementPeople'
-  | 'SeriesAttendee' | 'SeriesContinues' | 'SeriesIn' | 'SubtaskOf' | 'TaskFromEmail'
-  | 'TaskFromMeeting' | 'TaskIn' | 'TaskOwner';
+  | 'ExternalProjectOwner' | 'IssueIn' | 'IssueNotify' | 'KnowledgeFor' | 'KnowledgeIn' | 'LogEntryOf'
+  | 'MeetingIn' | 'MeetingOfSeries' | 'Mentions' | 'NextAction' | 'NotifyWhenDone' | 'ProjectInArea'
+  | 'ProjectPerson' | 'ProjectRelatedTo' | 'RelatedTo' | 'RequirementDiscussedIn' | 'RequirementIn'
+  | 'RequirementPeople' | 'SeriesAttendee' | 'SeriesContinues' | 'SeriesIn' | 'SubtaskOf'
+  | 'TaskFromEmail' | 'TaskFromMeeting' | 'TaskIn' | 'TaskOwner';
 export type PointerRelName =
-  | 'ArchivedIn' | 'EmailChainIn' | 'EmailInChain' | 'ExternalProjectOwner' | 'MeetingOfSeries'
-  | 'NextAction' | 'SeriesContinues' | 'SubtaskOf' | 'TaskFromEmail' | 'TaskFromMeeting';
+  | 'ArchivedIn' | 'EmailChainIn' | 'EmailInChain' | 'ExternalProjectOwner' | 'LogEntryOf'
+  | 'MeetingOfSeries' | 'NextAction' | 'SeriesContinues' | 'SubtaskOf' | 'TaskFromEmail'
+  | 'TaskFromMeeting';
 export type LinkNoteRelName =
   | 'Attendance' | 'DependsOn' | 'EmailParticipant' | 'IssueIn' | 'IssueNotify' | 'KnowledgeFor'
   | 'KnowledgeIn' | 'MeetingIn' | 'NotifyWhenDone' | 'ProjectInArea' | 'ProjectPerson'
@@ -43,8 +44,8 @@ export type ExpectationId =
   | 'E-unique-title';
 /** The `type:` property of each object's notes */
 export type TypeValue =
-  | 'area' | 'email' | 'emailchain' | 'externalproject' | 'filepath' | 'issue' | 'meeting' | 'note'
-  | 'person' | 'project' | 'recurringmeeting' | 'requirement' | 'runbook' | 'snapshot' | 'task'
+  | 'area' | 'email' | 'emailchain' | 'externalproject' | 'filepath' | 'issue' | 'logentry' | 'meeting'
+  | 'note' | 'person' | 'project' | 'recurringmeeting' | 'requirement' | 'runbook' | 'snapshot' | 'task'
   | 'weblink' | 'writeup';
 
 /** Every property in the schema with the type the plugin writes (one type per property: C-one-type-per-property) */
@@ -105,6 +106,7 @@ export interface Props {
   starts: string;
   status: string;
   target: string;
+  task: string;
   ticket: string;
   time: string;
   title: string;
@@ -125,6 +127,7 @@ export interface PropsOf {
   ExternalProject: Pick<Props, 'archived' | 'ordered' | 'owner'>;
   FilePath: Pick<Props, 'archived' | 'path'>;
   Issue: Pick<Props, 'fixed' | 'found' | 'severity' | 'status' | 'ticket'>;
+  LogEntry: Pick<Props, 'date' | 'kind' | 'task'>;
   Meeting: Pick<Props, 'cancel_reason' | 'cancelled' | 'date' | 'series' | 'time'>;
   Note: Pick<Props, 'archived' | 'last_reviewed'>;
   Person: Pick<Props, 'archived' | 'email' | 'org' | 'phone' | 'role'>;

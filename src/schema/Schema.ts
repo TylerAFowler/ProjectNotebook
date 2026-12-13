@@ -73,4 +73,6 @@ export class Schema {
   isRelationship(n: unknown): n is RelName { return typeof n === 'string' && Object.prototype.hasOwnProperty.call(this.relationships, n); }
   relationship(n: RelName) { return this.relationships[n]; }
   isSingleton(id: string): id is SingletonName { return Object.prototype.hasOwnProperty.call(this.singletons, id); }
+  // round 4, phase 4 (#239): a property's values as the schema lists them (its drop-down), [] when it lists none
+  valuesOf(name: ObjectName, attribute: string): string[] { return [...(this.objects[name]?.attributes.find(a => a.name === attribute)?.values ?? [])]; }
 }

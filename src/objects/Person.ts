@@ -2,6 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // People: the people list (You first), people picked in forms, delete (archive instead by default).
 // Its methods are mixed into the plugin (ProjectNotebook).
+import { templateBody } from './Section';
 import { Notice } from 'obsidian';
 import { Transaction } from '../concepts/transactions/Transaction';
 import { ask } from '../dialogs/AskDialog';
@@ -9,7 +10,8 @@ import type { PersonRef } from '../forms/types';
 import type ProjectNotebook from '../ProjectNotebook';
 import { escapeRegExp } from '../shared/util';
 
-export const PERSON_BODY = '```pn-view\n```\n\n## Notes\n';
+// round 4, phase 2: a section, not a `## Notes` line
+export const PERSON_BODY = templateBody('', [['Notes', '']]); // round 5, phase 1: no pn-view block (decision 2)
 
 export const PersonModel = {
   // ---------- create (one create function for every way in) ----------
@@ -35,7 +37,13 @@ export const PersonModel = {
     const holders = new Set<string>(), base = (p: string) => p.split('/').pop()!.replace(/\.(md|pnote)$/, '');
     for (const [src, targets] of Object.entries(this.app.metadataCache.resolvedLinks)) if (targets[fp] && src !== fp) holders.add(base(src));
     for (const [src, targets] of Object.entries(this.app.metadataCache.unresolvedLinks)) if (targets[id]) holders.add(base(src));
-    for (const x of this.store.held.keys()) if (x !== id && !this.fileOf(x) && (this.store.databaseText(x) ?? '').includes(`[[${id}`)) holders.add(x);
+    // round 3, phase 5: open notes too (a .pnote is in neither of Obsidian's link lists, so an open note that linked the
+    // person was missed): the database's text, and the open file's for a link typed and not committed yet
+    for (const x of this.store.held.keys()) {
+      if (x === id) continue;
+      const f = this.fileOf(x), typed = f ? this.transactions.readText(f.path) ?? '' : '';
+      if ((this.store.databaseText(x) ?? '').includes(`[[${id}`) || typed.includes(`[[${id}`)) holders.add(x);
+    }
     for (const x of holders) {
       if (x === id || !this.store.exists(x) || transaction.changes.get(x)?.kind === 'trash') continue;
       transaction.maintain(x).editFrontMatter(x, m => { for (const k of Object.keys(m)) { const v = m[k]; if (typeof v === 'string') m[k] = v.replace(re, name); else if (Array.isArray(v)) m[k] = (v as unknown[]).map(y => typeof y === 'string' ? y.replace(re, name) : y); } });

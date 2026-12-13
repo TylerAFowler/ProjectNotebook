@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "generated": "2026-12-05",
+ "generated": "2026-12-12",
  "shared": {
   "id_format": "<prefix><YYYYMMDD>-<HHMMSS>-<random>",
   "link_format": "[[ID|Title]]",
@@ -122,7 +122,12 @@
    "attributes": [
     {
      "name": "status",
-     "type": "text"
+     "type": "text",
+     "values": [
+      "open",
+      "fixed",
+      "won't fix"
+     ]
     },
     {
      "name": "severity",
@@ -153,6 +158,32 @@
     "Fixed",
     "Won't fix"
    ]
+  },
+  "LogEntry": {
+   "type": "logentry",
+   "prefix": "LE-",
+   "folder": "Log",
+   "implements": [],
+   "attributes": [
+    {
+     "name": "date",
+     "type": "date"
+    },
+    {
+     "name": "kind",
+     "type": "text",
+     "values": [
+      "work",
+      "issue",
+      "discussion",
+      "decision",
+      "next",
+      "delay"
+     ]
+    }
+   ],
+   "sections": [],
+   "states": []
   },
   "Meeting": {
    "type": "meeting",
@@ -462,7 +493,11 @@
    "attributes": [
     {
      "name": "kind",
-     "type": "text"
+     "type": "text",
+     "values": [
+      "task",
+      "step"
+     ]
     },
     {
      "name": "done",
@@ -474,7 +509,13 @@
     },
     {
      "name": "status",
-     "type": "text"
+     "type": "text",
+     "values": [
+      "in progress",
+      "waiting",
+      "blocked",
+      "cancelled"
+     ]
     },
     {
      "name": "due",
@@ -500,7 +541,6 @@
    "sections": [
     "Subtasks",
     "What's needed",
-    "Log",
     "Notes"
    ],
    "states": [
@@ -960,6 +1000,33 @@
    "ordering": "off",
    "hooks": []
   },
+  "LogEntryOf": {
+   "from": {
+    "type": "LogEntry",
+    "name": "task",
+    "many": "1",
+    "types": [
+     "LogEntry"
+    ]
+   },
+   "to": {
+    "type": "Task",
+    "name": "logEntries",
+    "many": "0..n",
+    "types": [
+     "Task"
+    ]
+   },
+   "how_many": "OneToMany",
+   "kind": "Composition",
+   "storage": {
+    "form": "Pointer",
+    "property": "task"
+   },
+   "link_attributes": [],
+   "ordering": "off",
+   "hooks": []
+  },
   "MeetingIn": {
    "from": {
     "type": "Meeting",
@@ -1029,6 +1096,7 @@
      "ExternalProject",
      "FilePath",
      "Issue",
+     "LogEntry",
      "Meeting",
      "Note",
      "Person",
@@ -1053,6 +1121,7 @@
      "ExternalProject",
      "FilePath",
      "Issue",
+     "LogEntry",
      "Meeting",
      "Note",
      "Person",
@@ -1583,6 +1652,7 @@
     "ExternalProject",
     "FilePath",
     "Issue",
+    "LogEntry",
     "Meeting",
     "Note",
     "Person",
@@ -1614,6 +1684,7 @@
     "EmailInChain",
     "IssueIn",
     "KnowledgeIn",
+    "LogEntryOf",
     "MeetingIn",
     "ProjectInArea",
     "RequirementIn",
@@ -1632,6 +1703,7 @@
     "ExternalProject",
     "FilePath",
     "Issue",
+    "LogEntry",
     "Meeting",
     "Note",
     "Person",
@@ -1655,6 +1727,7 @@
     "EmailChainIn",
     "EmailInChain",
     "ExternalProjectOwner",
+    "LogEntryOf",
     "MeetingOfSeries",
     "NextAction",
     "SeriesContinues",
@@ -1718,6 +1791,7 @@
     "EmailInChain",
     "IssueIn",
     "KnowledgeIn",
+    "LogEntryOf",
     "MeetingIn",
     "MeetingOfSeries",
     "ProjectInArea",
@@ -1737,6 +1811,7 @@
     "ExternalProject",
     "FilePath",
     "Issue",
+    "LogEntry",
     "Meeting",
     "Note",
     "Person",
@@ -1769,6 +1844,7 @@
     "ExternalProject",
     "FilePath",
     "Issue",
+    "LogEntry",
     "Meeting",
     "Note",
     "Person",
@@ -1821,6 +1897,7 @@
     "IssueNotify",
     "KnowledgeFor",
     "KnowledgeIn",
+    "LogEntryOf",
     "MeetingIn",
     "MeetingOfSeries",
     "Mentions",
@@ -1853,6 +1930,7 @@
     "ExternalProject",
     "FilePath",
     "Issue",
+    "LogEntry",
     "Meeting",
     "Note",
     "Person",
@@ -2046,6 +2124,7 @@
   "starts": "date",
   "status": "text",
   "target": "text",
+  "task": "link",
   "ticket": "text",
   "time": "text",
   "title": "text",

@@ -4,7 +4,8 @@ import type * as Sqlite from 'node:sqlite';
 import type { DatabaseSync, StatementSync, SQLInputValue } from 'node:sqlite';
 import * as nodeFs from 'fs';
 import * as nodePath from 'path';
-import { LAYOUT_VERSION, SEARCH_LAYOUT } from './Layout';
+import { LAYOUT_VERSION, SEARCH_LAYOUT, SECTIONS } from './Layout';
+import type { SectionRow, Mark } from '../objects/Section';
 import type { Layout, ObjectTable, LinkTable } from './Layout';
 import { q } from './sql';
 
@@ -99,6 +100,12 @@ export class Database {
       if (this.statement('PRAGMA foreign_key_check').all().length) throw new Error('FOREIGN KEY constraint failed');
     } finally { if (this.db.isTransaction) this.db.exec('ROLLBACK'); }
   }
+  // round 3, phase 3: what fn reads after its writes, with nothing kept (a dry run: Undo works out which pieces it would
+  // change). SQLite's refusals are thrown
+  peek<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try { this.db.exec('PRAGMA defer_foreign_keys = ON'); return fn(); } finally { if (this.db.isTransaction) this.db.exec('ROLLBACK'); }
+  }
   // inside a transaction: fn's changes kept, or undone alone when it throws (the error is returned, not thrown)
   attempt(fn: () => void): string | null {
     this.db.exec('SAVEPOINT attempt');
@@ -122,6 +129,16 @@ export class Database {
   }
   rows(table: string): Row[] { return this.statement(`SELECT * FROM ${q(table)}`).all() as Row[]; }
   rowsWhere(table: string, column: string, value: SQLInputValue): Row[] { return this.statement(`SELECT * FROM ${q(table)} WHERE ${q(column)} = ?`).all(value) as Row[]; }
+  // a note's sections in order (round 3, phase 2; round 4, phase 2: name, parent)
+  sectionsOf(note: string): SectionRow[] {
+    // STRICT columns: id, note, parent (may be null), name, text are text; ord and level integers
+    return (this.statement(`SELECT id, note, parent, ord, level, name, text FROM ${SECTIONS} WHERE note = ? ORDER BY ord`).all(note) as unknown as SectionRow[]).map(r => ({ ...r }));
+  }
+  // a note's own text (round 4, phase 2: the object row's `text`); null when the database does not hold it as an object
+  ownText(table: string, note: string): string | null { const r = this.statement(`SELECT text FROM ${q(table)} WHERE id = ?`).get(note) as { text: string } | undefined; return r ? r.text : null; }
+  // round 4, phase 3: plain statements for the link index (database/LinkIndex.ts), which keeps its own table
+  run(sql: string, ...args: SQLInputValue[]) { this.statement(sql).run(...args); }
+  select(sql: string, ...args: SQLInputValue[]): Row[] { return this.statement(sql).all(...args); }
   // the row as given: updated in place when its key exists (so the ID registry and search follow through their
   // triggers), inserted otherwise
   put(table: string, key: Row, row: Row) {
@@ -148,13 +165,18 @@ export class Database {
   // ---------- working copies (phase 5): the notes that have a file, and the state of each ----------
   // made at every open (IF NOT EXISTS), so a database from phases 2-4 gets it without a new layout version
   prepareWorkingCopies() {
+    // (round 4, phase 2: state `outside`, the file no longer matches what the plugin last saved; `marks`: where the
+    // sections start in the file's text the plugin last saved or read, with that text's hash, #243)
     this.db.exec(`CREATE TABLE IF NOT EXISTS working_copy (
       path TEXT PRIMARY KEY, id TEXT NOT NULL, base TEXT NOT NULL,
-      state TEXT NOT NULL CHECK (state IN ('clean', 'blocked')), problems TEXT NOT NULL DEFAULT '[]', opened TEXT NOT NULL
+      state TEXT NOT NULL CHECK (state IN ('clean', 'blocked', 'outside')), problems TEXT NOT NULL DEFAULT '[]', opened TEXT NOT NULL
     ) STRICT`);
+    // round 3, phase 3: the section IDs of the base's sections, in order (per-piece tracking)
+    if (!(this.db.prepare(`SELECT 1 FROM pragma_table_info('working_copy') WHERE name = 'base_ids'`).get())) this.db.exec(`ALTER TABLE working_copy ADD COLUMN base_ids TEXT NOT NULL DEFAULT '[]'`);
+    if (!(this.db.prepare(`SELECT 1 FROM pragma_table_info('working_copy') WHERE name = 'marks'`).get())) this.db.exec(`ALTER TABLE working_copy ADD COLUMN marks TEXT NOT NULL DEFAULT '{}'`);
   }
-  workingCopies(): WorkingCopyRow[] { return (this.statement('SELECT * FROM working_copy ORDER BY path').all() as Row[]).map(r => ({ path: String(r.path), id: String(r.id), base: String(r.base), state: r.state === 'blocked' ? 'blocked' : 'clean', problems: JSON.parse(String(r.problems)) as WorkingCopyProblem[], opened: String(r.opened) })); }
-  putWorkingCopy(w: WorkingCopyRow) { this.statement('INSERT INTO working_copy (path, id, base, state, problems, opened) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET id = excluded.id, base = excluded.base, state = excluded.state, problems = excluded.problems').run(w.path, w.id, w.base, w.state, JSON.stringify(w.problems), w.opened); }
+  workingCopies(): WorkingCopyRow[] { return (this.statement('SELECT * FROM working_copy ORDER BY path').all() as Row[]).map(r => ({ path: String(r.path), id: String(r.id), base: String(r.base), state: r.state === 'blocked' || r.state === 'outside' ? r.state : 'clean', problems: JSON.parse(String(r.problems)) as WorkingCopyProblem[], opened: String(r.opened), marks: marksOfRow(r.marks) })); }
+  putWorkingCopy(w: WorkingCopyRow) { this.statement('INSERT INTO working_copy (path, id, base, state, problems, opened, marks) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET id = excluded.id, base = excluded.base, state = excluded.state, problems = excluded.problems, marks = excluded.marks').run(w.path, w.id, w.base, w.state, JSON.stringify(w.problems), w.opened, JSON.stringify(w.marks ?? {})); }
   removeWorkingCopy(path: string) { this.statement('DELETE FROM working_copy WHERE path = ?').run(path); }
   // ---------- history (Undo) ----------
   addHistory(h: Omit<HistoryRow, 'n' | 'undone_by'>): number {
@@ -180,7 +202,13 @@ export interface SearchHit { id: string; type: string; score: number; named: boo
 // a note's file that is a working copy: `base` = the text last written from or imported into the database; `blocked` =
 // its text could not be imported (the problems say why), so it waits and the app reads the note from it
 export interface WorkingCopyProblem { rule: string; message: string }
-export interface WorkingCopyRow { path: string; id: string; base: string; state: 'clean' | 'blocked'; problems: WorkingCopyProblem[]; opened: string }
+// round 3, phase 3: `baseIds` (the stored section each of the base's sections was matched to) is gone in round 4: the
+// base's text carries its sections' IDs. Round 4, phase 2: `outside` = the file no longer matches what the plugin last
+// saved (decision 10: nothing committed; discarded or kept as the note's text); `marks` = where the sections start in the
+// file's text the plugin last knew (the text's hash, #243), so a reopen or a start-up finds them
+export interface FileMarks { hash?: string; marks?: Mark[] }
+export interface WorkingCopyRow { path: string; id: string; base: string; state: 'clean' | 'blocked' | 'outside'; problems: WorkingCopyProblem[]; opened: string; marks?: FileMarks }
+const marksOfRow = (v: unknown): FileMarks => { try { const o: unknown = JSON.parse(typeof v === 'string' ? v : '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
 // one finished action: `changes` is the JSON text the transaction manager wrote (its row and note steps)
 export interface HistoryRow { n: number; at: string; title: string; kind: string; undo_of: number | null; undone_by: number | null; changes: string }
 const rowOfHistory = (r: Row): HistoryRow => ({

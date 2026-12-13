@@ -12,7 +12,6 @@ export const IWorkItemModel = {
   // the projects and areas it belongs to (several, none primary; a subtask: its top task's; an action item with none
   // of its own: its meeting's)
   containersOf(id: string): string[] { return [...this.store.memo('cont', id, () => Derived.containers(this.storeView(), id))]; },
-  // ---------- progress notes: a list item under ## Log, newest first ----------
   // Related to… (RelatedTo, link notes): work related to projects and areas other than its parents
   pickRelated(id: string) {
     const homes = this.containersOf(id), cur = new Set(this.store.targets('RelatedTo', id));

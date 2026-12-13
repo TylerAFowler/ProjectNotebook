@@ -10,6 +10,8 @@ import { Database, DATABASE_FILE } from './Database';
 import { Layout } from './Layout';
 import { IN_DATABASE, MANAGED, PNOTE, STATE_DIR } from '../shared/constants';
 import { moment } from '../shared/dates';
+import { frontMatterText } from '../objects/propertyValues';
+import { parseBody, markdownOf } from '../objects/Section';
 
 export interface ExportReport { folder: string; written: number; fromFiles: number; ms: number }
 // Round 2, decision 10 ("Export to files"): every note the database holds written as a Markdown file `<ID>.md` into a new
@@ -36,8 +38,13 @@ export async function exportToFiles(host: Host, schema: Schema): Promise<ExportR
     let written = 0, fromFiles = 0;
     for (const id of ids) {
       const own = normalizePath(`${MANAGED}/${id}.${PNOTE}`);
-      let text = await ad.exists(own) ? (fromFiles++, await ad.read(own)) : store.databaseText(id);
+      // round 4, phase 2: an open note's file with its sections' marks (a file changed outside the plugin as it is);
+      // the sections written as headings of their level
+      const fileText = await ad.exists(own) ? (fromFiles++, host.workingCopies?.markedText(own) ?? await ad.read(own)) : null;
+      let text = fileText ?? store.databaseText(id);
       if (text === null) continue;
+      // (round 5, phase 3: parseBody leaves out a task's log entries held in its open file; each entry is written as its own note)
+      const fm = frontMatterText(text); text = fm + markdownOf(parseBody(text.slice(fm.length)));
       text = text.replace(/\[\[([^\]|#^\n]+?)\.pnote(?=[\]|#^])/g, '[[$1');
       await app.vault.create(`${folder}/${id}.md`, text); written++;
     }

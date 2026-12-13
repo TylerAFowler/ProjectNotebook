@@ -11,25 +11,14 @@ import { Derived } from '../rules/Derived';
 import type { Rules } from '../rules/Rules';
 import { StoreView } from '../rules/StoreView';
 import type { ObjectName, Props, RelName } from '../schema/schema-types';
-import { PAGES, TYPE_LABEL, HANGING, KNOWLEDGE, PNOTE } from '../shared/constants';
-import { today } from '../shared/dates';
-import { capitalize, escapeRegExp } from '../shared/util';
+import { PAGES, TYPE_LABEL, HANGING, KNOWLEDGE, PNOTE, PNVIEW, UNLISTED } from '../shared/constants';
+import { capitalize } from '../shared/util';
 import { PERSON_BODY } from './Person';
 import { titleText } from './propertyValues';
+import { plainOf, templateBody } from './Section';
+import { frontMatterText } from './propertyValues';
+import type { LogValues } from '../forms/LogForm';
 import type { FrontMatter } from './propertyValues';
-
-// a list entry inserted under a ## heading, kept in date order (newest first) when entries carry dates
-function insertUnder(body: string, heading: string, entry: string[], dateStr: string) {
-  const ls = body.split('\n');
-  let s = ls.findIndex(l => new RegExp(`^##\\s+${escapeRegExp(heading)}\\s*$`).test(l));
-  if (s < 0) { while (ls.length && ls[ls.length - 1]!.trim() === '') ls.pop(); ls.push('', `## ${heading}`, ''); s = ls.length - 2; }
-  let e = ls.findIndex((l, i) => i > s && /^##?\s/.test(l)); if (e < 0) e = ls.length;
-  let at = -1, last = -1;
-  for (let i = s + 1; i < e; i++) { const m = ls[i]!.match(/^- (\d{4}-\d{2}-\d{2})\b/); if (!m) continue; last = i; if (at < 0 && dateStr && m[1]! <= dateStr) at = i; }
-  if (at < 0) { if (last >= 0) { at = last + 1; while (at < e && /^\s{2,}\S/.test(ls[at]!)) at++; } else { at = s + 1; if (ls[at] === '') at++; else ls.splice(at++, 0, ''); } }
-  ls.splice(at, 0, ...entry);
-  return ls.join('\n');
-}
 
 // the form fields that hold links, per relationship (linkFields)
 type Expectation = Rules['expectationsList'][number];
@@ -37,18 +26,23 @@ type Expectation = Rules['expectationsList'][number];
  // the HANGING rules are expectations
 type LinkKey = 'areas' | 'relatedAreas' | 'people' | 'homes' | 'related' | 'attendees';
 
-// what a new note's body holds below `# Title`: typed sections as headings, the drawn part as one pn-view block
+// what a new note's body holds (round 4, phase 1: there is no `# Title` line above it): typed sections as headings, the
+// drawn part as one pn-view block. Round 4, phase 2 (decision 9): the notebook's types (in the database) get sections,
+// not `##` lines; types outside the prototype keep their Markdown. Round 5, phase 1 (decision 2): the notebook's types
+// get no pn-view block (the plugin draws their parts at the top of the page); the note's own text first, then its sections
 export function bodyFor(name: string, about: string | undefined) {
   const intro = about ? about.trim() + '\n' : '';
   switch (name) {
-    case 'Project': return `## What it is\n${intro}\n\`\`\`pn-view\n\`\`\`\n`;
-    case 'Area': return `## What it covers\n${intro}\n\`\`\`pn-view\n\`\`\`\n`;
+    case 'Project': return templateBody('', [['What it is', intro]]);
+    case 'Area': return templateBody('', [['What it covers', intro]]);
     case 'Meeting': return '```pn-view\n```\n\n## Prep / questions to ask\n\n## Agenda\n\n## Notes\n\n## Decisions\n';
     case 'Person': return PERSON_BODY;
     case 'Note': return `\`\`\`pn-view\n\`\`\`\n\n${intro}`;
     case 'Runbook': return '```pn-view\n```\n\n' + ['What it produces / why', 'Inputs and prerequisites', 'Steps', 'Commands / queries', 'Output', 'How to check it worked', 'Gotchas', 'Run log'].map((h, i) => `## ${h}\n${i === 0 ? intro : ''}\n`).join('');
     case 'WriteUp': return `\`\`\`pn-view\n\`\`\`\n\n## Background / context\n\n${intro}\n## Gotchas\n\n## Change log\n`;
     case 'FilePath': case 'WebLink': return `\`\`\`pn-view\n\`\`\`\n\n## Notes\n${intro}`;
+    // round 4, phase 4 (decision 13): a log entry's text is its own text (no sections), under the drawn part
+    case 'LogEntry': return intro;
   }
   return intro;
 }
@@ -66,7 +60,8 @@ export const SharedModel = {
   label(id: string) { return this.isYou(id) ? 'You' : this.titleOf(id); },
   // ---------- property values (step 4c): typed readers. A value of the wrong type cannot be read: null, like not set ----------
   isOurs(id: string) { const n = this.store.nameOf(id); return !!n || !!this.pageKeyOf(id); },
-  pageKeyOf(id: string): string | null { const fm = this.store.frontMatter(id); if (!fm) return null; if (fm.type === 'page' && typeof fm.page === 'string' && fm.page) return fm.page; if (fm.type === 'archive') return 'archive'; return null; },
+  // round 3: a view is known by its `.pnview` file's path (PAGES); Archive by its singleton type, as in round 2
+  pageKeyOf(id: string): string | null { const f = this.store.file(id); if (f?.extension === PNVIEW) return PAGES.find(p => p.file === f.path)?.key ?? null; return this.store.frontMatter(id)?.type === 'archive' ? 'archive' : null; },
   // the plugin's own pages are views, not objects: their titles are fixed; Knowledge is one
   isViewPage(id: string | null | undefined) { return !!id && PAGES.some(p => this.page(p.key) === id); },
   page(key: string): string | null { const p = PAGES.find(x => x.key === key); const f = p && this.app.vault.getAbstractFileByPath(p.file); return f instanceof TFile ? f.basename : null; },
@@ -97,14 +92,43 @@ export const SharedModel = {
       if (!shown) this.choiceNotice(`${capitalize(TYPE_LABEL[this.nameOf(id)!] || 'note')} created: ${this.titleOf(id)}`, [['Open', () => this.openId(id)]], 8000);
     }, 150);
   },
-  // ---------- progress notes: a list item under ## Log, newest first ----------
-  async addEntry(id: string, dateStr: string, type: string, text: string) {
-    const added = today(), lines = text.trim().split('\n').map(s => s.trim()).filter(Boolean);
-    const entry = [`- ${dateStr} · ${type}: ${lines[0]}${dateStr !== added ? ` (added ${added})` : ''}`, ...lines.slice(1).map(s => '  ' + s)];
-    const transaction = new Transaction(this, `Progress note: ${this.titleOf(id)}`);
-    transaction.body(id, b => insertUnder(b, 'Log', entry, dateStr));
-    await this.runOrShow(transaction);
+  // ---------- progress notes (round 4, phase 4, decision 13): a log entry is an object of its own (LogEntry), the part
+  // of one task (LogEntryOf, Composition); "+ Add progress note" creates one like any other object (one transaction,
+  // one Undo step). Nothing is written into the task's text ----------
+  async addLogEntry(task: string, v: LogValues): Promise<string | null> {
+    const transaction = new Transaction(this, `Progress note: ${this.titleOf(task)}`);
+    const id = transaction.create('LogEntry', v.title, { date: v.date, kind: v.kind }, bodyFor('LogEntry', v.text));
+    transaction.attach('LogEntryOf', id, task);
+    const r = await this.runOrShow(transaction); if (!r?.ok) return null;
+    this.note('log-entry-added', { id, task, date: v.date, kind: v.kind });
+    // (round 5, phase 3: no notice when the task's page is open: its Log shows the new entry)
+    if (this.workingCopies.entryOf(task)) this.bump(); else this.afterCreate(id);
+    return id;
   },
+  async saveLogEntryEdit(id: string, v: LogValues, start: LogValues): Promise<boolean> {
+    const transaction = new Transaction(this, `Edit log entry: ${this.titleOf(id)}`);
+    if (v.title !== start.title) this.retitleIn(transaction, id, v.title);
+    if (v.date !== start.date) transaction.set(id, 'date', v.date);
+    if (v.kind !== start.kind) transaction.set(id, 'kind', v.kind);
+    if (transaction.isEmpty()) return true;
+    const r = await this.runOrShow(transaction); return !!r?.ok;
+  },
+  // a task's entries, newest first (date, then created, then ID)
+  logEntriesOf(task: string): string[] {
+    const key = (x: string) => `${this.text(x, 'date') || ''}|${this.text(x, 'created') || ''}|${x}`;
+    return this.store.sources('LogEntryOf', task).filter(x => this.exists(x)).sort((a, b) => key(b).localeCompare(key(a)));
+  },
+  // an entry's text as shown in its task's list: the last save of its open file while its text is modified there, else
+  // the database's; section markers left out (round 5, phase 1: no drawn block in the text; a typed pn-view block is
+  // the entry's text, #321)
+  logEntryText(id: string): string {
+    const s = this.store; let body: string | null = null;
+    if (s.textPending.has(id) || s.fileTruth.has(id)) { const t = this.transactions.readText(s.pathOf(id)); if (t !== null) body = t.slice(frontMatterText(t).length); }
+    if (body === null) body = plainOf(s.fromDatabase(id)?.body ?? '').text;
+    return body.trim();
+  },
+  // round 4, phase 4: a type shown only under its whole (UNLISTED: log entries) is left out of the Navigator, search and lists
+  listed(id: string | null | undefined): boolean { const n = this.nameOf(id); return !!n && !UNLISTED.includes(n); },
   // ---------- lists of objects ----------
   ofName(name: string, includeArchived = false): string[] { return this.store.memo('of', name + '|' + includeArchived, () => this.store.ofName(name).filter(id => includeArchived || !this.archived(id))).slice(); },
   // by title; a title that cannot be read (a property error) last

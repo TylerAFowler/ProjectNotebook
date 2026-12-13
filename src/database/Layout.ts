@@ -11,8 +11,24 @@ import { q, lit } from './sql';
 // object type in the database, one per relationship among them, `object` (every ID with its type, so a link can point
 // at "an area or a project"), `search` (FTS5, `searchSql`), `history` (Undo) and `meta`. The design's constraints are written as
 // SQLite constraints and triggers, so invalid data never enters the database.
+// Round 3, phase 2 (decision 3): `sections` (each object's body as its sections, objects/Section.ts) and `section_objects`
+// (which IDs each section's text links to). Layout version 2: a version-1 database is refused at open (prepareLayout).
+// Round 3, phase 3 (decisions 5, 6): an object row's `body` (the search cache) is kept by SQLite from the note's sections
+// and title (triggers, `bodySql`); the plugin never writes it and it is in no history step, so a commit, an action or an
+// Undo that changes one section writes that section's row only. Layout version 3.
+// Round 4, phase 2 (decisions 5, 6): a section is an object (`sections`: id, note, parent, level, ord, name, text; its
+// name is not in the note's text), and the note's own text (above its first section) is the object row's `text`
+// column. Layout version 5.
+// Round 4, phase 3 (decisions 11, 12): `section_objects` replaced by the link index `mentions` (the design's Mentions
+// relationship: a note's text mentioning another note, read-only): every link in a notebook note's text (its own text
+// and each section's), rebuilt from that text whenever a write changes it (database/LinkIndex.ts), never part of a history
+// step: it is read from the text, not stored as the truth. Layout version 6.
+// Round 4, phase 4 (decision 13): log entries are objects (the schema's LogEntry, its table and LogEntryOf's, made from the
+// schema like every other type's). Layout version 7: a layout-6 database (no LogEntry table) is refused; vaults are rebuilt.
 // =====================================================================================================
-export const LAYOUT_VERSION = 1;
+export const LAYOUT_VERSION = 7;
+export const SECTIONS = 'sections';
+export const MENTIONS = 'mentions';
 // the search table's layout (phase 6): a database with another one gets its search table made again (Database.prepareSearch)
 export const SEARCH_LAYOUT = 'fts5(title, aliases, type, body) contentless detail=full';
 
@@ -34,7 +50,7 @@ export interface LinkTable {
   attributes: Column[];  // link attributes
 }
 
-const RESERVED = new Set(['id', 'type', 'body', 'extra', 'from_id', 'from_type', 'to_id', 'to_type', 'link_note', 'created']);
+const RESERVED = new Set(['id', 'type', 'body', 'text', 'extra', 'from_id', 'from_type', 'to_id', 'to_type', 'link_note', 'created']);
 const globOfId = (prefix: string) => `${prefix}${'[0-9]'.repeat(8)}-${'[0-9]'.repeat(6)}-${'[a-z0-9]'.repeat(3)}`;
 const jsonList = (c: string) => `${c} IS NULL OR (json_valid(${c}) AND json_type(${c}) = 'array')`;
 
@@ -58,6 +74,9 @@ export class Layout {
   constructor(schema: Schema, inDatabase: readonly string[]) {
     this.schema = schema;
     const names = Object.keys(schema.objects) as ObjectName[];
+    // (SQLite's table names ignore case; a relationship Obsidian's index keeps, as the design's Mentions, gets no table)
+    const tables = [...names, ...Object.keys(schema.singletons), ...Object.entries(schema.relationships).filter(([, r]) => r.storage.form !== 'ObsidianIndex').map(([n]) => n)];
+    for (const n of tables) if ([SECTIONS, MENTIONS].includes(n.toLowerCase())) throw new Error(`${n} is a table the database keeps for itself`);
     const typeOf = new Map<string, string>();
     for (const n of names) {
       if (!inDatabase.includes(n)) { this.outside.objects.push(n); continue; }
@@ -88,6 +107,9 @@ export class Layout {
     const rank = { Composition: 0, Aggregation: 1, Association: 2 };
     this.links.sort((a, b) => rank[a.relationship.kind] - rank[b.relationship.kind]);
   }
+  // the order rows are written in: object rows (-1), the relationship tables in the layout's order, then a note's sections
+  // (written after the object they belong to, removed before it)
+  rankOf(table: string) { const i = this.links.findIndex(l => l.name === table); return i >= 0 ? i : table === SECTIONS ? this.links.length : -1; }
   object(name: string) { return this.objects.find(o => o.name === name) || null; }
   link(name: string) { return this.links.find(l => l.name === name) || null; }
   objectOfType(type: string) { return this.objects.find(o => o.type === type) || null; }
@@ -102,8 +124,43 @@ export class Layout {
     ];
     for (const o of this.objects) out.push(...this.objectSql(o));
     for (const l of this.links) out.push(...this.linkSql(l));
-    out.push(...this.compositionTriggers(), ...ruleTriggers(this));
+    out.push(...this.sectionSql(), ...this.compositionTriggers(), ...ruleTriggers(this));
     return out;
+  }
+  // a note's sections, in order (`ord`: the order in the note, from 0), for every object the database holds (link notes
+  // have none: their text below the properties is not stored). Round 4, phase 2: a section is an object of its own:
+  // its name and level are not in the text; `parent` is the section it sits under (one level up), NULL for the note
+  // itself (level 1). The nesting rule (level n under a section of level n - 1) is kept by the plugin's editor and
+  // forms; the reference is checked at the end of each transaction (deferred), so rows may be written in any order. No
+  // UNIQUE (note, ord): sections swapping places are updated one row at a time. Round 4, phase 3: `mentions`, the link
+  // index: one row per link in a note's text (`section` NULL: the note's own text) to an ID (`object`, whether or not the
+  // database holds it: no reference to `object`), and to one of its sections (`object_section`, NULL: the note itself);
+  // written only by LinkIndex, from the text
+  sectionSql(): string[] {
+    return [
+      `CREATE TABLE ${SECTIONS} (\n  id TEXT PRIMARY KEY,\n  note TEXT NOT NULL REFERENCES object (id),\n  parent TEXT REFERENCES ${SECTIONS} (id),\n  ord INTEGER NOT NULL,\n  level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 6),\n  name TEXT NOT NULL,\n  text TEXT NOT NULL\n) STRICT`,
+      `CREATE INDEX ${q(SECTIONS + '_note')} ON ${SECTIONS} (note, ord)`,
+      `CREATE TABLE ${MENTIONS} (\n  note TEXT NOT NULL REFERENCES object (id),\n  section TEXT REFERENCES ${SECTIONS} (id),\n  object TEXT NOT NULL,\n  object_section TEXT\n) STRICT`,
+      `CREATE INDEX ${q(MENTIONS + '_note')} ON ${MENTIONS} (note)`,
+      `CREATE INDEX ${q(MENTIONS + '_object')} ON ${MENTIONS} (object, object_section)`,
+      ...this.bodySql(),
+    ];
+  }
+  // round 3, phase 3: each object row's `body` (the search cache, never written by the plugin) kept by triggers. Round 4,
+  // phase 2: the note as Markdown: its own text (`text`), then each section as a heading of its level and its text (the
+  // names are found by search, as Export writes them)
+  bodySql(): string[] {
+    const body = (t: string) => `${t}.text || coalesce((SELECT group_concat(substr('######', 1, s.level) || ' ' || s.name || char(10) || s.text, '' ORDER BY s.ord) FROM ${SECTIONS} s WHERE s.note = ${t}.id), '')`;
+    const set = (ids: string) => this.objects.map(o => `UPDATE ${q(o.name)} SET body = ${body(q(o.name))} WHERE id IN (${ids});`).join(' ');
+    return [
+      `CREATE TRIGGER ${q(SECTIONS + '_body_insert')} AFTER INSERT ON ${SECTIONS} BEGIN ${set('new.note')} END`,
+      `CREATE TRIGGER ${q(SECTIONS + '_body_update')} AFTER UPDATE ON ${SECTIONS} BEGIN ${set('old.note, new.note')} END`,
+      `CREATE TRIGGER ${q(SECTIONS + '_body_delete')} AFTER DELETE ON ${SECTIONS} BEGIN ${set('old.note')} END`,
+      ...this.objects.flatMap(o => [
+        `CREATE TRIGGER ${q(o.name + '_body_text_insert')} AFTER INSERT ON ${q(o.name)} BEGIN UPDATE ${q(o.name)} SET body = ${body(q(o.name))} WHERE id = new.id; END`,
+        `CREATE TRIGGER ${q(o.name + '_body_text_update')} AFTER UPDATE OF text ON ${q(o.name)} BEGIN UPDATE ${q(o.name)} SET body = ${body(q(o.name))} WHERE id = new.id; END`,
+      ]),
+    ];
   }
   objectSql(o: ObjectTable): string[] {
     const t = q(o.name), type = lit(o.type);
@@ -112,6 +169,8 @@ export class Layout {
       `type TEXT NOT NULL DEFAULT ${type} CHECK (type = ${type})`,
       ...o.columns.map(c => c.name === 'title' && !o.singleton ? `title TEXT NOT NULL CHECK (trim(title) <> '')` : columnSql(c)), // C-has-title
       ...(o.singleton ? [] : ['created TEXT']),
+      // round 4, phase 2: the note's own text (above its first section); `body` is the search cache (bodySql)
+      `text TEXT NOT NULL DEFAULT ''`,
       `body TEXT NOT NULL DEFAULT ''`,
       // properties the schema does not define for this type, kept as they were (a JSON object)
       `extra TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(extra) AND json_type(extra) = 'object')`,
