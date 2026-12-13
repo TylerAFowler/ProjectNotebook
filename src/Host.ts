@@ -4,18 +4,17 @@ import type { App } from 'obsidian';
 import type { Settings } from './settings/Settings';
 import type { Rules } from './rules/Rules';
 import type { Store } from './relationships/Store';
-import type { Journal } from './concepts/transactions/Journal';
+import type { WorkingCopies } from './concepts/WorkingCopies';
 
 // What the core (store, transactions, rules) uses of the plugin. The plugin class implements it (step 3).
 export interface Host {
   app: App;
   store: Store;
-  journal: Journal;
+  workingCopies: WorkingCopies;        // phase 5: which notes have a file
   rules: Rules;
   settings: Settings;
   busy: number;
-  debug: { failAtStep: number; pauseAtStep: number; pauseMs: number };
-  ownWrites: Map<string, number>;
+  debug: { failAtStep: number; pauseAtStep: number; pauseMs: number; spinInDbMs: number; skipFlush: boolean; skipPatch: boolean };
   trash: Map<string, string>;          // .trash: ID -> path of its newest copy
   note(ev: string, extra?: unknown): void;
   bump(): void;
@@ -27,4 +26,5 @@ export interface Host {
   titleOf(id: string): string;
   titleGroups(): Map<string, string[]>;
   pageKeyOf(id: string): string | null;
+  redrawSectionLinks(): void;         // round 4, phase 3: links to sections drawn again (a section renamed, removed or back)
 }

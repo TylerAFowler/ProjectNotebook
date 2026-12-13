@@ -62,7 +62,10 @@ export class Rules {
   // ---------- inside a transaction ----------
   // relationship hooks that add steps to the same transaction (NextAction: cleared when its task is finished, moved
   // out or deleted; "no prompt and no change to the order")
-  async beforeCommit(transaction: Transaction) {
+  beforeCommit(transaction: Transaction): Promise<void> { this.relationshipHooks(transaction); return Promise.resolve(); }
+  // the same hooks, synchronous (round 3, phase 4, decision 7: a commit of an open note's pieces runs them too, so
+  // every note the commit affects is written in its one SQLite transaction)
+  relationshipHooks(transaction: Transaction) {
     const v = transaction.view();
     for (const e of transaction.store.allEdges('NextAction')) {
       if (!v.exists(e.from) || !e.to || v.target('NextAction', e.from) !== e.to) continue;
@@ -116,15 +119,15 @@ export class Rules {
         if (this.muted(r.id)) continue;
         const ids: string[] = [];
         // a note with a property error is listed under Property errors instead: logic never acts on a value it cannot read
-        for (const [id] of this.plugin.store.files) if (!v.hasError(id) && r.applies(v, id) && r.fails(v, id) && !this.isException(r.id, id) && !Derived.archived(v, id)) ids.push(id);
+        for (const id of this.plugin.store.ids()) if (!v.hasError(id) && r.applies(v, id) && r.fails(v, id) && !this.isException(r.id, id) && !Derived.archived(v, id)) ids.push(id);
         out.push({ rule: r.id, label: r.label, ids });
       }
       return out;
     });
   }
-  warningsCount() { return this.warnings().reduce((a, s) => a + s.ids.length, 0) + this.propertyErrors().length; }
+  warningsCount() { return this.warnings().reduce((a, s) => a + s.ids.length, 0) + this.propertyErrors().length + this.plugin.workingCopies.blocked().filter(e => !this.plugin.store.hasError(e.id)).length; } // a blocked working copy with a property error is counted once
   // ---------- Errors: Constraints found broken in the vault, shown live, never dismissed (step 4c: property errors) ----------
   propertyErrors(): string[] {
-    return this.plugin.store.memo('propertyErrors', '', () => { const out: string[] = []; for (const [id] of this.plugin.store.files) if (this.plugin.store.hasError(id)) out.push(id); return out; });
+    return this.plugin.store.memo('propertyErrors', '', () => { const out: string[] = []; for (const id of this.plugin.store.ids()) if (this.plugin.store.hasError(id)) out.push(id); return out; });
   }
 }

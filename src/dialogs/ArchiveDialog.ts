@@ -41,7 +41,8 @@ export class ArchiveDialog {
       const seen = new Set([root]);
       const walk = (x: string, depth: number) => {
         for (const y of plugin.byTitle(plugin.partsOf(x))) {
-          if (seen.has(y) || (plugin.archived(y) && !go.has(y))) continue; seen.add(y);
+          // round 4, phase 4: log entries go with their task and are not listed (UNLISTED)
+          if (seen.has(y) || !plugin.listed(y) || (plugin.archived(y) && !go.has(y))) continue; seen.add(y);
           if (go.has(y) && !this.extra.has(y)) { this.rowFor(box, y, depth, { ticked: true, fixed: true, note: 'goes with it' }, () => { }); walk(y, depth + 1); continue; }
           const can = plugin.canOwnMark(y), others = plugin.parentsOf(y).filter(p => !go.has(p) && !plugin.archived(p));
           if (can) optional.push(y);

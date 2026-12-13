@@ -19,7 +19,7 @@ export class ArchivedReadOnly extends Constraint {
       const n = store.nameOf(c.id); if (!n || !Derived.archived(base, c.id)) continue;
       const free = new Set<string>();
       for (const r of store.schema.pointersOf.get(n) || []) { free.add(r.storage.property!); for (const la of r.link_attributes) free.add(la.name); }
-      const before = store.frontMatter(c.id) || {}, after = transaction.post(c.id) || {};
+      const before = store.writeBase(c.id) || {}, after = transaction.post(c.id) || {};
       const content = [...new Set([...Object.keys(before), ...Object.keys(after)])].some(k => !free.has(k) && JSON.stringify(before[k]) !== JSON.stringify(after[k]));
       if (content || c.bodyOps.length) out.push({ id: c.id, message: `${v.title(c.id)} is archived. Restore it to change it.` });
     }

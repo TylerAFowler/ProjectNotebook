@@ -11,11 +11,12 @@ import { shownValue, propErrorText, conversionFor, frontMatterText } from './pro
 export const PropertiesModel = {
   // ---------- property values (step 4c): typed readers. A value of the wrong type cannot be read: null, like not set ----------
   // text-like properties (text, date, datetime, link): a string fits, anything else is not set or cannot be read
-  text(id: string | null | undefined, k: string): string | null { const v = this.store.frontMatter(id)?.[k]; return typeof v === 'string' && v !== '' ? v : null; },
-  number(id: string | null | undefined, k: string): number | null { const v = this.store.frontMatter(id)?.[k]; return typeof v === 'number' && Number.isFinite(v) ? v : null; },
+  // a property in error in the note's file (phase 4: the database keeps its last good value) cannot be read either
+  text(id: string | null | undefined, k: string): string | null { if (this.store.isBad(id, k)) return null; const v = this.store.frontMatter(id)?.[k]; return typeof v === 'string' && v !== '' ? v : null; },
+  number(id: string | null | undefined, k: string): number | null { if (this.store.isBad(id, k)) return null; const v = this.store.frontMatter(id)?.[k]; return typeof v === 'number' && Number.isFinite(v) ? v : null; },
   bad(id: string | null | undefined, k: string) { return this.store.isBad(id, k); },
   // a value as typed, for showing next to its error
-  shown(id: string | null | undefined, k: string) { return shownValue(this.store.frontMatter(id)?.[k]); },
+  shown(id: string | null | undefined, k: string) { return shownValue(this.store.fileFrontMatter(id)?.[k]); },
   hasError(id: string | null | undefined) { return this.store.hasError(id); },
   // ---------- property errors (step 4c): what is wrong, and the fixes (Open at line, Copy for help, conversions) ----------
   // one entry per error: the text after "Property error:", the property (none for broken YAML), its conversion
@@ -33,10 +34,9 @@ export const PropertiesModel = {
   },
   // the note in Editing view with the cursor on the line (public: the view's mode in its state, the editor's cursor)
   async openAtLine(id: string, prop: string | null = null) {
-    const f = this.fileOf(id); if (!f) return;
-    const line = await this.propLine(id, prop), leaf = this.app.workspace.getLeaf(false);
-    await leaf.openFile(f, { state: { mode: 'source' }, active: true });
-    const v = leaf.view; if (!(v instanceof MarkdownView)) return;
+    if (!this.fileOf(id) && !this.workingCopies.inDatabase(id)) return;
+    const line = await this.propLine(id, prop), leaf = await this.workingCopies.open(id, false, { state: { mode: 'source' }, active: true });
+    const v = leaf?.view; if (!(v instanceof MarkdownView)) return;
     const pos = { line: Math.max(0, line - 1), ch: 0 }; v.editor.setCursor(pos); v.editor.scrollIntoView({ from: pos, to: pos }, true); v.editor.focus();
     this.note('open-at-line', { id, prop, line });
   },

@@ -17,7 +17,7 @@ export class PropertyHoldsType extends Constraint {
       if (c.kind === 'create') { for (const [k, t] of store.propTypesFor(c.frontMatter, store.schema.nameOfType(c.frontMatter.type))) if (!typeFits(t, c.frontMatter[k])) out.push({ id: c.id, message: `${v.title(c.id)}: ${said(k, c.frontMatter[k], t)}` }); continue; }
       if (store.broken.has(c.id)) { const b = store.broken.get(c.id)!; out.push({ id: c.id, message: `${v.title(c.id)} has a property error: its properties can't be read${b.line ? ` (line ${b.line})` : ''}, so it can't be changed. Fix it first (Warnings, Property errors).` }); continue; }
       if (c.kind !== 'modify') continue;
-      const pre = store.frontMatter(c.id) || {}, post = transaction.post(c.id) || {};
+      const pre = store.writeBase(c.id) || {}, post = transaction.post(c.id) || {};
       for (const [k, t] of store.propTypes(c.id)) {
         if (JSON.stringify(pre[k]) === JSON.stringify(post[k])) continue;
         if (!typeFits(t, pre[k]) && !transaction.options.convert) out.push({ id: c.id, message: `${v.title(c.id)} has a property error: \`${k}\` was read as ${readAs(pre[k])} (${shownValue(pre[k])}), so it is not changed. Fix it first (Warnings, Property errors).` });

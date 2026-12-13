@@ -49,7 +49,7 @@ export const IContainerModel = {
   // the IContainer delete dialog: Move its contents to… · Archive · Delete everything · Back
   async deleteContainer(id: string) {
     const name = this.titleOf(id), set = this.deleteSet(id), gone = [...set].filter(x => x !== id), keep = this.partsOf(id).filter(x => !set.has(x));
-    const count = (ids: string[]) => { const by: Record<string, number> = {}; for (const x of ids) { const n = TYPE_LABEL[this.nameOf(x)!] || 'note'; by[n] = (by[n] || 0) + 1; } return Object.entries(by).map(([n, k]) => plural(k, n)).join(', '); };
+    const count = (ids: string[]) => { const by: Record<string, number> = {}; for (const x of ids) { const n = TYPE_LABEL[this.nameOf(x)!] || 'note'; by[n] = (by[n] || 0) + 1; } return Object.entries(by).map(([n, k]) => plural(k, n, n.endsWith('y') ? n.slice(0, -1) + 'ies' : undefined)).join(', '); };
     const what = [gone.length && `It holds ${count(gone)} only here.`, keep.length && `${count(keep)} also in other places keep those.`].filter(Boolean).join(' ') || 'It is empty.';
     const a = await ask(this, `Delete ${name}?`, what, [['move', 'Move its contents to…'], ['archive', 'Archive', { cta: true }], ['delete', 'Delete everything', { warning: true }], ['back', 'Back', { cancel: true }]]);
     if (!a || a === 'back') return;
