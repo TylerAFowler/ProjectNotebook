@@ -43,12 +43,13 @@ export class Transaction {
     if (!this.store.file(id) && !this.store.held.has(id)) throw new Error(`No note with the ID ${id}`);
     c = { id, path: this.store.pathOf(id), kind: 'modify', link: this.store.isLinkNote(id), frontMatterOperations: [], bodyOps: [] }; this.changes.set(id, c); return c;
   }
-  // a note made by this transaction. `name` is a schema object name; frontMatter holds its attributes; body the text below `# Title`
+  // a note made by this transaction. `name` is a schema object name; frontMatter holds its attributes; body its text
+  // (round 4, phase 1: no `# Title` line, the title is only the property)
   create<N extends ObjectName>(name: N, title: string, props: Partial<PropsOf[N]> = {}, body = '') {
     const o = this.store.schema.objects[name], id = this.newId(name);
     const fm: FrontMatter = { type: o.type, title, aliases: [title], created: nowStamp(), ...props };
     for (const k of Object.keys(fm)) if (fm[k] === undefined || fm[k] === null || fm[k] === '' || (Array.isArray(fm[k]) && !fm[k].length && k !== 'aliases')) delete fm[k];
-    this.changes.set(id, { id, path: this.store.pathOf(id), kind: 'create', link: false, name, frontMatter: fm, body: `# ${title}\n\n${body}`, frontMatterOperations: [], bodyOps: [] });
+    this.changes.set(id, { id, path: this.store.pathOf(id), kind: 'create', link: false, name, frontMatter: fm, body, frontMatterOperations: [], bodyOps: [] });
     return id;
   }
   // a note at a fixed path (the fixed pages): its basename is its ID

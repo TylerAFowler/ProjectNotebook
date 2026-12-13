@@ -10,6 +10,8 @@ import type { FrontMatter } from '../objects/propertyValues';
 import type { Database, Row } from './Database';
 import type { Layout, ObjectTable, LinkTable, Column } from './Layout';
 import type { NoteRows, TableRow } from './NoteRows';
+import type { LinkIndex } from './LinkIndex';
+import { parseBody } from '../objects/Section';
 
 // =====================================================================================================
 // Building the database (round 3, decision 1; was round 1's one-time import of the vault's Markdown notes): a start with
@@ -44,8 +46,8 @@ export function stored(type: string, v: unknown): Row[string] {
 const bump = (m: Record<string, number>, k: string) => { m[k] = (m[k] || 0) + 1; };
 
 export class DatabaseBuild {
-  app: App; store: Store; layout: Layout; database: Database; rows: NoteRows;
-  constructor(app: App, store: Store, layout: Layout, database: Database, rows: NoteRows) { this.app = app; this.store = store; this.layout = layout; this.database = database; this.rows = rows; }
+  app: App; store: Store; layout: Layout; database: Database; rows: NoteRows; links: LinkIndex;
+  constructor(app: App, store: Store, layout: Layout, database: Database, rows: NoteRows, links: LinkIndex) { this.app = app; this.store = store; this.layout = layout; this.database = database; this.rows = rows; this.links = links; }
   async run(): Promise<BuildReport> {
     const t0 = performance.now(), store = this.store;
     const report: BuildReport = { at: new Date().toISOString(), ms: 0, objects: {}, links: {}, skipped: { types: {}, linkNotes: {}, notOurs: 0 } };
@@ -85,12 +87,17 @@ export class DatabaseBuild {
         // already written by a transaction that ran before the build: the database has it
         if (this.database.exists(o.id)) { r.built++; built.add(o.id); continue; }
         const row = o.file ? this.objectRow(o.table, o.id, texts.get(o.id) ?? '') : { id: o.id, title: o.id };
-        const sections: TableRow[] = typeof row === 'string' || typeof row.body !== 'string' ? [] : this.rows.sectionRows(o.id, o.table, typeof row.title === 'string' ? row.title : null, row.body, [], null);
+        // round 4, phase 2: the note's own text in the row, its sections from the marker lines of the file the build reads
+        // (the conversion's output); a .pnote with no marker lines is all the note's own text
+        const body = typeof row === 'string' || typeof row.body !== 'string' ? null : parseBody(row.body);
+        const sections: TableRow[] = body ? this.rows.sectionRows(o.id, body) : [];
         // round 3, phase 3: the row's `body` is SQLite's (kept from the sections by triggers), not written here
-        if (typeof row !== 'string') delete row.body;
+        if (typeof row !== 'string') { delete row.body; row.text = body?.text ?? ''; }
         const err = typeof row === 'string' ? row : this.database.attempt(() => { this.database.insertObject(o.table, row); for (const s of sections) this.database.put(s.table, s.key, s.row); });
         if (err) r.failed.push({ id: o.id, reason: err }); else { r.built++; built.add(o.id); }
       }
+      // round 4, phase 3 (decision 11): the link index, read from the texts just written
+      this.links.rebuild(built);
       for (const l of this.layout.links) {
         const r = report.links[l.name]!;
         // link notes: the edge the store read from each; pointers: the edges of the notes that hold them

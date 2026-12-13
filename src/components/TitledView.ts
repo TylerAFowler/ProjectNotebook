@@ -18,6 +18,8 @@ import { titleText } from '../objects/propertyValues';
 import type ProjectNotebook from '../ProjectNotebook';
 import { VIEW, PNOTE } from '../shared/constants';
 import { outline } from '../editor/LinkPicker';
+import { sectionOfSubpath } from '../objects/Section';
+import type { Mark } from '../objects/Section';
 
 // a view that may show a file (FileView and its kind; other views have none)
 export type MaybeFileView = View & { file?: TFile | null };
@@ -63,13 +65,35 @@ export class TitledView extends MarkdownView {
     const wc = this.plugin.workingCopies; wc?.hold(file.path);
     try { await super.onUnloadFile(file); } finally { wc?.release(file.path); wc?.reconcile(); }
   }
+  // round 4, phase 2: a save of the editor is what the file will say; the plugin keeps where the sections start in it
+  // (the markers are not in the text), so the save can be read back with its sections
+  // (typing the shortcut has not looked at yet, decision 7, is looked at first, so a heading line just left is saved as a
+  // section: an action started right after the typing saves the editor before the shortcut's timer runs)
+  getViewData(): string {
+    const f = this.file, cm = f?.extension === PNOTE && this.plugin.workingCopies ? this.plugin.editorOfView(this) : null;
+    if (cm) this.plugin.sectionMarkers.convertPending(cm);
+    const t = super.getViewData();
+    if (f?.extension === PNOTE && this.plugin.workingCopies) this.plugin.workingCopies.rememberEditor(f.path, t, cm);
+    return t;
+  }
   // the working copy's state: a bar while it is blocked (the database stays as it was; the app reads the note from the file)
+  // (round 4, phase 2, decision 10: a red bar while the file no longer matches what the plugin last saved)
   updateWorkingCopyBar() {
     const f = this.file, e = f ? this.plugin.workingCopies?.entries.get(f.path) : null;
-    if (!f || !e || e.state !== 'blocked') { this.wcBar?.remove(); this.wcBar = null; return; }
+    if (!f || !e || e.state === 'clean') { this.wcBar?.remove(); this.wcBar = null; return; }
     if (!this.wcBar) { this.wcBar = createDiv({ cls: 'pn-wc-bar' }); this.containerEl.insertBefore(this.wcBar, this.contentEl); }
     const bar = this.wcBar, inDb = this.plugin.workingCopies.inDatabase(f.basename);
     bar.empty();
+    if (e.state === 'outside') {
+      const d = bar.createDiv({ cls: 'pn-properr pn-wc-outside' });
+      d.createEl('strong', { text: 'Changed outside Project Notebook: ' });
+      d.appendText('this file no longer matches what the plugin last saved, so its sections can\'t be shown and nothing in it is saved to the notebook.');
+      d.createDiv({ cls: 'pn-sub', text: 'Discard changes writes the note again from the notebook. Keep as the note\'s text saves this whole text as the note\'s own text; its sections are dropped from the note.' });
+      const row = d.createDiv({ cls: 'pn-btnrow' });
+      row.createEl('button', { text: 'Discard changes', cls: 'pn-tbtn pn-wc-discard' }).onclick = () => { void this.plugin.workingCopies.discard(f.path); };
+      row.createEl('button', { text: 'Keep as the note\'s text', cls: 'pn-tbtn pn-wc-keep' }).onclick = () => { void this.plugin.workingCopies.keepAsText(f.path); };
+      return;
+    }
     const d = bar.createDiv({ cls: 'pn-properr' });
     d.createEl('strong', { text: inDb ? 'Can\'t be saved to the notebook: ' : 'Not in the notebook yet: ' });
     d.appendText(e.problems.map(p => p.message.replace(/\.$/, '')).join('; ') + '.');
@@ -83,15 +107,24 @@ export class TitledView extends MarkdownView {
   // (round 3, decision 1: whatever type its properties name, unless it is Archive or a note of a type outside the prototype)
   plain() { const f = this.file; return !!f && f.extension === 'md' && !this.plugin.isOurs(f.basename) && !this.plugin.store.outsideName(f.basename); }
   // a heading or block link into a notebook note: Obsidian looks the subpath up in its metadata cache (nothing for a
-  // .pnote), so the line is found in the note's text here and handed on as the line to scroll to and highlight
+  // .pnote), so the line is found in the note's text here and handed on as the line to scroll to and highlight.
+  // Round 4, phase 3 (decision 12): a section link (`#^<section ID>`) goes to the line its marker is drawn above, found by
+  // the section's ID in the marks of this view's editor (else the marks the plugin keeps for the file's text)
   setEphemeralState(state: unknown) {
     const s = state as Record<string, unknown> | null, sub = typeof s?.subpath === 'string' ? s.subpath : null, f = this.file;
     if (s && sub && f?.extension === PNOTE && s.line === undefined) {
-      const at = subpathLines(this.data, sub);
+      const sid = sectionOfSubpath(f.basename, sub);
+      const at = sid ? this.sectionAt(f.path, sid) : subpathLines(this.data, sub);
       this.plugin.note('subpath', { path: f.path, sub, line: at?.start ?? null });
       if (at) { const { subpath: _drop, ...rest } = s; void _drop; super.setEphemeralState({ ...rest, line: at.start, startLoc: at.startLoc, endLoc: at.endLoc }); return; }
     }
     super.setEphemeralState(state);
+  }
+  // the lines of a section of this note: its first line (where its marker is drawn) to its last
+  sectionAt(path: string, sid: string) {
+    const cm = this.plugin.editorOfView(this), st = cm ? this.plugin.sectionMarkers.state(cm) : null;
+    const text = st?.ready ? cm!.state.doc.toString() : this.data, marks = st?.ready ? st.marks : this.plugin.workingCopies.marksFor(path, this.data);
+    return marks ? sectionLines(text, marks, sid) : null;
   }
   // Every way a note reaches this view comes here before the view reads its file: our own opens, Back / Forward, restored
   // tabs (also deferred ones when first shown), and Obsidian's own opening of a link to a closed note (it makes an empty
@@ -103,6 +136,10 @@ export class TitledView extends MarkdownView {
     try { await super.setState(ready && ready !== file ? { ...s, file: ready } : state, result); }
     finally { if (ready) { wc.release(ready); wc.reconcile(); } }
     if (s?.pnRefresh && result) result.history = false;
+    // round 4, phase 2: Reading view draws the sections' headers from the marks; Obsidian re-renders only the blocks whose
+    // text changed, so a section made or renamed since (its block's text the same) is drawn only by a full render
+    const f = this.file;
+    if (f?.extension === PNOTE && this.getMode() === 'preview') { this.plugin.readingMarks?.delete(f.path); this.previewMode.rerender(true); }
   }
 }
 
@@ -121,4 +158,14 @@ export function subpathLines(text: string, sub: string) {
   }
   const h = o.headings[from]!, next = o.headings.find((x, k) => k > from && x.level <= h.level), end = next ? next.line - 1 : o.lines.length - 1;
   return { start: h.line, startLoc: loc(h.line), endLoc: loc(end, o.lines[end]!.length) };
+}
+
+// round 4, phase 3 (decision 12): where a section is in a note's text (its marks): from the line its marker is drawn above
+// to the line before the next section at its level or above (or the end); null when the note has no such section
+export function sectionLines(text: string, marks: readonly Mark[], sid: string) {
+  const k = marks.findIndex(m => m.id === sid); if (k < 0) return null;
+  const m = marks[k]!, next = marks.slice(k + 1).find(x => x.level <= m.level), endPos = Math.max(m.pos, (next ? next.pos : text.length) - 1);
+  const loc = (pos: number) => { const before = text.slice(0, pos), line = (before.match(/\n/g) ?? []).length; return { line, col: pos - (before.lastIndexOf('\n') + 1), offset: pos }; };
+  const start = loc(m.pos), end = loc(Math.min(endPos, text.length));
+  return { start: start.line, startLoc: start, endLoc: end };
 }

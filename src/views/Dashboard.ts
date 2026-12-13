@@ -27,7 +27,9 @@ export function Dashboard(block: Block) {
   block.part(null, () => { const es = plugin.propErrors(id); return es.length ? es : null; }, (es, el) => drawPropErrors(plugin, id, es, el), { className: 'pn-errbar', always: true });
   // the line under the title: where it is, the facts, the actions (every type)
   block.part(null, () => factsSpecification(plugin, id), (s, el) => drawFacts(plugin, id, s, el), { className: 'pn-facts' });
-  if (name === 'Task') { block.list('Subtasks', { list: 'subtasks' }); return; }
+  if (name === 'Task') { block.list('Subtasks', { list: 'subtasks' }); logPart(block, id); return; }
+  // round 4, phase 4: a log entry's page is its facts line (its task, date, type) above its text
+  if (name === 'LogEntry') return;
   if (name === 'Project') {
     block.part(null, () => projectTop(plugin, id), (s, el) => drawProjectTop(plugin, id, s, el), { className: 'pn-nextbox' });
     block.list('Tasks', { list: 'home' });
@@ -71,6 +73,27 @@ export function Dashboard(block: Block) {
   }
   // knowledge items: the facts line is all
 }
+// round 4, phase 4 (decision 13, #238): a task's log entries, drawn by the plugin (nothing in the task's text): newest
+// first, each with its date, type, title and the first lines of its text (option A: shown, not edited here); a click
+// opens the entry in its own note
+const LOG_LINES = 3;
+function logPart(block: Block, task: string) {
+  const plugin = block.plugin;
+  block.part('Log', () => ({ arch: plugin.archived(task), rows: plugin.logEntriesOf(task).map(e => { const t = plugin.logEntryText(e).split('\n'), lines = t.slice(0, LOG_LINES); return { id: e, date: plugin.text(e, 'date') || '', kind: plugin.text(e, 'kind') || '', title: plugin.titleOf(e), lines, more: t.length > LOG_LINES }; }) }), (s, el, part) => {
+    if (!s.rows.length) el.createDiv({ cls: 'pn-empty', text: 'No progress notes yet.' });
+    const list = el.createDiv({ cls: 'pn-log' });
+    for (const r of s.rows) {
+      const row = list.createDiv({ cls: 'pn-log-entry', attr: { 'data-id': r.id } }); part.shown.add(r.id);
+      const head = row.createDiv({ cls: 'pn-log-head' });
+      head.createSpan({ cls: 'pn-log-date', text: r.date ? shortDate(r.date) + ' ' + r.date.slice(0, 4) : '—' });
+      head.createSpan({ cls: 'pn-tag pn-log-kind', text: r.kind || '—' });
+      linkTo(plugin, head, r.id, r.title, 'pn-log-title');
+      if (r.lines.some(l => l.trim())) { const tx = row.createDiv({ cls: 'pn-log-text' }); tx.setText(r.lines.join('\n') + (r.more ? '\n…' : '')); }
+      row.onclick = e => { if ((e.target as HTMLElement).closest('a')) return; void plugin.openId(r.id, e.ctrlKey || e.metaKey); };
+    }
+    if (!s.arch) addButton(el, '+ Add progress note', () => new LogForm(plugin, task).open(), 'pn-add pn-log-add');
+  }, { className: 'pn-logpart' });
+}
 // a part for a type outside the SQLite prototype (PLAN, SQLite prototype, decision 3)
 export const inPrototype = (name: string) => IN_DATABASE.includes(name);
 export function notInPrototype(block: Block, heading: string | null) { block.part(heading, () => ({ out: true }), (s, el) => { el.createDiv({ cls: 'pn-empty pn-not-in-prototype', text: `${heading ?? 'This page'}: ${NOT_IN_PROTOTYPE}` }); }); }
@@ -112,7 +135,7 @@ interface Facts {
   objectName: ObjectName | null; archived: boolean; ownMark: boolean; holders?: string[]; homes?: string[]; derived?: boolean; ancestors?: string[]; gone?: [string, string];
   owners?: string[]; notify?: string[]; related?: string[]; meeting?: string | null; count?: string; positions?: string; splitOrBlock?: string | null; status?: string;
   due?: DrawnValue; wait?: [string, string] | null; relatedTo?: [string | null, string][]; areas?: string[]; relAreas?: string[]; scope?: DrawnValue; started?: DrawnValue;
-  startedSet?: boolean; date?: DrawnValue; time?: DrawnValue; locked?: boolean; you?: boolean; bits?: DrawnValue[]; knowledgeFor?: string[]; url?: DrawnValue; path?: DrawnValue; lastReviewed?: DrawnValue;
+  startedSet?: boolean; date?: DrawnValue; time?: DrawnValue; locked?: boolean; you?: boolean; task?: string | null; kind?: DrawnValue; bits?: DrawnValue[]; knowledgeFor?: string[]; url?: DrawnValue; path?: DrawnValue; lastReviewed?: DrawnValue;
 }
 function factsSpecification(plugin: ProjectNotebook, id: string) {
   const n = plugin.nameOf(id), s: Facts = { objectName: n, archived: plugin.archived(id), ownMark: plugin.ownMark(id) };
@@ -128,6 +151,7 @@ function factsSpecification(plugin: ProjectNotebook, id: string) {
     s.due = readValue(plugin, id, 'due', formatDate); s.wait = plugin.waitLabel(id); s.relatedTo = plugin.store.outEdges('RelatedTo', id).filter(e => !plugin.exists(e.to)).map(e => [e.to, e.text]);
   } else if (n === 'Project') { s.areas = plugin.areasOf(id); s.relAreas = plugin.relatedAreasOf(id); s.scope = plugin.bad(id, 'scope') ? [plugin.shown(id, 'scope'), true] : plugin.text(id, 'scope') || 'work'; s.startedSet = !!plugin.text(id, 'started') || plugin.bad(id, 'started'); s.started = s.startedSet ? readValue(plugin, id, 'started', formatDate) : plugin.bad(id, 'created') ? '' : formatDate((plugin.text(id, 'created') || '').slice(0, 10)); }
   else if (n === 'Meeting') { s.date = readValue(plugin, id, 'date', formatDate); s.time = readValue(plugin, id, 'time'); s.homes = plugin.ownParentsOf(id); s.related = plugin.store.targets('RelatedTo', id); s.locked = plugin.isMeetingLocked(id) && !plugin.bad(id, 'date'); }
+  else if (n === 'LogEntry') { s.task = plugin.store.target('LogEntryOf', id); s.date = readValue(plugin, id, 'date', formatDate); s.kind = readValue(plugin, id, 'kind'); }
   else if (n === 'Person') { s.you = plugin.isYou(id); s.bits = ['role', 'org', 'email', 'phone'].map(k => readValue(plugin, id, k)).filter(v => v !== ''); }
   else if ((KNOWLEDGE as readonly unknown[]).includes(n)) { s.homes = plugin.ownParentsOf(id); s.knowledgeFor = plugin.store.targets('KnowledgeFor', id); s.url = readValue(plugin, id, 'url'); s.path = readValue(plugin, id, 'path'); s.lastReviewed = readValue(plugin, id, 'last_reviewed', formatDate); }
   return s;
@@ -153,6 +177,7 @@ function drawFacts(plugin: ProjectNotebook, id: string, s: Facts, box: HTMLEleme
   }
   if (n === 'Project') { bit('Areas:', sp => linksTo(plugin, sp, s.areas!, 'none')); if (s.relAreas!.length) bit('Related areas:', sp => linksTo(plugin, sp, s.relAreas!)); bit('Scope:', sp => drawValue(sp, s.scope!)); bit('Started:', sp => { drawValue(sp, s.started!); if (!s.startedSet) sp.appendText(' (created)'); }); }
   if (n === 'Meeting') { bit(null, sp => { drawValue(sp, s.date!); if (s.time) { sp.appendText(' '); drawValue(sp, s.time); } }); bit('In:', sp => linksTo(plugin, sp, s.homes!, 'no project or area')); if (s.related!.length) bit('Related to:', sp => linksTo(plugin, sp, s.related!)); bit(null, sp => sp.appendText(s.locked ? 'planned (record opens on the day)' : 'held')); }
+  if (n === 'LogEntry') { line.appendText(' of '); if (s.task) linkTo(plugin, line, s.task); else line.createSpan({ cls: 'pn-sub', text: 'no task' }); bit('Date:', sp => drawValue(sp, s.date!)); bit('Type:', sp => drawValue(sp, s.kind!)); }
   if (n === 'Person') { if (s.you) bit(null, sp => sp.createSpan({ cls: 'pn-tag', text: 'You' })); if (s.bits!.length) bit(null, sp => s.bits!.forEach((b, i) => { if (i) sp.appendText(' · '); drawValue(sp, b); })); }
   if ((KNOWLEDGE as readonly unknown[]).includes(n)) {
     bit('In:', sp => linksTo(plugin, sp, s.homes!, 'no project or area'));

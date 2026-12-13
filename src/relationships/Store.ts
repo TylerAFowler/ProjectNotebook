@@ -41,7 +41,7 @@ import type { Schema } from '../schema/Schema';
 import type { Edge, Resolved } from './types';
 import type { Database, Row } from '../database/Database';
 import type { Layout, ObjectTable, LinkTable, Column } from '../database/Layout';
-import { generateBody, sectionOfRow } from '../objects/Section';
+import { bodyOf } from '../objects/Section';
 
 // a note named by an ID whose properties cannot be read (broken YAML, or no property block): known by its ID, read
 // from and written to by nothing (step 4c). `line` is the line in the file (the opening --- is line 1)
@@ -312,15 +312,16 @@ export class Store {
   }
   // an object or link note as the database holds it: its properties (the shape of a note's), the links it holds, and
   // its body (link notes have none); null when the database does not hold it. Round 3, phase 2: the body is generated
-  // from the note's sections (the title section's `# Title` line from the title property); the row's `body` column is
-  // only the search cache
+  // from the note's sections (round 4: no `# Title` line); the row's `body` column is only the search cache. Round 4,
+  // phase 2: the note's own text (the row's `text`) and its sections, each with its marker line (objects/Section.ts):
+  // the plugin's text of the note, never a file's
   fromDatabase(id: string): { fm: FrontMatter; edges: Edge[]; body: string } | null {
     const db = this.database, layout = this.layout; if (!db || !layout) return null;
     const type = db.typeOf(id), t = type ? layout.objectOfType(type) : null, row = t ? db.row(t.name, { id }) : null;
     if (t && row) {
       const ps: { l: LinkTable; row: Row }[] = [];
       for (const l of layout.links) if (!l.linkNote) for (const r of db.rowsWhere(l.name, 'from_id', id)) ps.push({ l, row: r });
-      return { fm: this.objectProps(t, row, ps), edges: ps.map(p => this.edgeOfRow(p.l, p.row)), body: generateBody(db.sectionsOf(id).map(sectionOfRow), typeof row.title === 'string' ? row.title : null) };
+      return { fm: this.objectProps(t, row, ps), edges: ps.map(p => this.edgeOfRow(p.l, p.row)), body: bodyOf({ text: typeof row.text === 'string' ? row.text : '', sections: db.sectionsOf(id) }) };
     }
     for (const l of layout.links) {
       if (!l.linkNote) continue;

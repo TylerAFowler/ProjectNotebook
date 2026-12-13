@@ -44,12 +44,12 @@ import { frontMatterText } from '../../objects/propertyValues';
 import type { FrontMatter } from '../../objects/propertyValues';
 import type { Database, Row } from '../../database/Database';
 import type { Layout } from '../../database/Layout';
-import { SECTIONS, SECTION_OBJECTS } from '../../database/Layout';
-import type { SectionRow } from '../../objects/Section';
+import { SECTIONS } from '../../database/Layout';
+import { LinkIndex } from '../../database/LinkIndex';
 import { NoteRows } from '../../database/NoteRows';
 import type { TableRow, TypeOf } from '../../database/NoteRows';
 import { EditorLocks } from '../../editor/editorLock';
-import { diff as diffPieces } from '../Pieces';
+import { diff as diffPieces, pieceLabel } from '../Pieces';
 import { TrashFailed } from './errors';
 import type { Transaction } from './Transaction';
 import type { Change, Problem } from './types';
@@ -96,7 +96,9 @@ export function problemOf(e: unknown): Problem | null {
 }
 
 export class TransactionManager {
-  plugin: Host; database: Database; layout: Layout; rows: NoteRows; locks = new EditorLocks();
+  plugin: Host; database: Database; layout: Layout; rows: NoteRows; links: LinkIndex; locks = new EditorLocks();
+  // round 4, phase 3: a write changed a section's name or removed / brought back a section: links to sections are drawn again
+  private sectionsRenamed = false;
   written = new Map<string, string>(); // path -> the text this manager last wrote there (its own change events are not read back)
   private tail: Promise<unknown> = Promise.resolve();
   running: string | null = null; queued = 0;  // for the checks
@@ -104,6 +106,7 @@ export class TransactionManager {
   onProgress: ((title: string, done: number | null, total: number) => void) | null = null; // the frontend's progress notice
   constructor(plugin: Host, database: Database, layout: Layout) {
     this.plugin = plugin; this.database = database; this.layout = layout; this.rows = new NoteRows(layout, plugin.store);
+    this.links = new LinkIndex(database, layout, id => plugin.store.schema.idRe.test(id));
   }
   // ---------- the queue ----------
   queue<T>(title: string, fn: () => Promise<T>): Promise<T> {
@@ -212,7 +215,7 @@ export class TransactionManager {
     }, { deferForeignKeys: true });
     this.plugin.store.reload(this.touched(r.steps));
     if (r.n !== null) this.database.trimHistory(Math.max(1, Number(this.plugin.settings.undoHistory) || 100));
-    this.plugin.store.version++;
+    this.plugin.store.version++; this.redrawSectionLinks();
     this.plugin.note('committed', { title: c.title, n: r.n, rows: r.steps.length });
     return r;
   }
@@ -234,7 +237,6 @@ export class TransactionManager {
     const ids = new Set<string>();
     for (const s of steps) {
       const note = this.noteOfStep(s); if (note !== null) { ids.add(note); continue; }
-      if (s.t === SECTION_OBJECTS) continue; // follows its section's step
       if (s.k.id !== undefined) { ids.add(String(s.k.id)); continue; }
       if (this.layout.link(s.t)?.linkNote) { for (const r of [s.b, s.a]) if (r?.link_note) ids.add(String(r.link_note)); } else ids.add(String(s.k.from_id));
     }
@@ -277,14 +279,17 @@ export class TransactionManager {
     } finally { this.locks.unlock(locked); }
   }
   // a `pending` transaction: each open note's file edited as the change leaves it, then checked (no commit, no history)
+  // (round 4, phase 2: on the file's text with its marker lines, written back with its marks; a file whose text the
+  // plugin does not know is left alone)
   private async editFiles(transaction: Transaction): Promise<Result> {
-    const paths: string[] = [];
+    const paths: string[] = [], wc = this.plugin.workingCopies;
     for (const c of this.order(transaction)) {
-      const cur = this.readText(c.path), after = this.textAfter(c, cur);
+      const cur = wc.markedText(c.path); if (cur === null) continue;
+      const after = this.textAfter(c, cur);
       if (after === null || after === cur) continue;
-      await this.putText(c.path, after, c.id); paths.push(c.path);
+      await wc.writeMarked(c.path, after, c.id); paths.push(c.path);
     }
-    for (const p of paths) { const t = this.readText(p); if (t !== null) this.plugin.workingCopies.validate(p, t); }
+    for (const p of paths) { const t = wc.markedText(p); if (t !== null) wc.validate(p, t); }
     this.plugin.note('tx-pending', { title: transaction.title, files: paths });
     return { ok: true, title: transaction.title, notes: transaction.notes, notStored: [] };
   }
@@ -325,10 +330,7 @@ export class TransactionManager {
     if (ot) { const r = this.dbRow(ot.name, { id }); if (r) out.push({ table: ot.name, key: { id }, row: r, rank: -1 }); }
     for (const [i, l] of this.layout.links.entries()) for (const r of this.database.rowsWhere(l.name, l.linkNote ? 'link_note' : 'from_id', id)) out.push({ table: l.name, key: { from_id: r.from_id!, to_id: r.to_id! }, row: r, rank: i });
     const rank = this.layout.rankOf(SECTIONS);
-    for (const s of this.database.sectionsOf(id)) {
-      out.push({ table: SECTIONS, key: { id: s.id }, row: { ...s }, rank });
-      for (const o of this.database.sectionLinks(s.id)) out.push({ table: SECTION_OBJECTS, key: { section: s.id, object: o }, row: { section: s.id, object: o }, rank: rank + 1 });
-    }
+    for (const s of this.database.sectionsOf(id)) out.push({ table: SECTIONS, key: { id: s.id }, row: { ...s }, rank });
     return out;
   }
   private rankOf(table: string) { return this.layout.rankOf(table); }
@@ -360,14 +362,14 @@ export class TransactionManager {
       if (this.database.exists(id) || bridge.has(keyText('?', { id })) || text === null) return;
       const rows = this.rows.rowsOf(id, path, fm, text, typeOf).rows, obj = rows.find(r => r.rank === -1);
       if (!obj) return;
-      const own = [obj, ...rows.filter(r => r.table === SECTIONS || r.table === SECTION_OBJECTS)];
+      const own = [obj, ...rows.filter(r => r.table === SECTIONS)];
       for (const r of own) { bridge.set(keyText(r.table, r.key), r.row); bridgeRows.push(r); }
       bridge.set(keyText('?', { id }), obj.row); bridgedOf.set(id, own);
     };
     for (const [id, p] of post) if (p.kind !== 'create' && p.pre) await importNow(id, p.pre, p.preText, p.path);
     for (const [id, p] of post) {
-      const br = bridgedOf.get(id), title = br?.[0]?.row.title;
-      const nr = this.rows.rowsOf(id, p.path, p.fm, p.text ?? '', typeOf, br ? { sections: br.filter(r => r.table === SECTIONS).map(r => r.row as unknown as SectionRow), title: typeof title === 'string' ? title : null } : undefined);
+      const br = bridgedOf.get(id);
+      const nr = this.rows.rowsOf(id, p.path, p.fm, p.text ?? '', typeOf);
       // a note whose properties cannot be rows (a value of the wrong type) is written, and its rows are left as they are
       if (nr.problem) { notStored.push({ id, problem: nr.problem }); continue; }
       dropped.push(...nr.dropped.map(d => `${id} ${d}`));
@@ -400,7 +402,15 @@ export class TransactionManager {
     }
     return { notes, rows: sortSteps(steps).map(({ t, k, b, a }) => ({ t, k, b, a })), bridge: bridgeRows, notStored, dropped };
   }
-  private applyRows(steps: RowStep[]) { for (const s of steps) { if (s.a === null) this.database.remove(s.t, s.k); else this.database.put(s.t, s.k, s.a); } }
+  // round 4, phase 3 (decision 11): the notes whose text the steps change get their link index rows made again from the
+  // text the steps leave (inside the same SQLite transaction, also for a dry run or a rolled-back read)
+  private applyRows(steps: RowStep[]) {
+    for (const s of steps) { if (s.a === null) this.database.remove(s.t, s.k); else this.database.put(s.t, s.k, s.a); }
+    this.links.rebuild(this.links.notesOf(steps));
+    if (steps.some(s => s.t === SECTIONS && (s.a === null || s.b === null || s.a.name !== s.b.name))) this.sectionsRenamed = true;
+  }
+  // after a write that is kept: links to sections drawn again when a section's name changed or a section went or came back
+  private redrawSectionLinks() { if (!this.sectionsRenamed) return; this.sectionsRenamed = false; this.plugin.redrawSectionLinks(); }
   private inverse(c: Changes): Changes { return { rows: [...c.rows].reverse().map(s => ({ t: s.t, k: s.k, b: s.a, a: s.b })), notes: [...c.notes].reverse().map(s => ({ ...s, before: s.after, after: s.before })) }; }
   // steps 4 and 5: the rows in one SQLite transaction, then the notes from it
   private async commit(plan: Plan, h: { title: string; kind: string; undoOf: number | null }): Promise<Result> {
@@ -409,6 +419,7 @@ export class TransactionManager {
     try {
       n = this.database.transaction(() => {
         for (const r of plan.bridge) this.database.put(r.table, r.key, r.row);
+        this.links.rebuild(this.links.notesOf(plan.bridge.map(r => ({ t: r.table, k: r.key, a: r.row }))));
         this.applyRows(plan.rows);
         const id = this.database.addHistory({ at: nowStamp(), title: h.title, kind: h.kind, undo_of: h.undoOf, changes: JSON.stringify(changes) });
         if (h.undoOf !== null) this.database.setUndoneBy(h.undoOf, id);
@@ -463,7 +474,7 @@ export class TransactionManager {
     this.database.deleteMeta(PENDING);
     this.database.trimHistory(Math.max(1, Number(this.plugin.settings.undoHistory) || 100));
     await Promise.race([Promise.all(waits), sleep(4000)]);
-    this.plugin.store.version++; this.plugin.bump();
+    this.plugin.store.version++; this.plugin.bump(); this.redrawSectionLinks();
     this.plugin.note('tx', { title: h.title, n, notes: plan.notes.length, files: written.length, rows: plan.rows.length, bridge: plan.bridge.length });
     return { ok: true, n, title: h.title, notes: [], notStored: [] };
   }
@@ -528,23 +539,23 @@ export class TransactionManager {
       const e = wc.entryOf(id); if (!e || !wc.inDatabase(id)) continue;
       const removed = c.rows.some(s => s.a === null && s.k.id === id && !!this.layout.object(s.t));
       if (removed) continue;
-      const text = this.readText(e.path); if (text === null) continue;
+      const text = wc.markedText(e.path); if (text === null) continue;
       const m = wc.modifiedOf(e, text); if (!m.props.length && !m.sections.length && !m.added.length && !m.order && !m.broken) continue;
       const now = wc.dbPieces(id); let after: ReturnType<typeof wc.dbPieces> = null;
       try { after = this.database.peek(() => { this.applyRows(c.rows); return wc.dbPieces(id); }); } catch { continue; }
       if (!now || !after) continue;
       const p = diffPieces(now, after), file = wc.filePieces(e, text);
       const props = p.props.filter(k => m.broken || m.props.includes(k)), secs = p.sections.filter(x => m.sections.includes(x));
-      const added = p.added.length && m.added.some(i => after.sections.some((s, j) => p.added.includes(j) && s.heading === file.sections[i]?.heading));
-      if (props.length || secs.length || added) return { what: this.plugin.titleOf(id), pieces: [...props, ...secs.map(x => `§${now.sections.find(s => s.id === x)?.heading ?? '# Title'}`), ...(added ? ['§(new)'] : [])] };
+      const added = p.added.length && m.added.some(i => after.sections.some((s, j) => p.added.includes(j) && s.name === file.sections[i]?.name));
+      if (props.length || secs.length || added) return { what: this.plugin.titleOf(id), pieces: [...props, ...secs.map(x => `§${pieceLabel(now.sections.find(s => s.id === x))}`), ...(added ? ['§(new)'] : [])] };
     }
     return null;
   }
   // a note an Undo would write is not as the action left it. A working copy is judged by its rows (checked before) and
   // by being in step with them (not blocked); a closed one has no file to judge; other notes by their text
   private changedSince(s: NoteStep): boolean {
-    const cur = this.readText(s.path), wc = this.plugin.workingCopies, e = wc.entries.get(s.path);
-    if (e) return e.state === 'blocked' || cur !== e.base;
+    const wc = this.plugin.workingCopies, e = wc.entries.get(s.path), cur = e ? wc.markedText(s.path) : this.readText(s.path);
+    if (e) return e.state !== 'clean' || cur !== e.base;
     if (cur === null) return s.after !== null && !wc.managedText(s.id, s.after);
     if (s.after !== null && wc.managedText(s.id, s.after)) return false;
     return cur !== s.after;

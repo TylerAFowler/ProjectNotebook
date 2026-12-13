@@ -2,6 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // People: the people list (You first), people picked in forms, delete (archive instead by default).
 // Its methods are mixed into the plugin (ProjectNotebook).
+import { templateBody } from './Section';
 import { Notice } from 'obsidian';
 import { Transaction } from '../concepts/transactions/Transaction';
 import { ask } from '../dialogs/AskDialog';
@@ -9,7 +10,8 @@ import type { PersonRef } from '../forms/types';
 import type ProjectNotebook from '../ProjectNotebook';
 import { escapeRegExp } from '../shared/util';
 
-export const PERSON_BODY = '```pn-view\n```\n\n## Notes\n';
+// round 4, phase 2: a section, not a `## Notes` line
+export const PERSON_BODY = templateBody('```pn-view\n```\n\n', [['Notes', '']]);
 
 export const PersonModel = {
   // ---------- create (one create function for every way in) ----------

@@ -68,12 +68,11 @@
 .is-phone .mod-root .workspace-leaf-content[data-type="project-notebook-note"] { --view-top-spacing: 0; }
 .is-phone.auto-full-screen .mod-root .workspace-leaf-content[data-type="project-notebook-note"] .view-content, .is-phone.is-floating-nav .mod-root .workspace-leaf-content[data-type="project-notebook-note"] .view-content { mask-image: var(--view-top-fade-mask); }
 
-/* the heading that repeats the title is hidden on the page itself, shown in embeds and hover previews */
-.workspace-leaf-content[data-type="project-notebook-note"] .markdown-reading-view .pn-title-h1:not(.markdown-embed *) { display: none; }
-/* setting "Clicking a broken link creates a note" off: a link that cannot be found reads as plain text (rule 8) */
-body.pn-broken-plain .markdown-rendered a.internal-link.is-unresolved,
-body.pn-broken-plain .cm-s-obsidian .is-unresolved,
-body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-events: none; color: var(--text-normal); text-decoration: none; opacity: 1; cursor: text; }
+/* setting "Clicking a broken link creates a note" off: a link that cannot be found reads as plain text (rule 8). Round 2,
+   phase 4: not links to notebook notes (pn-held) nor the properties' links (as in Reading view, where they never were) */
+body.pn-broken-plain .markdown-rendered a.internal-link.is-unresolved:not(.pn-held),
+body.pn-broken-plain .cm-s-obsidian .is-unresolved:not(.pn-held *, .metadata-container *),
+body.pn-broken-plain .cm-s-obsidian .is-unresolved:not(.pn-held *, .metadata-container *) .cm-underline { pointer-events: none; color: var(--text-normal); text-decoration: none; opacity: 1; cursor: text; }
 .pn-plain { color: inherit; }
 .pn-restore { font-size: var(--font-ui-smaller); margin-left: .4em; cursor: pointer; }
 .pn-tasklist .pn-tag.is-blocked{background:rgba(var(--color-red-rgb),.18)}
@@ -81,6 +80,13 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 .pn-tasklist .pn-edit{cursor:pointer;opacity:.55;text-decoration:none;padding:0 .2em}
 .pn-tasklist .pn-row:hover .pn-edit{opacity:1}
 .pn-addlog{font-size:var(--font-ui-smaller);margin:.2em 0 .5em}
+.pn-log-entry{padding:.25em .4em;margin:.15em 0;border-radius:var(--radius-s);cursor:pointer}
+.pn-log-entry:hover{background:var(--background-modifier-hover)}
+.pn-log-head{display:flex;gap:.5em;align-items:baseline;flex-wrap:wrap}
+.pn-log-date{color:var(--text-muted);font-size:var(--font-ui-smaller);min-width:6.5em}
+.pn-log-kind{font-size:var(--font-ui-smaller);padding:0 .45em;border-radius:1em;background:var(--background-modifier-border)}
+.pn-log-text{white-space:pre-wrap;color:var(--text-muted);font-size:var(--font-ui-small);margin:.1em 0 0 7em}
+.pn-log-add{font-size:var(--font-ui-smaller);margin-top:.3em}
 .pn-logmodal textarea{width:100%}
 .pn-logrow{display:flex;gap:.4em;align-items:center;margin-top:.5em;flex-wrap:wrap}
 .pn-date-shown{font-size:var(--font-ui-smaller);color:var(--text-muted)}
@@ -182,6 +188,10 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved .cm-underline { pointer-event
 .pn-badval { color: var(--text-error); }
 a.internal-link.pn-bad { color: var(--text-error); }
 .pn-errbar { margin: .3em 0 .6em; }
+.pn-wc-bar { padding: 0 var(--size-4-4); }
+/* Live Preview: Obsidian's own text of a link to a notebook note with no file (round 2, phase 4: our mark) */
+.cm-s-obsidian .pn-held .is-unresolved { --link-unresolved-color: var(--link-color); --link-unresolved-opacity: 1; --link-unresolved-filter: none; --link-unresolved-decoration-style: solid; }
+a.internal-link.pn-held { --link-unresolved-color: var(--link-color); --link-unresolved-opacity: 1; --link-unresolved-filter: none; --link-unresolved-decoration-style: solid; }
 .pn-properr { border-left: 3px solid var(--text-error); background: rgba(var(--color-red-rgb), .08); padding: .35em .6em; margin: .25em 0; border-radius: 4px; }
 .pn-properr .pn-btnrow { margin-top: .3em; display: flex; gap: .4em; flex-wrap: wrap; }
 .pn-badinput { color: var(--text-error); }
@@ -189,3 +199,19 @@ a.internal-link.pn-bad { color: var(--text-error); }
 .pn-nav-row.pn-bad { color: var(--text-error); }
 .pn-row > .pn-badval { font-size: var(--font-ui-smaller); white-space: nowrap; }
 .pn-due.pn-badval { color: var(--text-error); }
+/* round 2, decision 4: the managed folder (the notebook's note files) is not shown in the file explorer */
+.nav-folder:has(> .nav-folder-title[data-path="project-notebook"]){display:none}
+
+/* round 4, phase 2: section markers (not in the note's text; drawn between section texts, read-only) */
+.pn-sec { font-weight: 600; border-bottom: 1px solid var(--background-modifier-border); padding: 2px 0; margin: 0.4em 0 0.2em; user-select: none; cursor: default; color: var(--text-normal); }
+.pn-sec[data-level="1"] { font-size: 1.45em; }
+.pn-sec[data-level="2"] { font-size: 1.25em; margin-left: 0.6em; }
+.pn-sec[data-level="3"] { font-size: 1.1em; margin-left: 1.2em; }
+.pn-sec[data-level="4"], .pn-sec[data-level="5"], .pn-sec[data-level="6"] { font-size: 1em; margin-left: 1.8em; }
+.pn-sec-rv { margin-top: 0.9em; }
+.pn-sec-error { background: rgba(var(--color-red-rgb), 0.15); }
+/* Round 4, phase 3 (decision 12): a link to a section the note does not have draws as Obsidian draws a broken link;
+   in Source mode the section link's words are drawn after its text, muted */
+a.internal-link.pn-link-broken, .pn-lp-title a.pn-link-broken { color: var(--link-unresolved-color); opacity: var(--link-unresolved-opacity); filter: var(--link-unresolved-filter); text-decoration-style: var(--link-unresolved-decoration-style); }
+.pn-src-words { color: var(--text-faint); font-size: var(--font-smaller); margin-left: 0.4em; pointer-events: none; user-select: none; }
+.pn-src-words::before { content: "→ "; }

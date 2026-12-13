@@ -1,28 +1,93 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 // =====================================================================================================
-// Sections (SQLite prototype round 3, decisions 3 and 4): a note is built from its properties, its title and its
-// sections. A section is one heading (any level) and the text after it up to the next heading, stored as typed; the text
-// before the first heading is a section with no heading. `# Title` is the `title` property drawn in the body: when the
-// body's first heading is the line `# <title>` exactly, that line is not stored (it is drawn from the property) and
-// its section is the "title section". Everything else is stored as typed, so a body parsed into sections and generated
-// again is the same text byte for byte.
-// Which lines are headings follows what Obsidian 1.15.1's own Markdown index calls a heading (measured, round 3 phase
-// 2): ATX headings indented at most 3 spaces; setext headings under a one-line paragraph; nothing inside fenced or
-// indented code, math ($$), comment (%%) or HTML blocks, block quotes / callouts or list items. Front matter is not
-// part of the body. Plain code: no Obsidian calls, so the round-trip check can run this same file outside Obsidian.
+// Sections (SQLite prototype round 4, decisions 5-7): a note's text is the note's own text (an attribute of the note)
+// and its sections. A section is an object (`Section`: name, level, order, text; its parent the note or a section),
+// composition, ordered; level = nesting (a level n section sits under the nearest section of level n - 1 above it).
+// Its name is NOT in the note's file: the file holds only text (the note's own text, then each section's text, in order),
+// and the plugin draws a read-only marker where each section starts (editor/sectionMarkers.ts), at positions it keeps
+// for that file's text (WorkingCopies). Nothing is guessed from the text: a section is known by its ID.
+// Inside the plugin a note's whole text is one string (the database's text, a commit's text, a history step's text):
+// the file's text with one marker line in front of each section's text, `MARK id SEP level SEP name \n`. MARK and SEP are
+// Unicode noncharacters (never typed; the editor refuses them in typed or pasted text), so a marker line can never be
+// typed. An empty ID is a section no row has yet (a new note's template, a new Log): the rows give it one.
+// `scanLines` (round 3: which lines Obsidian's own index calls headings and code) stays for two things that read typed
+// text as Obsidian does: the `#` shortcut (a heading typed in the text becomes a section, not inside code) and the
+// links in a note's text (round 4, phase 3: read from the text into the link index, database/LinkIndex.ts). Plain code:
+// no Obsidian calls.
 // =====================================================================================================
 
-// a parsed section. `level` 0 = the text before the first heading (no heading); `title` = the section under `# Title`
-// (its heading line is drawn from the title property, `heading` null); otherwise `heading` is the heading's text as
-// Obsidian shows it and `text` holds the heading line(s) and everything up to the next heading, as typed
-export interface Section { level: number; heading: string | null; text: string; title: boolean }
-// a section as the `sections` table holds it
-export interface SectionRow { id: string; note: string; ord: number; level: number; heading: string | null; text: string }
+export const MARK = '\uFDD0', SEP = '\uFDD1';
+// a section as a note's text holds it (id null: new, no row yet)
+export interface Section { id: string | null; level: number; name: string; text: string }
+// a note's text below its properties: its own text and its sections, in order
+export interface NoteBody { text: string; sections: Section[] }
+// a section as the `sections` table holds it (parent null: the note itself)
+export interface SectionRow { id: string; note: string; parent: string | null; ord: number; level: number; name: string; text: string }
+// where a section starts in a file's text (the plain text, no marker lines): its marker's position
+export interface Mark { id: string; level: number; name: string; pos: number }
 
-interface HeadingAt { line: number; level: number; text: string; atx: boolean }
+// a name as a marker holds it: one line, no MARK / SEP, spaces trimmed
+export const cleanName = (n: string) => n.replace(/[\uFDD0\uFDD1\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+export const markLine = (s: Pick<Section, 'id' | 'level' | 'name'>) => `${MARK}${s.id ?? ''}${SEP}${s.level}${SEP}${cleanName(s.name)}\n`;
+const MARK_RE = /\uFDD0([^\uFDD0\uFDD1\n]*)\uFDD1([1-6])\uFDD1([^\uFDD0\uFDD1\n]*)\n/g;
+export const hasMarkChars = (t: string) => /[\uFDD0\uFDD1]/.test(t);
+
+// a note's body (the text below its properties, with marker lines) as its own text and sections
+export function parseBody(body: string): NoteBody {
+  const out: NoteBody = { text: '', sections: [] }; let at = 0, cur: Section | null = null;
+  for (const m of body.matchAll(MARK_RE)) {
+    const piece = body.slice(at, m.index); if (cur) cur.text = piece; else out.text = piece;
+    cur = { id: m[1] || null, level: Number(m[2]), name: m[3]!, text: '' }; out.sections.push(cur);
+    at = m.index + m[0].length;
+  }
+  if (cur) cur.text = body.slice(at); else out.text = body.slice(at);
+  return out;
+}
+// a body from its own text and sections
+export const bodyOf = (b: NoteBody) => b.text + b.sections.map(s => markLine(s) + s.text).join('');
+// the body as Markdown (export, the search cache): each section as a heading of its level, then its text
+export const markdownOf = (b: NoteBody) => b.text + b.sections.map(s => `${'#'.repeat(s.level)} ${s.name}\n${s.text}`).join('');
+// each section's parent: the nearest section above it one level up; null = the note (level 1, or no such section)
+export function parentsOf(sections: readonly Pick<Section, 'id' | 'level'>[]): (string | null)[] {
+  return sections.map((s, i) => { for (let j = i - 1; j >= 0; j--) { const p = sections[j]!; if (p.level < s.level) return p.level === s.level - 1 ? p.id : null; } return null; });
+}
+// a level is allowed where it is: 1, or a section of the level before it is the nearest one above with a lower level
+export function levelFits(above: readonly Pick<Section, 'level'>[], level: number): boolean {
+  if (level === 1) return true;
+  for (let j = above.length - 1; j >= 0; j--) if (above[j]!.level < level) return above[j]!.level === level - 1;
+  return false;
+}
+// a new note's body (a template): its own text, then sections at level 1 with no IDs yet (the rows give them one). Every
+// section but the last keeps a line of its own, so each can be typed into (#235)
+export function templateBody(own: string, sections: readonly (readonly [string, string])[]): string {
+  const b: NoteBody = { text: own, sections: sections.map(([name, text]) => ({ id: null, level: 1, name, text })) };
+  return bodyOf(spaced(b));
+}
+// every piece but the last ends with a line break, and no section but the last is empty (each keeps a line of its own)
+export function spaced(b: NoteBody): NoteBody {
+  const all = [b.text, ...b.sections.map(s => s.text)], n = all.length;
+  const fix = all.map((t, i) => i === n - 1 ? t : i === 0 ? (t && !t.endsWith('\n') ? t + '\n' : t) : (t === '' ? '\n' : t.endsWith('\n') ? t : t + '\n'));
+  return { text: fix[0]!, sections: b.sections.map((s, i) => ({ ...s, text: fix[i + 1]! })) };
+}
+// a text with marker lines (from the properties on) as the file's text and the marks: each section's start in it
+export function plainOf(text: string): { text: string; marks: Mark[] } {
+  const marks: Mark[] = []; let out = '', at = 0;
+  for (const m of text.matchAll(MARK_RE)) { out += text.slice(at, m.index); marks.push({ id: m[1]!, level: Number(m[2]), name: m[3]!, pos: out.length }); at = m.index + m[0].length; }
+  return { text: out + text.slice(at), marks };
+}
+// a file's text and its marks as the text with marker lines; null when the marks cannot be the file's (out of order, past
+// its end, inside its properties, or the text holds MARK / SEP)
+export function markedOf(text: string, marks: readonly Mark[], bodyStart: number): string | null {
+  if (hasMarkChars(text)) return null;
+  let out = '', at = 0;
+  for (const m of marks) { if (m.pos < at || m.pos < bodyStart || m.pos > text.length || !m.id) return null; out += text.slice(at, m.pos) + markLine(m); at = m.pos; }
+  return out + text.slice(at);
+}
+
+export interface HeadingAt { line: number; level: number; text: string; atx: boolean }
 // the lines of a text, each with its line ending
-const linesOf = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+export const linesOf = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const bare = (l: string) => l.replace(/\r?\n$/, '');
 // leading indentation in columns (a tab counts to the next multiple of 4)
 function indentOf(l: string): number { let n = 0; for (const ch of l) { if (ch === ' ') n++; else if (ch === '\t') n += 4 - (n % 4); else break; } return n; }
@@ -101,59 +166,25 @@ export function scanLines(lines: string[]): LineKinds {
   return { headings, code };
 }
 
-// a body as sections, in order. `title`: the note's title property (null: none, so no title section)
-export function parseSections(body: string, title: string | null): Section[] {
-  const lines = linesOf(body), { headings } = scanLines(lines), out: Section[] = [];
-  const slice = (a: number, b: number) => lines.slice(a, b).join('');
-  const first = headings[0]?.line ?? lines.length;
-  if (first > 0) out.push({ level: 0, heading: null, text: slice(0, first), title: false });
-  headings.forEach((h, k) => {
-    const end = headings[k + 1]?.line ?? lines.length;
-    if (k === 0 && title !== null && h.atx && lines[h.line] === `# ${title}\n`) out.push({ level: 1, heading: null, text: slice(h.line + 1, end), title: true });
-    else out.push({ level: h.level, heading: h.text, text: slice(h.line, end), title: false });
-  });
-  return out;
+// the links in a piece of a note's text (its own text or a section's): wikilinks and embeds ([[…]], ![[…]]) and Markdown
+// links ([…](…)) outside code (fenced, indented, inline), math and HTML blocks, whose file name (the subpath after #, the
+// alias after | and the folder taken off) is an ID, alone or with the .pnote extension (a link with another extension is
+// to another file). As Obsidian counts links: also in headings, lists, quotes, tables and %% comments. Not checked against
+// what exists. Round 4, phase 3 (decision 12): a link to a section names it by ID only, `[[<note>.pnote#^<section ID>]]`
+// (a section ID is `<note ID>:<6 characters>`): `section` is that ID, null for a link to the note itself (a heading or
+// a block of Obsidian's in the subpath is not a section). Each object and section once
+export interface LinkRef { object: string; section: string | null }
+export function sectionOfSubpath(object: string, sub: string): string | null {
+  const m = sub.match(/^#?\^(.+)$/); return m && m[1]!.startsWith(`${object}:`) ? m[1]!.trim() : null;
 }
-// a body from its sections: the title section's heading line drawn from the title property, the rest as stored
-export function generateBody(sections: readonly Pick<Section, 'text' | 'title'>[], title: string | null): string {
-  return sections.map(s => s.title ? `# ${title ?? ''}\n${s.text}` : s.text).join('');
-}
-// a stored row as a parsed section (the title section is the row with level 1 and no heading)
-export const sectionOfRow = (r: Pick<SectionRow, 'level' | 'heading' | 'text'>): Section => ({ level: r.level, heading: r.heading, text: r.text, title: r.level === 1 && r.heading === null });
-
-// decision 4: which stored section each parsed one is (its ID), or null for a new section. Matched by heading text first
-// (the k-th parsed section with a heading ↔ the k-th stored one with that heading; the title section by the title, the
-// text before the first heading with the stored one), then by place: a parsed section left over takes the stored one left
-// over at the same place among the sections with a heading (a heading renamed where it was, or its level changed)
-export function matchSections(parsed: readonly Section[], stored: readonly SectionRow[], titleNow: string | null, titleStored: string | null): (string | null)[] {
-  const key = (s: Section, t: string | null) => s.level === 0 ? '\u0000' : `h:${s.title ? t ?? '' : s.heading ?? ''}`;
-  const st = stored.map(r => ({ r, s: sectionOfRow(r), used: false }));
-  const out: (string | null)[] = parsed.map(() => null);
-  parsed.forEach((p, i) => {
-    const k = key(p, titleNow), m = st.find(x => !x.used && key(x.s, titleStored) === k);
-    if (m) { m.used = true; out[i] = m.r.id; }
-  });
-  const headed = (xs: readonly Section[]) => { const pos: number[] = []; let n = 0; for (const x of xs) pos.push(x.level === 0 ? -1 : n++); return pos; };
-  const pp = headed(parsed), sp = headed(st.map(x => x.s));
-  parsed.forEach((p, i) => {
-    if (out[i] !== null || p.level === 0) return;
-    const j = sp.indexOf(pp[i]!); const m = j >= 0 ? st[j] : undefined;
-    if (m && !m.used) { m.used = true; out[i] = m.r.id; }
-  });
-  return out;
-}
-
-// the IDs a section's text links to: wikilinks and embeds ([[…]], ![[…]]) and Markdown links ([…](…)) outside code
-// (fenced, indented, inline), math and HTML blocks, whose file name (the subpath after #, the alias after | and the
-// folder taken off) is an ID, alone or with the .pnote extension (a link with another extension is to another file).
-// As Obsidian counts links: also in headings, lists, quotes, tables and %% comments. Not checked against what exists
-export function linksOf(text: string, isId: (s: string) => boolean): string[] {
-  const lines = linesOf(text), { code } = scanLines(lines), out = new Set<string>();
+export function linkRefsOf(text: string, isId: (s: string) => boolean): LinkRef[] {
+  const lines = linesOf(text), { code } = scanLines(lines), out = new Map<string, LinkRef>();
   const add = (target: string) => {
-    let t = target.trim(); const h = t.indexOf('#'); if (h >= 0) t = t.slice(0, h);
+    let t = target.trim(), sub = ''; const h = t.indexOf('#'); if (h >= 0) { sub = t.slice(h); t = t.slice(0, h); }
     t = t.trim().split('/').pop() ?? '';
     if (t.endsWith('.pnote')) t = t.slice(0, -'.pnote'.length); else if (/\.[A-Za-z0-9]+$/.test(t) && !isId(t)) return;
-    if (isId(t)) out.add(t);
+    if (!isId(t)) return;
+    const section = sectionOfSubpath(t, sub.trim()); out.set(`${t}\n${section ?? ''}`, { object: t, section });
   };
   lines.forEach((raw, i) => {
     if (code[i]) return;
@@ -165,7 +196,7 @@ export function linksOf(text: string, isId: (s: string) => boolean): string[] {
       add(t);
     }
   });
-  return [...out];
+  return [...out.values()];
 }
 
 // a new section ID: the note's ID and a short random part, not used by the note's other sections

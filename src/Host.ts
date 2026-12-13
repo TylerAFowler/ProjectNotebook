@@ -26,4 +26,5 @@ export interface Host {
   titleOf(id: string): string;
   titleGroups(): Map<string, string[]>;
   pageKeyOf(id: string): string | null;
+  redrawSectionLinks(): void;         // round 4, phase 3: links to sections drawn again (a section renamed, removed or back)
 }

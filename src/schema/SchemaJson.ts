@@ -7,7 +7,8 @@ import type { RelName, ObjectName, InterfaceName, RuleId, SingletonName, PropNam
 // folder. The plugin refuses to start on a schema it cannot read.
 // =====================================================================================================
 // The shape of schema.json (generate.py writes it; Schema.check refuses one that does not fit)
-export interface AttributeDefinition { name: string; type: string }
+// round 4, phase 4 (#239): `values` = the property's drop-down list (LogEntry.kind, Task.status…), when the design gives one
+export interface AttributeDefinition { name: string; type: string; values?: string[] }
 export interface ObjectDefinition {
   type: string; prefix: string; folder: string; implements: string[]; attributes: AttributeDefinition[]; sections: string[]; states: string[];
 }

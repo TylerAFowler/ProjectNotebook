@@ -2,6 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // Tasks: subtasks, owners, waiting / blocked, list membership, done and status, create, edit, move, delete.
 // Its methods are mixed into the plugin (ProjectNotebook).
+import { templateBody } from './Section';
 import { Notice } from 'obsidian';
 import { Transaction } from '../concepts/transactions/Transaction';
 import { ask } from '../dialogs/AskDialog';
@@ -156,7 +157,8 @@ export const TaskModel = {
     const transaction = new Transaction(this, `New ${parent ? 'subtask' : 'task'}: ${v.title}`, { ask: !!opts.ask });
     const st = v.status || 'open', done = st === 'done' || st === 'cancelled';
     const id = transaction.create('Task', v.title, { kind: v.kind || 'task', done, done_date: done ? today() : undefined, status: st !== 'open' && st !== 'done' ? st : undefined, due: v.due, target: v.target, priority: v.priority, branch: v.branch, ordered: true },
-      `\`\`\`pn-view\n\`\`\`\n\n## What's needed\n${v.needed ? v.needed.trim() + '\n' : ''}\n## Log\n\n## Notes\n`);
+      // round 4, phase 2 (decision 9): sections "What's needed" and "Notes" (phase 4: no Log section; log entries are objects)
+      templateBody('```pn-view\n```\n\n', [["What's needed", `${v.needed ? v.needed.trim() + '\n' : ''}\n`], ['Notes', '']]));
     if (v.reopenParent) this.stampDone(transaction, parent!, false, false);
     if (parent) { transaction.attach('SubtaskOf', id, parent); const o = this.nextOrderIn(parent); if (o) transaction.set(id, 'order', o); }
     else for (const h of v.homes || []) this.attachHome(transaction, id, h);
@@ -243,6 +245,10 @@ export const TaskModel = {
       if (up) transaction.attach('SubtaskOf', k, up); else { transaction.set(k, 'order', undefined); for (const h of homes) transaction.attach('TaskIn', k, h); }
     }
     for (const v of victims) { transaction.detachAllLinkNotes(v); transaction.trash(v); }
+    // round 4, phase 4 (decision 13): log entries are parts of their task (Composition): they go with it (Undo brings them back)
+    const entries = victims.flatMap(v => this.store.sources('LogEntryOf', v));
+    for (const e of entries) transaction.trash(e);
+    if (entries.length) transaction.title += ` (with ${plural(entries.length, 'log entry', 'log entries')})`;
     // each ordered list it was in: renumbered, its moved-up subtasks in its place
     for (const o of owners) {
       if (!this.isOrdered(o)) continue;
