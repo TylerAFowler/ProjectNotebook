@@ -11,7 +11,7 @@ import type ProjectNotebook from '../ProjectNotebook';
 import { escapeRegExp } from '../shared/util';
 
 // round 4, phase 2: a section, not a `## Notes` line
-export const PERSON_BODY = templateBody('```pn-view\n```\n\n', [['Notes', '']]);
+export const PERSON_BODY = templateBody('', [['Notes', '']]); // round 5, phase 1: no pn-view block (decision 2)
 
 export const PersonModel = {
   // ---------- create (one create function for every way in) ----------

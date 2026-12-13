@@ -140,6 +140,9 @@ body.pn-broken-plain .cm-s-obsidian .is-unresolved:not(.pn-held *, .metadata-con
 
 /* ---------- pages, forms and dialogs ---------- */
 .pn-block { margin: 0.2em 0 0.8em; }
+/* round 5, phase 1: the drawn block at the top of a notebook note's page, outside its text (Live Preview, Source mode and
+   Reading view look the same: Source mode's editor font and line styles do not apply inside it) */
+.pn-page-top { white-space: normal; cursor: default; user-select: text; font-family: var(--font-text); font-size: var(--font-text-size); line-height: var(--line-height-normal); padding-bottom: 0.2em; }
 .pn-block .pn-part { margin: 0.6em 0 1em; }
 .pn-block h2.pn-h { font-size: 1.15em; margin: 1em 0 0.4em; border-bottom: 1px solid var(--background-modifier-border); padding-bottom: 2px; }
 .pn-facts .pn-crumbs { color: var(--text-muted); font-size: var(--font-ui-small); }
@@ -202,14 +205,72 @@ a.internal-link.pn-held { --link-unresolved-color: var(--link-color); --link-unr
 /* round 2, decision 4: the managed folder (the notebook's note files) is not shown in the file explorer */
 .nav-folder:has(> .nav-folder-title[data-path="project-notebook"]){display:none}
 
-/* round 4, phase 2: section markers (not in the note's text; drawn between section texts, read-only) */
-.pn-sec { font-weight: 600; border-bottom: 1px solid var(--background-modifier-border); padding: 2px 0; margin: 0.4em 0 0.2em; user-select: none; cursor: default; color: var(--text-normal); }
-.pn-sec[data-level="1"] { font-size: 1.45em; }
-.pn-sec[data-level="2"] { font-size: 1.25em; margin-left: 0.6em; }
-.pn-sec[data-level="3"] { font-size: 1.1em; margin-left: 1.2em; }
-.pn-sec[data-level="4"], .pn-sec[data-level="5"], .pn-sec[data-level="6"] { font-size: 1em; margin-left: 1.8em; }
-.pn-sec-rv { margin-top: 0.9em; }
+/* round 4, phase 2: section markers (not in the note's text; drawn between section texts, read-only). Round 5, phase 2
+   (#328, #330): each a header with a fold arrow and a menu; the sections nested frames like the rows of a tree table: a
+   frame per section, its header the frame's shaded first row (a little more shade per level), a subsection's frame inside
+   its parent's, no indent beyond the frames' padding. The rails of the frames around a text line or a header are drawn in
+   its left and right margins (transparent borders --pn-d frames wide); the frames' bottoms by the next header or at the
+   end. The same in Live Preview, Source mode and Reading view; Obsidian's colour variables, so both themes work */
+body { --pn-pad: 6px; --pn-frame: var(--background-modifier-border); }
+.pn-d0 { --pn-d: 0; } .pn-d1 { --pn-d: 1; } .pn-d2 { --pn-d: 2; } .pn-d3 { --pn-d: 3; } .pn-d4 { --pn-d: 4; } .pn-d5 { --pn-d: 5; } .pn-d6 { --pn-d: 6; }
+.pn-framed, .cm-content > .cm-line.pn-framed, .markdown-rendered .pn-rvb.pn-framed {
+  border-left: calc(var(--pn-d) * var(--pn-pad)) solid transparent; border-right: calc(var(--pn-d) * var(--pn-pad)) solid transparent;
+  background-image: repeating-linear-gradient(to right, var(--pn-frame) 0 1px, transparent 1px var(--pn-pad)), repeating-linear-gradient(to left, var(--pn-frame) 0 1px, transparent 1px var(--pn-pad)), linear-gradient(transparent, transparent);
+  background-size: calc(var(--pn-d) * var(--pn-pad)) 100%, calc(var(--pn-d) * var(--pn-pad)) 100%, auto;
+  background-position: left top, right top, 0 0; background-repeat: no-repeat;
+  background-origin: border-box, border-box, padding-box; background-clip: border-box, border-box, padding-box;
+}
+.pn-sec { user-select: none; cursor: default; color: var(--text-normal); background-color: var(--background-primary); font-family: var(--font-text); font-size: var(--font-text-size); line-height: var(--line-height-tight); white-space: normal; text-indent: 0; }
+.pn-sec.is-open-above { padding-top: 0.6em; }
+.pn-sec-closes { padding-bottom: 0.6em; }
+.pn-sec-close { border: 1px solid var(--pn-frame); border-top: none; border-radius: 0 0 4px 4px; padding: 0 calc(var(--pn-pad) - 1px) calc(var(--pn-pad) - 1px); }
+.pn-sec-close.is-inner { padding: 0; height: 4px; }
+.pn-sec-row { display: flex; align-items: center; gap: 0.25em; border: 1px solid var(--pn-frame); border-radius: 4px 4px 0 0; padding: 0.2em 0.3em; background-color: var(--pn-shade); font-weight: 600; }
+.pn-sec-row.pn-lv1 { --pn-shade: color-mix(in srgb, var(--text-normal) 5%, var(--background-primary)); font-size: 1.3em; }
+.pn-sec-row.pn-lv2 { --pn-shade: color-mix(in srgb, var(--text-normal) 9%, var(--background-primary)); font-size: 1.15em; }
+.pn-sec-row.pn-lv3 { --pn-shade: color-mix(in srgb, var(--text-normal) 13%, var(--background-primary)); font-size: 1.05em; }
+.pn-sec-row.pn-lv4 { --pn-shade: color-mix(in srgb, var(--text-normal) 17%, var(--background-primary)); }
+.pn-sec-row.pn-lv5 { --pn-shade: color-mix(in srgb, var(--text-normal) 21%, var(--background-primary)); }
+.pn-sec-row.pn-lv6 { --pn-shade: color-mix(in srgb, var(--text-normal) 25%, var(--background-primary)); }
+.pn-sec-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-sec-btn { flex: none; display: inline-flex; align-items: center; padding: 2px; color: var(--text-muted); cursor: pointer; }
+.pn-sec-btn svg { width: 16px; height: 16px; }
+.pn-sec-more { opacity: 0.6; }
+.pn-sec:hover .pn-sec-more { opacity: 1; }
+.pn-sec-end { background-color: var(--background-primary); padding-bottom: 0.4em; }
+/* a note whose own text is empty: the place above its first section (a click opens a line there) */
+.pn-own-text { color: var(--text-faint); font-family: var(--font-text); font-size: var(--font-ui-small); padding: 0.15em 0; cursor: text; user-select: none; }
+.pn-own-text:hover { color: var(--text-muted); }
+/* Reading view: a block of a section's text carries its frames' rails; our headers in it reach out to the full width */
+.pn-rvb { display: flow-root; --pn-out: var(--pn-d, 0); }
+.pn-rvb > .pn-sec-rv, .pn-rvb > .pn-sec-end-rv { margin-left: calc(var(--pn-out) * -1 * var(--pn-pad)); margin-right: calc(var(--pn-out) * -1 * var(--pn-pad)); }
+.pn-rvb.pn-framed > :first-child:not(.pn-sec-rv):not(.pn-page-top):not(.pn-logh-rv):not(.pn-entry-rv), .pn-rvb > .pn-sec-rv + :not(.pn-sec-rv):not(.pn-sec-end-rv):not(.pn-logh-rv):not(.pn-entry-rv) { margin-top: 0.4em; }
+.pn-sec-rv.pn-hidden { display: none; }
 .pn-sec-error { background: rgba(var(--color-red-rgb), 0.15); }
+/* Round 5, phase 3 (decision 3; #322, #324): a task's log entries in place, after its sections: the Log is a frame like a
+   level 1 section (its header with "+ Add progress note"), each entry a frame inside it whose header row holds the fold
+   arrow, the date, the type, the title (not in the text), an open button and (editor) a ⋯ menu; the entry's text lines
+   carry the rails of both frames. The frames' pieces are the sections' (pn-sec-closes, pn-sec-close, pn-framed) */
+.pn-logh, .pn-entry { user-select: none; cursor: default; color: var(--text-normal); background-color: var(--background-primary); font-family: var(--font-text); font-size: var(--font-text-size); line-height: var(--line-height-tight); white-space: normal; text-indent: 0; }
+.pn-logh.is-open-above, .pn-entry.is-open-above { padding-top: 0.6em; }
+.pn-ent-row { display: flex; align-items: center; gap: 0.4em; border: 1px solid var(--pn-frame); border-radius: 4px 4px 0 0; padding: 0.2em 0.3em; background-color: var(--pn-shade); }
+.pn-ent-row.pn-lv1 { --pn-shade: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-primary)); font-size: 1.3em; font-weight: 600; }
+.pn-ent-row.pn-lv2 { --pn-shade: color-mix(in srgb, var(--interactive-accent) 6%, var(--background-primary)); }
+.pn-logh-name { flex: 1; }
+.pn-logh-add { font-size: var(--font-ui-smaller); font-weight: normal; }
+.pn-logh-empty { color: var(--text-faint); font-size: var(--font-ui-small); padding: 0.3em 0.5em; }
+.pn-entry-date { color: var(--text-muted); font-size: var(--font-ui-smaller); min-width: 6.5em; }
+.pn-entry-kind { font-size: var(--font-ui-smaller); padding: 0 .45em; border-radius: 1em; background: var(--background-modifier-border); }
+.pn-entry-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.pn-entry-lock { font-size: var(--font-ui-smaller); color: var(--text-warning); font-style: italic; }
+.pn-entry-more, .pn-entry-open { opacity: 0.6; }
+.pn-entry:hover .pn-entry-more, .pn-entry:hover .pn-entry-open { opacity: 1; }
+.cm-content > .cm-line.pn-entry-locked { color: var(--text-faint); }
+.pn-entry-locknote { margin: 0.4em 0; padding: 0.4em 0.6em; border-left: 3px solid var(--text-warning); background: var(--background-secondary); font-family: var(--font-interface); font-size: var(--font-ui-small); white-space: normal; user-select: none; }
+.pn-rvb > .pn-logh-rv, .pn-rvb > .pn-entry-rv { margin-left: calc(var(--pn-out) * -1 * var(--pn-pad)); margin-right: calc(var(--pn-out) * -1 * var(--pn-pad)); }
+.pn-rvb > .pn-entry-rv + :not(.pn-sec-rv):not(.pn-sec-end-rv):not(.pn-logh-rv):not(.pn-entry-rv) { margin-top: 0.4em; }
+.pn-rv-hide > :not(.pn-sec-rv):not(.pn-sec-end-rv):not(.pn-page-top):not(.pn-logh-rv):not(.pn-entry-rv) { display: none !important; }
+.pn-logh-rv.pn-hidden, .pn-entry-rv.pn-hidden { display: none; }
 /* Round 4, phase 3 (decision 12): a link to a section the note does not have draws as Obsidian draws a broken link;
    in Source mode the section link's words are drawn after its text, muted */
 a.internal-link.pn-link-broken, .pn-lp-title a.pn-link-broken { color: var(--link-unresolved-color); opacity: var(--link-unresolved-opacity); filter: var(--link-unresolved-filter); text-decoration-style: var(--link-unresolved-decoration-style); }

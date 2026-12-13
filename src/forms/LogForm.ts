@@ -11,7 +11,9 @@ import { today, parsePast, moment } from '../shared/dates';
 export interface LogValues { title: string; date: string; kind: string; text: string }
 export class LogForm extends Modal {
   plugin: ProjectNotebook; task: string; existing: string | null;
-  constructor(plugin: ProjectNotebook, task: string, existing: string | null = null) { super(plugin.app); this.plugin = plugin; this.task = task; this.existing = existing; }
+  // round 5, phase 3 (#323): what follows a new entry made from its task's page (its region gets the cursor)
+  onAdded: ((id: string) => void) | null;
+  constructor(plugin: ProjectNotebook, task: string, existing: string | null = null, onAdded: ((id: string) => void) | null = null) { super(plugin.app); this.plugin = plugin; this.task = task; this.existing = existing; this.onAdded = onAdded; }
   onOpen() {
     const plugin = this.plugin, ex = this.existing, { contentEl } = this;
     this.setTitle(ex ? `Edit log entry: ${plugin.titleOf(ex)}` : `Progress note: ${plugin.titleOf(this.task)}`); contentEl.addClass('pn-logmodal'); contentEl.addClass('pn-form');
@@ -42,7 +44,7 @@ export class LogForm extends Modal {
       busy = true;
       try {
         if (ex) { if (await plugin.saveLogEntryEdit(ex, v, { ...start, text: '' })) { new Notice('Log entry saved'); this.close(); } }
-        else if (await plugin.addLogEntry(this.task, v)) this.close();
+        else { const id = await plugin.addLogEntry(this.task, v); if (id) { this.close(); this.onAdded?.(id); } }
       } finally { busy = false; }
     };
     const onEnter = (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void save(); } };

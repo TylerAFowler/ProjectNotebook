@@ -43,6 +43,7 @@ export async function exportToFiles(host: Host, schema: Schema): Promise<ExportR
       const fileText = await ad.exists(own) ? (fromFiles++, host.workingCopies?.markedText(own) ?? await ad.read(own)) : null;
       let text = fileText ?? store.databaseText(id);
       if (text === null) continue;
+      // (round 5, phase 3: parseBody leaves out a task's log entries held in its open file; each entry is written as its own note)
       const fm = frontMatterText(text); text = fm + markdownOf(parseBody(text.slice(fm.length)));
       text = text.replace(/\[\[([^\]|#^\n]+?)\.pnote(?=[\]|#^])/g, '[[$1');
       await app.vault.create(`${folder}/${id}.md`, text); written++;

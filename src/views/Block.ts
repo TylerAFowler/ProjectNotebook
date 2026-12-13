@@ -16,11 +16,14 @@ export type LiveChild = Block | TaskList;
 // =====================================================================================================
 // Step 11: what the plugin draws. An object's note holds one ```pn-view``` block and a fixed page one ```pn-page```
 // block; the plugin draws everything into it from the type (a plugin update changes a page without rewriting it).
+// Round 5, phase 1 (decisions 1, 2): an object's note holds no block any more; the plugin draws its Block at the top of
+// the note's page, outside the text (editor/pageLayout.ts in the editor, ProjectNotebook.drawPageTop in Reading view).
+// A note whose properties cannot be read keeps every part of its page, its property error bar first.
 // Round 3: the views' pages (`.pnview`) are drawn by PageView with a page Block of their own (no Markdown).
 // A Block is a list of parts; each part works out a small spec and is redrawn only when the spec changes. Task lists
 // are TaskList children with their own drill-down.
 // =====================================================================================================
-interface PartOptions { className?: string; h3?: boolean; always?: boolean }
+interface PartOptions { className?: string; h3?: boolean }
 // a part's spec is any JSON-able value; it is drawn again only when it changes
 interface Part<S = unknown> { wrapper: HTMLDivElement; heading: HTMLElement | null; body: HTMLDivElement; specification: () => S | null | undefined; draw(s: S, el: HTMLDivElement, part: Part<S>): void; signature: string | null; shown: Set<string>; options: PartOptions }
 // the filters of a fixed page (each page uses some)
@@ -60,11 +63,11 @@ export class Block extends MarkdownRenderChild {
     this.dirty = false;
     if (this.mode === 'view' && !this.plugin.exists(this.id)) return;
     DRAW.arch = this.pageArchived() ? null : false;
-    // a note whose properties cannot be read shows only its property error bar (nothing is read from it)
-    const broken = this.mode === 'view' && this.plugin.store.broken.has(this.id);
-    for (const l of this.lists) l.wrapper.toggle(!broken && (!l.options.hideEmpty || !!l.taskList.rowCount || !!l.taskList.stack.length));
+    // round 5, phase 1: a note whose properties cannot be read keeps every part (the page's standard layout, #340): round
+    // 4 showed only its property error bar, so an edit of the text (select all + Delete in Source mode takes the property
+    // block too) hid every drawn part
+    for (const l of this.lists) l.wrapper.toggle(!l.options.hideEmpty || !!l.taskList.rowCount || !!l.taskList.stack.length);
     for (const p of this.parts) {
-      if (broken && !p.options.always) { p.wrapper.hide(); p.signature = null; continue; }
       let s: unknown; try { s = p.specification(); } catch (e) { console.error(e); s = { err: (e as Error).message }; }
       if (s === null || s === undefined) { p.wrapper.hide(); p.signature = null; continue; }
       p.wrapper.show();

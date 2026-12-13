@@ -28,6 +28,7 @@ export const MentionsModel = {
     if (!(store.textPending.has(id) || store.fileTruth.has(id)) || !wc.inDatabase(id)) return null;
     const e = wc.entryOf(id); if (!e || e.state === 'outside') return null;
     const t = wc.markedText(e.path); if (t === null) return null;
+    // (round 5, phase 3: a task's open file also holds its log entries' texts; they are the entries' links, not the task's)
     const b = parseBody(t.slice(frontMatterText(t).length));
     return mentionsOfText(id, b.text, b.sections, x => this.schema.idRe.test(x));
   },
@@ -51,9 +52,9 @@ export const MentionsModel = {
   sectionsNow(note: string): SectionNow[] {
     const f = this.store.file(note), wc = this.workingCopies;
     if (f) {
-      for (const v of this.sectionMarkers.viewsOf(f.path)) { const st = this.sectionMarkers.state(v); if (st?.ready) return st.marks.map(m => ({ id: m.id, level: m.level, name: m.name })); }
+      for (const v of this.sectionMarkers.viewsOf(f.path)) { const st = this.sectionMarkers.state(v); if (st?.ready) return st.marks.filter(m => !m.entry).map(m => ({ id: m.id, level: m.level, name: m.name })); }
       const e = wc.entries.get(f.path);
-      if (e && e.state !== 'outside') { const t = wc.markedText(f.path); if (t !== null) return plainOf(t).marks.map(m => ({ id: m.id, level: m.level, name: m.name })); }
+      if (e && e.state !== 'outside') { const t = wc.markedText(f.path); if (t !== null) return plainOf(t).marks.filter(m => !m.entry).map(m => ({ id: m.id, level: m.level, name: m.name })); }
     }
     return this.database?.sectionsOf(note).map(r => ({ id: r.id, level: r.level, name: r.name })) ?? [];
   },

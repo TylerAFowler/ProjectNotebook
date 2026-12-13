@@ -5,6 +5,7 @@
 import { textKey } from '../objects/propertyValues';
 import type ProjectNotebook from '../ProjectNotebook';
 import { LAST } from '../shared/constants';
+import { today } from '../shared/dates';
 import { plural } from '../shared/util';
 import { Transaction } from './transactions/Transaction';
 
@@ -20,7 +21,17 @@ export const OrderingModel = {
   setOrderIn(transaction: Transaction, t: string, owner: string, n: number | undefined) { if (this.isTask(owner)) transaction.set(t, 'order', n); else if (transaction.linkNotes('TaskIn', t, owner).length) transaction.setLinkAttribute('TaskIn', t, owner, 'order', n); },
   sortList(ids: string[], ordered: boolean, owner?: string | null) {
     const c = (id: string) => textKey(this.store.frontMatter(id)?.created) || LAST, o = (id: string) => { const n = this.orderIn(id, owner); return Number.isFinite(n) && n > 0 ? n : 1e9; };
-    return [...ids].sort((a, b) => ordered ? (o(a) - o(b) || c(a).localeCompare(c(b))) : c(a).localeCompare(c(b)));
+    return [...ids].sort((a, b) => (ordered ? o(a) - o(b) : 0) || c(a).localeCompare(c(b)) || this.titleOf(a).localeCompare(this.titleOf(b)) || a.localeCompare(b));
+  },
+  // Home's sections (13 Dec 2026): overdue, due today, in progress before no status, due date (none last), the lowest
+  // In order number among its ordered projects (none last), title, ID. Held up: blocked before waiting first
+  sortHome(ids: string[], heldUp: boolean) {
+    const now = today(), key = (t: string) => {
+      const due = this.text(t, 'due'), orders = this.containersOf(t).filter(h => this.isOrdered(h)).map(h => this.orderIn(t, h)).filter(n => Number.isFinite(n) && n > 0);
+      return { held: heldUp && this.heldUpAs(t) === 'waiting' ? 1 : 0, when: !due ? 2 : due < now ? 0 : due === now ? 1 : 2, going: this.text(t, 'status') === 'in progress' ? 0 : 1, due: due || LAST, order: orders.length ? Math.min(...orders) : 1e9, title: this.titleOf(t) };
+    };
+    const keys = new Map(ids.map(t => [t, key(t)]));
+    return [...ids].sort((a, b) => { const x = keys.get(a)!, y = keys.get(b)!; return x.held - y.held || x.when - y.when || x.going - y.going || x.due.localeCompare(y.due) || x.order - y.order || x.title.localeCompare(y.title) || a.localeCompare(b); });
   },
   isOrdered(id: string) { return this.store.frontMatter(id)?.ordered === true; },
   // ---------- done, status, order ----------

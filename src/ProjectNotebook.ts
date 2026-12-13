@@ -25,7 +25,11 @@ import { TextDialog } from './dialogs/TextDialog';
 import { livePreviewTitles, redrawLivePreviewTitles } from './editor/livePreview';
 import { TitleLinkSuggest } from './editor/TitleLinkSuggest';
 import { linkCatcher } from './editor/LinkPicker';
-import { SectionMarkers } from './editor/sectionMarkers';
+import { SectionMarkers, foldSection } from './editor/sectionMarkers';
+import { LOG_ID } from './views/logLook';
+import type { EntryInfo } from './views/logLook';
+import { PageLayout } from './editor/pageLayout';
+import { ReadingSections } from './views/ReadingSections';
 import { LogForm } from './forms/LogForm';
 import { NoteForm } from './forms/NoteForm';
 import type { FormName } from './forms/NoteForm';
@@ -80,7 +84,8 @@ import type { Settings as PnSettings } from './settings/Settings';
 import { SettingsTab } from './settings/SettingsTab';
 import { VIEW, PANEL, PNOTE, PNVIEW, PAGE_VIEW, MANAGED, EXCLUDED_ENTRY, STATE_DIR, IN_DATABASE, NOT_IN_PROTOTYPE, BUILT, TYPE_LABEL, KNOWLEDGE, KNOWLEDGE_LABEL, PAGES, RELATIONSHIP_LABEL, PREVIEW_CLOSE_MS } from './shared/constants';
 import { hasMarkChars } from './objects/Section';
-import { iconOr, capitalize, normalizeText, plural, escapeRegExp, sleep, toArray } from './shared/util';
+import type { Mark } from './objects/Section';
+import { iconOr, capitalize, normalizeText, plural, escapeRegExp, sleep, toArray, idOfPath } from './shared/util';
 import { Block } from './views/Block';
 import type { LiveChild } from './views/Block';
 
@@ -112,7 +117,9 @@ class ProjectNotebook extends Plugin implements Host {
   declare database: Database | null; declare layout: Layout;
   declare workingCopies: WorkingCopies; declare closing: boolean; declare viewChanges: number; // phase 5
   declare sectionMarkers: SectionMarkers; // round 4, phase 2: the section markers in our note view (decisions 6-8)
-  declare readingMarks: Map<string, { text: string; lines: { line: number; level: number; name: string; id: string }[] }>;
+  declare pageLayout: PageLayout; // round 5, phase 1: the page's standard layout in the editor (decisions 1, 2)
+  declare readingTops: Map<string, Block>; // round 5, phase 1: the drawn block of each rendering of a Reading view (by docId)
+  declare readingSections: ReadingSections; // round 5, phase 2: the sections in Reading view (headers redrawn from the marks, frames, folding)
   declare Transaction: typeof Transaction; declare StoreView: typeof StoreView; // for the check scripts
   declare TransactionRunner: { lastUndoable(p: ProjectNotebook): number | null; lastRedoable(p: ProjectNotebook): number | null }; // for the check scripts
   declare log: { time: number; event: string; extra: unknown }[]; declare lastInput: number;
@@ -198,8 +205,21 @@ class ProjectNotebook extends Plugin implements Host {
     this.journal = { get history() { return transactions.historyEntries(); }, leftovers: () => transactions.pending() };
     this.workingCopies = new WorkingCopies(this, this.database, this.layout);
     // round 4, phase 2: which editors show a notebook note with sections, and the marks the plugin knows for a file's text
-    this.sectionMarkers = new SectionMarkers({ sectioned: p => this.workingCopies.sectioned(p), known: (p, t) => this.workingCopies.marksFor(p, t), changed: v => { void this.workingCopies.marksChanged(v); this.redrawSectionLinks(); } });
-    this.readingMarks = new Map();
+    this.sectionMarkers = new SectionMarkers({
+      sectioned: p => this.workingCopies.sectioned(p), known: (p, t) => this.workingCopies.marksFor(p, t), changed: v => { void this.workingCopies.marksChanged(v); this.redrawSectionLinks(); }, menu: (v, m, e) => this.sectionMenu(v, m, e),
+      // round 5, phase 3 (decision 3): a task's Log in its editor
+      hasLog: p => this.pageHasLog(p), entry: id => this.entryInfo(id), lockedBy: p => this.entryLockedBy(p), entryMenu: (v, id, e) => this.entryMenu(v, id, e),
+      openEntry: (id, e) => { void this.openId(id, Keymap.isModEvent(e)); }, addEntry: v => this.addEntryFromPage(v), canAdd: p => this.canAddEntry(p), docChanged: v => { const p = this.sectionMarkers.pathOf(v); if (p && this.logRelated(p)) this.scheduleLogRefresh(); },
+      logRelated: p => this.logRelated(p),
+    });
+    this.readingSections = new ReadingSections({
+      marksOf: (p, t) => this.workingCopies.marksFor(p, t) ?? this.sectionMarkers.marksOfText(p, t) ?? [], note: (e, x) => this.note(e, x),
+      hasLog: p => this.pageHasLog(p), entry: id => this.entryInfo(id), canAdd: p => this.canAddEntry(p), openEntry: (id, e) => { void this.openId(id, Keymap.isModEvent(e)); },
+      addEntry: p => { const t = idOfPath(p); if (this.exists(t)) new LogForm(this, t).open(); },
+    });
+    // round 5, phase 1 (decisions 1, 2): the drawn block at the top of a notebook note's page, outside its text
+    this.pageLayout = new PageLayout({ pageOf: p => this.pageOf(p), drawTop: (id, p, doc) => this.drawTop(id, p, doc) });
+    this.readingTops = new Map();
     this.registerDomEvent(window, 'beforeunload', () => { this.closing = true; });
     this.applyBodyClasses();
     for (const t of ['pointerdown', 'keydown'] as const) this.registerDomEvent(document, t, () => { this.lastInput = Date.now(); }, { capture: true });
@@ -221,10 +241,12 @@ class ProjectNotebook extends Plugin implements Host {
     this.installPreviewCloser();
     this.installLinkOpener();
     const block = (mode: 'view' | 'page') => (src: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => { let cfg: Record<string, unknown> = {}; try { cfg = parseYaml(src) || {}; } catch { } ctx.addChild(new Block(this, el, ctx.sourcePath, mode, cfg)); };
-    this.registerMarkdownCodeBlockProcessor('pn-view', block('view'));
+    // round 5, phase 1 (#321): in a notebook note a `pn-view` block is ordinary text (the plugin draws the page's parts
+    // itself, outside the text); a Markdown note of a type outside the prototype keeps round 4's drawing
+    this.registerMarkdownCodeBlockProcessor('pn-view', (src, el, ctx) => { if (ctx.sourcePath.endsWith('.' + PNOTE)) el.createEl('pre').createEl('code', { cls: 'language-pn-view', text: src }); else block('view')(src, el, ctx); });
     this.registerMarkdownCodeBlockProcessor('pn-page', block('page'));
     this.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
-    this.registerEditorExtension([livePreviewTitles(this), this.aliasPickListener(), this.transactions.locks.extension(), linkCatcher(this), this.sectionMarkers.extension()]);
+    this.registerEditorExtension([livePreviewTitles(this), this.aliasPickListener(), this.transactions.locks.extension(), linkCatcher(this), this.pageLayout.extension(), this.sectionMarkers.extension()]);
     this.registerEditorSuggest(new TitleLinkSuggest(this));
     this.commands();
     this.addRibbonIcon(iconOr('book-open', 'folder'), 'Project Notebook: Navigator', () => this.ensurePanel(true));
@@ -286,7 +308,7 @@ class ProjectNotebook extends Plugin implements Host {
     // store was just built from its saved index
     this.registerEvent(this.app.metadataCache.on('changed', f => this.onChanged(f)));
     // Obsidian's index does not read .pnote files, so 'changed' never fires for them: their saves come as 'modify'
-    this.registerEvent(this.app.vault.on('modify', f => { if (f instanceof TFile && f.extension === PNOTE) void this.onChanged(f); }));
+    this.registerEvent(this.app.vault.on('modify', f => { if (f instanceof TFile && f.extension === PNOTE) { void this.onChanged(f); this.readingSections.redraw(f.path); } }));
     this.registerEvent(this.app.vault.on('create', f => { this.store.onCreate(f); this.bump(); }));
     this.registerEvent(this.app.vault.on('delete', f => { this.store.onDelete(f); this.workingCopies.onDelete(f.path); this.bump(); setTimeout(() => this.refreshTrash(), 300); this.pageGone(f.path); }));
     this.registerEvent(this.app.vault.on('rename', (f, old) => { this.store.onRename(f, old); this.workingCopies.onDelete(old); this.bump(); this.pageGone(old); }));
@@ -300,7 +322,7 @@ class ProjectNotebook extends Plugin implements Host {
     // pressing the mouse on the panel makes it the active leaf; redrawing it then would replace the row under the mouse
     // before the button is released, and the click would be lost. Redraw only when the highlighted note changed.
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => { this.updateLive(c => c.dirty); const a = this.mainFile()?.basename || null; if ([...this.panels].some(p => p.lastActive !== a)) this.renderPanels(); }));
-    this.registerEvent(this.app.workspace.on('file-open', f => { this.workingCopies.reconcile(); if (this.refreshing) return; this.trackLeaves(); this.onOpenNav(f); this.renderPanels(); }));
+    this.registerEvent(this.app.workspace.on('file-open', f => { this.workingCopies.reconcile(); this.pageLayout.recheckAll(); if (this.refreshing) return; this.trackLeaves(); this.onOpenNav(f); this.renderPanels(); }));
     await this.refreshTrash();
     this.startMs = Math.round(performance.now() - t0);
     this.timing.started = performance.now();
@@ -384,7 +406,7 @@ class ProjectNotebook extends Plugin implements Host {
     this.addCommand({ id: 'add-section', name: 'Add section at the cursor', checkCallback: chk => inEditor(chk, cm => new TextDialog(this, 'Add section', '', v => this.addSection(cm, v, false)).open()) });
     this.addCommand({ id: 'add-subsection', name: 'Add subsection at the cursor', checkCallback: chk => inEditor(chk, cm => new TextDialog(this, 'Add subsection', '', v => this.addSection(cm, v, true)).open()) });
     this.addCommand({ id: 'rename-section', name: 'Rename this section', checkCallback: chk => { const cm = this.activeSectionEditor(), m = cm ? this.sectionMarkers.current(cm) : null; if (!cm || !m) return false; if (!chk) new TextDialog(this, 'Rename section', m.name, v => { if (!this.sectionMarkers.rename(cm, m.id, v)) new Notice('Not renamed: a section needs a name.'); }).open(); return true; } });
-    this.addCommand({ id: 'delete-section', name: 'Delete this section (its text joins the section above)', checkCallback: chk => { const cm = this.activeSectionEditor(), m = cm ? this.sectionMarkers.current(cm) : null; if (!cm || !m) return false; if (!chk) { const r = this.sectionMarkers.remove(cm, m.id); this.note('section-delete', { id: m.id, r }); if (r === 'has-subsections') new Notice(`Not deleted: "${m.name}" has subsections. Delete them first.`); } return true; } });
+    this.addCommand({ id: 'delete-section', name: 'Delete this section (its text joins the section above)', checkCallback: chk => { const cm = this.activeSectionEditor(), m = cm ? this.sectionMarkers.current(cm) : null; if (!cm || !m) return false; if (!chk) this.deleteSection(cm, m); return true; } });
     onActive('change-title', 'Change title', id => this.frontMatter(id)?.title != null && !!this.nameOf(id), id => new TextDialog(this, 'Change title', this.titleOf(id), v => this.changeTitle(id, v)).open());
     cmd('do', 'Action palette', () => new ActionPalette(this).open(), [{ modifiers: ['Mod', 'Shift'], key: 'P' }]);
     cmd('jump', 'Navigation palette', () => new NavigationPalette(this).open(), [{ modifiers: ['Mod'], key: 'J' }]);
@@ -529,7 +551,7 @@ class ProjectNotebook extends Plugin implements Host {
     if (this.busy) { if (!this._busyT) this._busyT = setInterval(() => { if (!this.busy) { clearInterval(this._busyT!); this._busyT = null; this.scheduleUpdate(); } }, 200); return; }
     // a redraw that took X ms waits 4X (at most 3 s) before the next: during a bulk arrival (sync, a copy) Obsidian
     // indexes twice as fast with fewer redraws of a big page; one change still redraws at once
-    const run = () => { const t0 = performance.now(); this.updateLive(); this.renderPanels(); this._lastEnd = performance.now(); this._gap = Math.min(3000, 4 * (this._lastEnd - t0)); this._raf = null; clearTimeout(this._sweepT); this._sweepT = setTimeout(() => this.rules.sweep(), 1500); };
+    const run = () => { const t0 = performance.now(); this.updateLive(); this.renderPanels(); this.pageLayout.recheckAll(); this.refreshLogs(); this._lastEnd = performance.now(); this._gap = Math.min(3000, 4 * (this._lastEnd - t0)); this._raf = null; clearTimeout(this._sweepT); this._sweepT = setTimeout(() => this.rules.sweep(), 1500); };
     const wait = Math.max(0, (this._lastEnd || 0) + (this._gap || 0) - performance.now());
     const go = () => { this._raf = window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 500 }) : window.requestAnimationFrame(run); };
     if (wait > 0) { this._raf = -1; setTimeout(go, wait); } else go();
@@ -698,8 +720,76 @@ class ProjectNotebook extends Plugin implements Host {
     if (!id) new Notice(name.trim() ? 'Not added: no section above at the level before it.' : 'Not added: a section needs a name.');
     return id;
   }
-  // Reading views of this file drawn again (a section renamed or removed changes no text)
-  rerenderReading(path: string) { this.readingMarks.delete(path); this.app.workspace.iterateAllLeaves(l => { const v = l.view; if (v instanceof MarkdownView && v.file?.path === path && v.getMode() === 'preview') v.previewMode.rerender(true); }); }
+  deleteSection(cm: EditorView, m: Mark) {
+    const r = this.sectionMarkers.remove(cm, m.id); this.note('section-delete', { id: m.id, r });
+    if (r === 'has-subsections') new Notice(`Not deleted: "${m.name}" has subsections. Delete them first.`);
+    return r;
+  }
+  // round 5, phase 2 (#328): a section header's ⋯ menu in the editor: round 4's UI for that section
+  sectionMenu(cm: EditorView, m: Mark, e: MouseEvent) {
+    const menu = new Menu();
+    menu.addItem(i => i.setTitle('Rename').setIcon('pencil').onClick(() => new TextDialog(this, 'Rename section', m.name, v => { if (!this.sectionMarkers.rename(cm, m.id, v)) new Notice('Not renamed: a section needs a name.'); }).open()));
+    menu.addItem(i => i.setTitle('Add subsection').setIcon('list-plus').onClick(() => new TextDialog(this, 'Add subsection', '', v => {
+      const id = this.sectionMarkers.addSubsectionOf(cm, m.id, v); this.note('section-add', { id, name: v, sub: true, of: m.id });
+      if (!id) new Notice(v.trim() ? 'Not added: sections nest six levels deep at most.' : 'Not added: a section needs a name.');
+    }).open()));
+    menu.addItem(i => i.setTitle('Delete').setIcon('trash-2').onClick(() => this.deleteSection(cm, m)));
+    this.note('section-menu', { id: m.id });
+    menu.showAtMouseEvent(e);
+  }
+  // Reading views of this file drawn again (a section renamed or removed changes no text): their headers redrawn from the
+  // marks (round 5, phase 2; round 4 rendered them in full)
+  rerenderReading(path: string) { this.readingSections.redraw(path); }
+  // ---------- log entries in place (round 5, phase 3; decision 3; #322-327) ----------
+  // a task's page: its Log is drawn after its sections (in the editor and in Reading view)
+  private logPages = new Set<string>();
+  pageHasLog(path: string): boolean {
+    if (!path.endsWith('.' + PNOTE) || !this.workingCopies) return false;
+    if (this.logPages.has(path)) return true;
+    const yes = this.workingCopies.hasLog(idOfPath(path)); if (yes) this.logPages.add(path); return yes;
+  }
+  logRelated(path: string) { return this.pageHasLog(path) || (path.endsWith('.' + PNOTE) && this.nameOf(idOfPath(path)) === 'LogEntry'); }
+  canAddEntry(path: string) { const id = idOfPath(path); return this.exists(id) && !this.archived(id); }
+  // an entry's header: its date, type and title (never in the text), and whether its region on its task's page is
+  // read-only (its text has changes not saved yet in its own tab, #326)
+  entryInfo(id: string): EntryInfo { return { date: this.text(id, 'date') || '', kind: this.text(id, 'kind') || '', title: this.titleOf(id), locked: this.workingCopies.ownTextModified(id) }; }
+  // an entry's own page while its text has changes on its task's page: read-only there (#326); the task's title
+  entryLockedBy(path: string): string | null {
+    if (!path.endsWith('.' + PNOTE) || !this.workingCopies) return null;
+    const id = idOfPath(path); if (this.nameOf(id) !== 'LogEntry') return null;
+    const task = this.workingCopies.taskOfEntry(id);
+    return task && this.workingCopies.regionModified(task, id) ? this.titleOf(task) : null;
+  }
+  // an entry header's ⋯ in the editor (#324): Open, Edit details (round 4's form), Delete
+  entryMenu(_cm: EditorView, id: string, e: MouseEvent) {
+    const menu = new Menu();
+    menu.addItem(i => i.setTitle('Open').setIcon('external-link').onClick(() => { void this.openId(id); }));
+    if (!this.archived(id)) menu.addItem(i => i.setTitle('Edit details').setIcon('pencil').onClick(() => this.openEdit(id)));
+    menu.addItem(i => i.setTitle('Delete').setIcon('trash-2').onClick(() => { void this.deleteAny(id); }));
+    this.note('entry-menu', { id });
+    menu.showAtMouseEvent(e);
+  }
+  // "+ Add progress note" under the Log header (#323): round 4's form; the new entry's region (drawn at the top of the Log
+  // once the transaction has written it into this editor) gets the cursor at the end of its text
+  addEntryFromPage(cm: EditorView) {
+    const path = this.sectionMarkers.pathOf(cm), task = path ? idOfPath(path) : null; if (!task || !this.exists(task)) return;
+    this.note('entry-add-open', { task });
+    new LogForm(this, task, null, id => this.focusEntry(cm, id)).open();
+  }
+  focusEntry(cm: EditorView, id: string) {
+    const go = (n: number) => {
+      const st = this.sectionMarkers.state(cm), r = st?.ready ? SectionMarkers.regionOf(st.marks, id, cm.state.doc.length) : null;
+      if (!r) { if (n < 20) window.setTimeout(() => go(n + 1), 50); else this.note('entry-focus', { id, found: false }); return; }
+      const text = cm.state.doc.sliceString(r.from, r.to), at = r.from + text.replace(/\n+$/, '').length;
+      cm.dispatch({ selection: { anchor: at }, scrollIntoView: true, effects: [foldSection.of({ id, fold: false }), foldSection.of({ id: LOG_ID, fold: false })] }); cm.focus();
+      this.note('entry-focus', { id, found: true, at });
+    };
+    go(0);
+  }
+  // typing in a notebook editor: the read-only state of an entry in its other place follows (#326), once per burst
+  private logRefreshT: number | null = null;
+  scheduleLogRefresh() { if (this.logRefreshT !== null) return; this.logRefreshT = window.setTimeout(() => { this.logRefreshT = null; this.refreshLogs(); }, 0); }
+  refreshLogs() { this.sectionMarkers?.refreshLogs(); this.readingSections?.redrawLogs(); }
   async refreshViews(id: string, t: string | null) {
     const f = this.fileOf(id); if (!f) return;
     for (let i = 0; i < 40 && t != null && this.titleOf(id) !== t; i++) await sleep(50);
@@ -862,37 +952,45 @@ class ProjectNotebook extends Plugin implements Host {
   // Round 4, phase 2: a notebook note's section headers (not in its text) drawn before the block each section starts in,
   // from the marks the plugin keeps for that text (the working copy's: the database's names, or ones changed through our
   // UI and not committed yet). Round 4, phase 4: no "+ Add progress note" under a Log header any more (a task's log
-  // entries are objects, drawn in its pn-view block with that button)
+  // entries are objects, drawn in its drawn block with that button). Round 5, phase 1: the drawn block at the top.
+  // Round 5, phase 2: the headers, frames and folding by views/ReadingSections (every block of the rendering redrawn)
   postProcess(el: HTMLElement, ctx: MarkdownPostProcessorContext) {
     for (const a of el.querySelectorAll<HTMLElement>('a.internal-link[data-href]')) this.titleLink(a);
     const id = ctx.sourcePath.split('/').pop()!.replace(/\.(md|pnote)$/, '');
-    this.drawSectionHeaders(el, ctx, id);
+    if (ctx.sourcePath.endsWith('.pnote') && this.workingCopies?.sectioned(ctx.sourcePath)) this.readingSections.add(el, ctx);
+    this.drawPageTop(el, ctx, id);
   }
-  // the headers of the sections starting in this rendered block: those whose first line is after the previous block's
-  // last line and not after this block's last line; the last block also gets the sections after it (empty ones at the end)
-  drawSectionHeaders(el: HTMLElement, ctx: MarkdownPostProcessorContext, id: string) {
-    const path = ctx.sourcePath; if (!path.endsWith('.pnote') || !this.workingCopies?.sectioned(path)) return;
+  // ---------- the whole page (round 5, phase 1; decisions 1, 2; #319-321) ----------
+  // the note whose page the plugin draws for a file: a notebook note (a .pnote of a type the plugin draws), else null
+  pageOf(path: string): string | null {
+    if (!path.endsWith('.' + PNOTE) || !this.store) return null;
+    const id = path.split('/').pop()!.slice(0, -(PNOTE.length + 1)); return this.nameOf(id) ? id : null;
+  }
+  // the drawn block (views/Dashboard's parts, the same as round 4's pn-view block drew), loaded into an element of its own
+  drawTop(id: string, path: string, doc: Document = activeDocument) {
+    const el = doc.createElement('div'); el.className = 'pn-page-top markdown-rendered'; el.dataset.id = id;
+    const b = new Block(this, el, path, 'view'); b.load();
+    return { el, unload: () => b.unload() };
+  }
+  // Reading view: the drawn block in the property block's own element, after it (Obsidian renders the note's properties
+  // as the first block of the text; its element is re-rendered only when the properties change), so the block sits
+  // where the editor draws it, below the properties, whatever the text below does; a note with no property block gets
+  // it before its first block. One per rendering of the note (ctx.docId): a block drawn again replaces the one before.
+  // Drawn after the section headers, before any of them in the same element
+  drawPageTop(el: HTMLElement, ctx: MarkdownPostProcessorContext, id: string) {
+    const path = ctx.sourcePath; if (this.pageOf(path) !== id) return;
     const info = ctx.getSectionInfo(el); if (!info) return;
-    let c = this.readingMarks.get(path);
-    if (!c || c.text !== info.text) {
-      // the marks of the text shown: the plugin's for that text, else an open editor's of the note with that text (Reading
-      // view can show typing not saved yet)
-      const marks = this.workingCopies.marksFor(path, info.text) ?? this.sectionMarkers.marksOfText(path, info.text) ?? [];
-      const lineOf = (pos: number) => { let n = 0; for (let i = info.text.indexOf('\n'); i >= 0 && i < pos; i = info.text.indexOf('\n', i + 1)) n++; return n; };
-      c = { text: info.text, lines: marks.map(m => ({ line: lineOf(m.pos), level: m.level, name: m.name, id: m.id })) };
-      this.readingMarks.set(path, c);
-    }
-    if (!c.lines.length) return;
-    const lines = info.text.split('\n');
-    let prev = info.lineStart - 1; while (prev >= 0 && !lines[prev]!.trim()) prev--;
-    let next = info.lineEnd + 1; while (next < lines.length && !lines[next]!.trim()) next++;
-    const last = next >= lines.length;
-    const header = (m: { level: number; name: string; id: string }) => { const d = createDiv({ cls: 'pn-sec pn-sec-rv' }); d.dataset.level = String(m.level); d.dataset.id = m.id; d.dataset.name = m.name; d.createSpan({ cls: 'pn-sec-name', text: m.name || '(no name)' }); return d; };
-    el.querySelectorAll(':scope > .pn-sec-rv').forEach(x => x.remove());
-    const before = c.lines.filter(m => m.line > prev && m.line <= info.lineEnd), after = last ? c.lines.filter(m => m.line > info.lineEnd) : [];
-    for (const m of [...before].reverse()) el.prepend(header(m));
-    for (const m of after) el.append(header(m));
-    if (before.length || after.length) this.note('section-headers', { id, lines: [info.lineStart, info.lineEnd], before: before.map(m => m.name), after: after.map(m => m.name) });
+    const fm = frontMatterText(info.text), fmLines = fm ? fm.split('\n').length - (fm.endsWith('\n') ? 1 : 0) : 0;
+    let first: boolean;
+    if (fmLines) first = info.lineStart === 0;
+    else { const lines = info.text.split('\n'); let k = 0; while (k < lines.length && !lines[k]!.trim()) k++; first = info.lineStart <= k; }
+    if (!first) return;
+    const top = createDiv({ cls: 'pn-page-top' }); top.dataset.id = id;
+    if (fmLines) el.insertBefore(top, el.querySelector(':scope > .pn-sec-rv, :scope > .pn-sec-end-rv')); else el.prepend(top);
+    const b = new Block(this, top, path, 'view'); ctx.addChild(b);
+    const old = this.readingTops.get(ctx.docId); if (old && old !== b) { old.unload(); old.containerEl.remove(); }
+    this.readingTops.set(ctx.docId, b); b.register(() => { if (this.readingTops.get(ctx.docId) === b) this.readingTops.delete(ctx.docId); });
+    this.note('page-top', { id, mode: 'reading', at: fmLines ? 'properties' : 'first-block', lines: [info.lineStart, info.lineEnd] });
   }
   // §4a U14: Obsidian draws a bare [[ID]] as the ID (and [[ID#Heading]] as "ID > Heading"); those words become the
   // title. Words typed by hand ([[ID|this task]]) are left as written.

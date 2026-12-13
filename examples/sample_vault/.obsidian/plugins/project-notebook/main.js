@@ -36,10 +36,10 @@ __export(ProjectNotebook_exports, {
   default: () => ProjectNotebook_default
 });
 module.exports = __toCommonJS(ProjectNotebook_exports);
-var import_obsidian46 = require("obsidian");
+var import_obsidian50 = require("obsidian");
 var nodePath3 = __toESM(require("path"));
-var import_state6 = require("@codemirror/state");
-var import_view5 = require("@codemirror/view");
+var import_state7 = require("@codemirror/state");
+var import_view6 = require("@codemirror/view");
 
 // src/components/NavigatorPanel.ts
 var import_obsidian3 = require("obsidian");
@@ -195,8 +195,8 @@ function linksTo(plugin, parent, ids, empty = "\u2014") {
 }
 var formatDate = (d) => d ? moment(d).format("ddd D MMM YYYY") : "";
 var shortDate = (d) => d ? moment(d).format("D MMM") : "";
-function drawBadValue(parent, shown) {
-  return parent.createSpan({ cls: "pn-badval", text: `\u26A0 ${shown}` });
+function drawBadValue(parent, shown2) {
+  return parent.createSpan({ cls: "pn-badval", text: `\u26A0 ${shown2}` });
 }
 var readValue = (plugin, id, k, fmt = (s) => s) => plugin.bad(id, k) ? [plugin.shown(id, k), true] : fmt(plugin.text(id, k) || "");
 function drawValue(parent, v) {
@@ -414,9 +414,9 @@ var NavigatorPanel = class extends import_obsidian3.ItemView {
     if (top === "meetings") {
       const d = (m) => plugin.dateKey(m), now = today(), all = plugin.ofName("Meeting");
       const list = [...all.filter((m) => d(m) >= now && d(m) !== LAST).sort((a, b) => d(a).localeCompare(d(b))), ...all.filter((m) => d(m) < now).sort((a, b) => d(b).localeCompare(d(a))), ...all.filter((m) => d(m) === LAST)];
-      const shown = list.slice(0, MEETINGS_IN_PANEL).map(fn);
-      if (list.length > MEETINGS_IN_PANEL) shown.push({ key: "g:more", label: `All ${list.length} meetings\u2026`, id: plugin.page("meetings"), noKids: true, more: true });
-      return shown;
+      const shown2 = list.slice(0, MEETINGS_IN_PANEL).map(fn);
+      if (list.length > MEETINGS_IN_PANEL) shown2.push({ key: "g:more", label: `All ${list.length} meetings\u2026`, id: plugin.page("meetings"), noKids: true, more: true });
+      return shown2;
     }
     return [];
   }
@@ -983,12 +983,26 @@ var LinkPicker = class extends import_obsidian5.SuggestModal {
 // src/objects/Section.ts
 var MARK = "\uFDD0";
 var SEP = "\uFDD1";
-var cleanName = (n) => n.replace(/[\uFDD0\uFDD1\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+var ENTRY = "\uFDD2";
+var cleanName = (n) => n.replace(/[\uFDD0\uFDD1\uFDD2\r\n]+/g, " ").replace(/\s+/g, " ").trim();
 var markLine = (s) => `${MARK}${s.id ?? ""}${SEP}${s.level}${SEP}${cleanName(s.name)}
 `;
 var MARK_RE = /\uFDD0([^\uFDD0\uFDD1\n]*)\uFDD1([1-6])\uFDD1([^\uFDD0\uFDD1\n]*)\n/g;
-var hasMarkChars = (t) => /[\uFDD0\uFDD1]/.test(t);
-function parseBody(body) {
+var hasMarkChars = (t) => /[\uFDD0\uFDD1\uFDD2]/.test(t);
+function splitLog(text) {
+  const k = text.indexOf(ENTRY);
+  if (k < 0) return { note: text, entries: [] };
+  const entries = [];
+  for (const part of text.slice(k + 1).split(ENTRY)) {
+    const nl = part.indexOf("\n");
+    entries.push(nl < 0 ? { id: part, text: "" } : { id: part.slice(0, nl), text: part.slice(nl + 1) });
+  }
+  return { note: text.slice(0, k), entries };
+}
+var joinLog = (note, entries) => note + entries.map((e) => `${ENTRY}${e.id}
+${e.text}`).join("");
+function parseBody(full) {
+  const body = splitLog(full).note;
   const out = { text: "", sections: [] };
   let at = 0, cur = null;
   for (const m of body.matchAll(MARK_RE)) {
@@ -1030,21 +1044,35 @@ function spaced(b) {
   return { text: fix[0], sections: b.sections.map((s, i) => ({ ...s, text: fix[i + 1] })) };
 }
 function plainOf(text) {
-  const marks = [];
+  const marks = [], { note, entries } = splitLog(text);
   let out = "", at = 0;
-  for (const m of text.matchAll(MARK_RE)) {
-    out += text.slice(at, m.index);
+  for (const m of note.matchAll(MARK_RE)) {
+    out += note.slice(at, m.index);
     marks.push({ id: m[1], level: Number(m[2]), name: m[3], pos: out.length });
     at = m.index + m[0].length;
   }
-  return { text: out + text.slice(at), marks };
+  out += note.slice(at);
+  for (const e of entries) {
+    out += "\n";
+    marks.push({ id: e.id, level: 0, name: "", pos: out.length, entry: true });
+    out += e.text;
+  }
+  return { text: out, marks };
 }
 function markedOf(text, marks, bodyStart) {
   if (hasMarkChars(text)) return null;
-  let out = "", at = 0;
+  let out = "", at = 0, inLog = false;
   for (const m of marks) {
     if (m.pos < at || m.pos < bodyStart || m.pos > text.length || !m.id) return null;
-    out += text.slice(at, m.pos) + markLine(m);
+    if (m.entry) {
+      if (m.pos - 1 < at || text[m.pos - 1] !== "\n") return null;
+      out += text.slice(at, m.pos - 1) + `${ENTRY}${m.id}
+`;
+      inLog = true;
+    } else {
+      if (inLog) return null;
+      out += text.slice(at, m.pos) + markLine(m);
+    }
     at = m.pos;
   }
   return out + text.slice(at);
@@ -1444,7 +1472,7 @@ var TitledView = class extends import_obsidian6.MarkdownView {
     if (s?.pnRefresh && result) result.history = false;
     const f = this.file;
     if (f?.extension === PNOTE && this.getMode() === "preview") {
-      this.plugin.readingMarks?.delete(f.path);
+      this.plugin.readingSections?.forget(f.path);
       this.previewMode.rerender(true);
     }
   }
@@ -1519,11 +1547,12 @@ var TextDialog = class extends import_obsidian7.Modal {
 // src/forms/LogForm.ts
 var import_obsidian8 = require("obsidian");
 var LogForm = class extends import_obsidian8.Modal {
-  constructor(plugin, task, existing = null) {
+  constructor(plugin, task, existing = null, onAdded = null) {
     super(plugin.app);
     this.plugin = plugin;
     this.task = task;
     this.existing = existing;
+    this.onAdded = onAdded;
   }
   onOpen() {
     const plugin = this.plugin, ex = this.existing, { contentEl } = this;
@@ -1542,7 +1571,7 @@ var LogForm = class extends import_obsidian8.Modal {
     row.createSpan({ text: "Date " });
     const di = row.createEl("input", { type: "text", value: start.date });
     const cal = row.createEl("input", { type: "date", attr: { max: today(), tabindex: "-1" } });
-    const shown = row.createSpan({ cls: "pn-date-shown" });
+    const shown2 = row.createSpan({ cls: "pn-date-shown" });
     row.createSpan({ text: "  Type " });
     const sel = row.createEl("select", { cls: "dropdown" });
     for (const t of kinds) sel.createEl("option", { text: t, value: t });
@@ -1553,17 +1582,17 @@ var LogForm = class extends import_obsidian8.Modal {
     const check = () => {
       const d = parsePast(di.value);
       if (!d) {
-        shown.setText("");
+        shown2.setText("");
         err.setText(`"${di.value}" is not a date I know. Try today, yesterday, fri, 3 days ago or 2026-11-25.`);
         return null;
       }
       if (d.isAfter(moment(), "day")) {
-        shown.setText("");
+        shown2.setText("");
         err.setText(`No future dates: plans go in the due date, What's needed, or a "next" entry dated today.`);
         return null;
       }
       err.setText("");
-      shown.setText("\u2192 " + d.format("ddd D MMM YYYY"));
+      shown2.setText("\u2192 " + d.format("ddd D MMM YYYY"));
       return d;
     };
     di.oninput = check;
@@ -1598,7 +1627,13 @@ var LogForm = class extends import_obsidian8.Modal {
             new import_obsidian8.Notice("Log entry saved");
             this.close();
           }
-        } else if (await plugin.addLogEntry(this.task, v)) this.close();
+        } else {
+          const id = await plugin.addLogEntry(this.task, v);
+          if (id) {
+            this.close();
+            this.onAdded?.(id);
+          }
+        }
       } finally {
         busy = false;
       }
@@ -2121,11 +2156,10 @@ function Dashboard(block) {
   block.part(null, () => {
     const es = plugin.propErrors(id);
     return es.length ? es : null;
-  }, (es, el) => drawPropErrors(plugin, id, es, el), { className: "pn-errbar", always: true });
+  }, (es, el) => drawPropErrors(plugin, id, es, el), { className: "pn-errbar" });
   block.part(null, () => factsSpecification(plugin, id), (s, el) => drawFacts(plugin, id, s, el), { className: "pn-facts" });
   if (name === "Task") {
     block.list("Subtasks", { list: "subtasks" });
-    logPart(block, id);
     return;
   }
   if (name === "LogEntry") return;
@@ -2205,34 +2239,6 @@ function Dashboard(block) {
     });
     return;
   }
-}
-var LOG_LINES = 3;
-function logPart(block, task) {
-  const plugin = block.plugin;
-  block.part("Log", () => ({ arch: plugin.archived(task), rows: plugin.logEntriesOf(task).map((e) => {
-    const t = plugin.logEntryText(e).split("\n"), lines = t.slice(0, LOG_LINES);
-    return { id: e, date: plugin.text(e, "date") || "", kind: plugin.text(e, "kind") || "", title: plugin.titleOf(e), lines, more: t.length > LOG_LINES };
-  }) }), (s, el, part) => {
-    if (!s.rows.length) el.createDiv({ cls: "pn-empty", text: "No progress notes yet." });
-    const list = el.createDiv({ cls: "pn-log" });
-    for (const r of s.rows) {
-      const row = list.createDiv({ cls: "pn-log-entry", attr: { "data-id": r.id } });
-      part.shown.add(r.id);
-      const head = row.createDiv({ cls: "pn-log-head" });
-      head.createSpan({ cls: "pn-log-date", text: r.date ? shortDate(r.date) + " " + r.date.slice(0, 4) : "\u2014" });
-      head.createSpan({ cls: "pn-tag pn-log-kind", text: r.kind || "\u2014" });
-      linkTo(plugin, head, r.id, r.title, "pn-log-title");
-      if (r.lines.some((l) => l.trim())) {
-        const tx = row.createDiv({ cls: "pn-log-text" });
-        tx.setText(r.lines.join("\n") + (r.more ? "\n\u2026" : ""));
-      }
-      row.onclick = (e) => {
-        if (e.target.closest("a")) return;
-        void plugin.openId(r.id, e.ctrlKey || e.metaKey);
-      };
-    }
-    if (!s.arch) addButton(el, "+ Add progress note", () => new LogForm(plugin, task).open(), "pn-add pn-log-add");
-  }, { className: "pn-logpart" });
 }
 var inPrototype = (name) => IN_DATABASE.includes(name);
 function notInPrototype(block, heading) {
@@ -2521,9 +2527,9 @@ function Index(block) {
       if (!s.rows.length) emptyHint(plugin, el, "No projects yet.", "+ New project", () => plugin.openNewForm("Project", {}));
       else drawTable(plugin, el, ["Project", "Next action", "Where I left off"], s.rows, part);
     });
-    block.list("Mine", { list: "mine", show: "open", empty: "Nothing here yet." });
-    block.list("Waiting on others", { list: "waiting", show: "open" }, { hideEmpty: true });
-    block.list("Others waiting on me", { list: "waitingOnMe", show: "open" }, { hideEmpty: true });
+    block.list("Open", { list: "open", show: "open", empty: "Nothing here yet." });
+    block.list("Needed by others", { list: "neededByOthers", show: "open" }, { hideEmpty: true });
+    block.list("Held up", { list: "heldUp", show: "open" }, { hideEmpty: true });
     if (!inPrototype("Meeting")) notInPrototype(block, "Upcoming meetings");
     else block.part("Upcoming meetings", () => {
       const now = today(), work = (m) => {
@@ -2877,7 +2883,8 @@ var TaskList = class extends import_obsidian14.MarkdownRenderChild {
     if (k) this.plugin.updateLive((c) => c !== this && c.stateKey?.() === k);
   }
   update(force) {
-    if (!force && !nearView(this.root)) {
+    const hiddenEmpty = !!this.parentBlock && !this.rowCount && !this.stack.length;
+    if (!force && !hiddenEmpty && !nearView(this.root)) {
       this.dirty = true;
       this.plugin.stats.skipped = (this.plugin.stats.skipped || 0) + 1;
       return;
@@ -2972,10 +2979,11 @@ var TaskList = class extends import_obsidian14.MarkdownRenderChild {
     } else {
       const inl = plugin.tasks().filter((t) => plugin.inList(t, list, host) && showOk(t) && !plugin.archived(t));
       const inSet = new Set(inl);
-      rows = plugin.sortList(inl.filter((t) => {
+      const top = inl.filter((t) => {
         const p = plugin.parentOf(t);
         return !(p && inSet.has(p));
-      }), false);
+      });
+      rows = ["open", "neededByOthers", "heldUp"].includes(list) ? plugin.sortHome(top, list === "heldUp") : plugin.sortList(top, false);
     }
     const ordered = barFor ? plugin.isOrdered(barFor) : false;
     if (barFor) {
@@ -2999,7 +3007,7 @@ var TaskList = class extends import_obsidian14.MarkdownRenderChild {
         return hdr;
       }]);
     }
-    const addText = level ? `+ Add subtask to ${plugin.titleOf(level)}` : list === "subtasks" ? "+ Add subtask" : list === "meeting" ? "+ Add action item" : ["home", "mine", "noHome"].includes(list) ? "+ Add task" : null;
+    const addText = level ? `+ Add subtask to ${plugin.titleOf(level)}` : list === "subtasks" ? "+ Add subtask" : list === "meeting" ? "+ Add action item" : ["home", "open", "noHome"].includes(list) ? "+ Add task" : null;
     const stepParent = level || (list === "subtasks" ? host : null);
     head.push(["top", JSON.stringify([addText, level, host, stepParent]), () => {
       const top = createDiv({ cls: "pn-topbar" });
@@ -3229,14 +3237,8 @@ var Block = class extends import_obsidian15.MarkdownRenderChild {
     this.dirty = false;
     if (this.mode === "view" && !this.plugin.exists(this.id)) return;
     DRAW.arch = this.pageArchived() ? null : false;
-    const broken = this.mode === "view" && this.plugin.store.broken.has(this.id);
-    for (const l of this.lists) l.wrapper.toggle(!broken && (!l.options.hideEmpty || !!l.taskList.rowCount || !!l.taskList.stack.length));
+    for (const l of this.lists) l.wrapper.toggle(!l.options.hideEmpty || !!l.taskList.rowCount || !!l.taskList.stack.length);
     for (const p of this.parts) {
-      if (broken && !p.options.always) {
-        p.wrapper.hide();
-        p.signature = null;
-        continue;
-      }
       let s;
       try {
         s = p.specification();
@@ -3652,14 +3654,186 @@ var TitleLinkSuggest = class extends import_obsidian21.EditorSuggest {
 };
 
 // src/editor/sectionMarkers.ts
-var import_obsidian22 = require("obsidian");
+var import_obsidian24 = require("obsidian");
 var import_state3 = require("@codemirror/state");
 var import_view3 = require("@codemirror/view");
+
+// src/views/sectionLook.ts
+var import_obsidian22 = require("obsidian");
+var MAX_LEVEL = 6;
+var depthClass = (d) => `pn-d${Math.max(0, Math.min(MAX_LEVEL, d))}`;
+function framedClasses(depth) {
+  return depth > 0 ? ["pn-framed", depthClass(depth)] : [];
+}
+function bottoms(parent, n) {
+  let c = parent;
+  for (let i = 0; i < n; i++) {
+    c = c.createDiv({ cls: "pn-sec-close" });
+    if (i === n - 1) c.addClass("is-inner");
+  }
+}
+function sectionHeader(doc, s) {
+  const d = doc.createElement("div");
+  d.className = ["pn-sec", s.reading ? "pn-sec-rv" : "", "pn-framed", depthClass(s.level - 1), s.folded ? "is-folded" : ""].filter(Boolean).join(" ");
+  d.dataset.level = String(s.level);
+  d.dataset.id = s.id;
+  d.dataset.prev = String(s.prev);
+  if (s.reading) d.dataset.name = s.name;
+  const closing = s.prev >= s.level ? s.prev - s.level + 1 : 0;
+  if (closing) bottoms(d.createDiv({ cls: "pn-sec-closes" }), closing);
+  else d.addClass("is-open-above");
+  const row = d.createDiv({ cls: `pn-sec-row pn-lv${Math.min(MAX_LEVEL, s.level)}` });
+  const fold = row.createSpan({ cls: "pn-sec-btn pn-sec-fold clickable-icon", attr: { "aria-label": s.folded ? "Unfold" : "Fold" } });
+  (0, import_obsidian22.setIcon)(fold, s.folded ? "chevron-right" : "chevron-down");
+  row.createSpan({ cls: "pn-sec-name", text: s.name || "(no name)" });
+  const button2 = (el, fn) => {
+    el.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      fn(e);
+    });
+  };
+  button2(fold, s.onFold);
+  if (!s.reading && s.onMenu) {
+    const more = row.createSpan({ cls: "pn-sec-btn pn-sec-more clickable-icon", attr: { "aria-label": "Section menu" } });
+    (0, import_obsidian22.setIcon)(more, "more-horizontal");
+    button2(more, s.onMenu);
+  }
+  if (s.onClick) {
+    const fn = s.onClick;
+    d.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      fn(e);
+    });
+  }
+  return d;
+}
+function sectionEnd(doc, depth, reading) {
+  const d = doc.createElement("div");
+  d.className = `pn-sec-end${reading ? " pn-sec-end-rv" : ""}`;
+  d.dataset.depth = String(depth);
+  if (depth > 0) bottoms(d, depth);
+  return d;
+}
+function endOf(marks, k) {
+  const lv = marks[k].level;
+  for (let j = k + 1; j < marks.length; j++) if (marks[j].level <= lv) return j;
+  return -1;
+}
+function shown(marks, folded) {
+  const visible = [], prev = [];
+  let hideTo = -1, last = 0;
+  marks.forEach((m, k) => {
+    const vis = hideTo < 0 || k >= hideTo;
+    if (vis) hideTo = -1;
+    visible.push(vis);
+    prev.push(vis ? last : 0);
+    if (vis) {
+      last = m.level;
+      if (folded.has(m.id)) {
+        const e = endOf(marks, k);
+        hideTo = e < 0 ? marks.length : e;
+      }
+    }
+  });
+  return { visible, prev, endDepth: last };
+}
+
+// src/views/logLook.ts
+var import_obsidian23 = require("obsidian");
+var LOG_ID = "pn-log";
+function bottoms2(parent, n) {
+  let c = parent;
+  for (let i = 0; i < n; i++) {
+    c = c.createDiv({ cls: "pn-sec-close" });
+    if (i === n - 1) c.addClass("is-inner");
+  }
+}
+var button = (el, fn) => {
+  el.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  el.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    fn(e);
+  });
+};
+function frameTop(d, level, prev) {
+  const closing = prev >= level ? prev - level + 1 : 0;
+  if (closing) bottoms2(d.createDiv({ cls: "pn-sec-closes" }), closing);
+  else d.addClass("is-open-above");
+}
+function logHeader(doc, s) {
+  const d = doc.createElement("div");
+  d.className = ["pn-logh", s.reading ? "pn-logh-rv" : "", s.folded ? "is-folded" : ""].filter(Boolean).join(" ");
+  d.dataset.prev = String(s.prev);
+  d.dataset.count = String(s.count);
+  frameTop(d, 1, s.prev);
+  const row = d.createDiv({ cls: "pn-ent-row pn-lv1" });
+  const fold = row.createSpan({ cls: "pn-sec-btn pn-logh-fold clickable-icon", attr: { "aria-label": s.folded ? "Unfold" : "Fold" } });
+  (0, import_obsidian23.setIcon)(fold, s.folded ? "chevron-right" : "chevron-down");
+  button(fold, s.onFold);
+  row.createSpan({ cls: "pn-logh-name", text: "Log" });
+  if (s.canAdd) {
+    const add = row.createEl("button", { cls: "pn-tbtn pn-logh-add", text: "+ Add progress note" });
+    button(add, s.onAdd);
+  }
+  if (!s.count) d.createDiv({ cls: "pn-logh-empty pn-framed pn-d1", text: "No progress notes yet." });
+  return d;
+}
+function entryHeader(doc, s) {
+  const d = doc.createElement("div");
+  d.className = ["pn-entry", s.reading ? "pn-entry-rv" : "", "pn-framed", "pn-d1", s.folded ? "is-folded" : "", s.info.locked ? "is-locked" : ""].filter(Boolean).join(" ");
+  d.dataset.id = s.id;
+  d.dataset.prev = String(s.prev);
+  frameTop(d, 2, s.prev);
+  const row = d.createDiv({ cls: "pn-ent-row pn-lv2" });
+  const fold = row.createSpan({ cls: "pn-sec-btn pn-entry-fold clickable-icon", attr: { "aria-label": s.folded ? "Unfold" : "Fold" } });
+  (0, import_obsidian23.setIcon)(fold, s.folded ? "chevron-right" : "chevron-down");
+  button(fold, s.onFold);
+  row.createSpan({ cls: "pn-entry-date", text: s.info.date ? `${shortDate(s.info.date)} ${s.info.date.slice(0, 4)}` : "\u2014" });
+  row.createSpan({ cls: "pn-tag pn-entry-kind", text: s.info.kind || "\u2014" });
+  row.createSpan({ cls: "pn-entry-title", text: s.info.title });
+  if (s.info.locked) row.createSpan({ cls: "pn-entry-lock", text: "being edited in another tab" });
+  const open = row.createSpan({ cls: "pn-sec-btn pn-entry-open clickable-icon", attr: { "aria-label": "Open as its own note" } });
+  (0, import_obsidian23.setIcon)(open, "external-link");
+  button(open, s.onOpen);
+  if (!s.reading && s.onMenu) {
+    const more = row.createSpan({ cls: "pn-sec-btn pn-entry-more clickable-icon", attr: { "aria-label": "Log entry menu" } });
+    (0, import_obsidian23.setIcon)(more, "more-horizontal");
+    button(more, s.onMenu);
+  }
+  if (s.onClick) {
+    const fn = s.onClick;
+    d.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      fn(e);
+    });
+  }
+  return d;
+}
+function lockNote(doc, task) {
+  const d = doc.createElement("div");
+  d.className = "pn-entry-locknote";
+  d.createEl("strong", { text: "Being edited in another tab: " });
+  d.appendText(`this entry's text has changes not saved yet on the page of ${task}, so it is read-only here until they are saved there (Ctrl+S, or closing that tab) or undone.`);
+  return d;
+}
+
+// src/editor/sectionMarkers.ts
 var setMarks = import_state3.StateEffect.define();
 var ownChange = import_state3.Annotation.define();
 var USER = ["input", "delete", "move", "undo", "redo", "select"];
 var isUser = (tr) => USER.some((u) => tr.isUserEvent(u));
 var EDITS = ["input", "delete", "move", "undo", "redo"];
+var foldSection = import_state3.StateEffect.define();
+var refreshLog = import_state3.StateEffect.define();
 var SectionMarkers = class _SectionMarkers {
   constructor(host) {
     this.views = /* @__PURE__ */ new Set();
@@ -3670,7 +3844,7 @@ var SectionMarkers = class _SectionMarkers {
     this.host = host;
     this.field = import_state3.StateField.define({
       create: (state) => {
-        const path = state.field(import_obsidian22.editorInfoField, false)?.file?.path;
+        const path = state.field(import_obsidian24.editorInfoField, false)?.file?.path;
         if (!path || !host.sectioned(path)) return { marks: [], ready: false };
         const m = host.known(path, state.doc.toString());
         return m ? { marks: m.map((x) => ({ ...x })), ready: true } : { marks: [], ready: false };
@@ -3679,11 +3853,11 @@ var SectionMarkers = class _SectionMarkers {
         for (const e of tr.effects) if (e.is(setMarks)) return { marks: e.value.marks.map((x) => ({ ...x })), ready: e.value.ready };
         if (!tr.docChanged) return v;
         if (!v.ready && !tr.annotation(ownChange)) {
-          const path2 = tr.state.field(import_obsidian22.editorInfoField, false)?.file?.path, k = path2 && host.sectioned(path2) ? host.known(path2, tr.startState.doc.toString()) : null;
+          const path2 = tr.state.field(import_obsidian24.editorInfoField, false)?.file?.path, k = path2 && host.sectioned(path2) ? host.known(path2, tr.startState.doc.toString()) : null;
           if (k) return { marks: k.map((m) => ({ ...m, pos: tr.changes.mapPos(m.pos, -1) })), ready: true };
         }
         if (isUser(tr) || tr.annotation(ownChange)) return { marks: v.marks.map((m) => ({ ...m, pos: tr.changes.mapPos(m.pos, -1) })), ready: v.ready };
-        const path = tr.state.field(import_obsidian22.editorInfoField, false)?.file?.path, now = tr.state.doc.toString();
+        const path = tr.state.field(import_obsidian24.editorInfoField, false)?.file?.path, now = tr.state.doc.toString();
         if (path && host.sectioned(path)) {
           const known = host.known(path, now);
           if (known) return { marks: known.map((x) => ({ ...x })), ready: true };
@@ -3704,9 +3878,82 @@ var SectionMarkers = class _SectionMarkers {
         return { marks: v.marks.map((m) => ({ ...m, pos: m.pos <= a ? m.pos : m.pos >= was.length - b ? m.pos + d : a })), ready: v.ready };
       }
     });
+    this.folds = import_state3.StateField.define({
+      create: () => /* @__PURE__ */ new Set(),
+      update: (v, tr) => {
+        const effs = tr.effects.filter((e) => e.is(foldSection));
+        let cur = v;
+        if (effs.length) {
+          const n = new Set(v);
+          for (const e of effs) {
+            if (e.value.fold) n.add(e.value.id);
+            else n.delete(e.value.id);
+          }
+          cur = n;
+        }
+        if (!cur.size) return cur;
+        const st = tr.state.field(this.field, false);
+        if (!st?.ready) return /* @__PURE__ */ new Set();
+        const items = this.itemsOf(tr.state, st.marks);
+        if ([...cur].some((id) => !items.some((m) => m.id === id))) cur = new Set([...cur].filter((id) => items.some((m) => m.id === id)));
+        if (effs.length || !tr.docChanged && !tr.selection) return cur;
+        const heads = tr.state.selection.ranges.map((r) => r.head);
+        for (const id of [...cur]) {
+          const r = _SectionMarkers.foldRange(items, id, tr.state.doc);
+          if (r && heads.some((h) => h >= r.from && h <= r.to)) {
+            const n = new Set(cur);
+            n.delete(id);
+            cur = n;
+          }
+        }
+        return cur;
+      }
+    });
+    this.logVer = import_state3.StateField.define({ create: () => 0, update: (v, tr) => tr.effects.some((e) => e.is(refreshLog)) ? v + 1 : v });
   }
   pathOf(v) {
-    return v.state.field(import_obsidian22.editorInfoField, false)?.file?.path ?? null;
+    return v.state.field(import_obsidian24.editorInfoField, false)?.file?.path ?? null;
+  }
+  // ---------- round 5, phase 3: the page's outline (sections, then the Log and its entries) ----------
+  static items(marks, log, len) {
+    const out = marks.filter((m) => !m.entry).map((m) => ({ id: m.id, level: m.level, pos: m.pos, kind: "section", mark: m }));
+    if (!log) return out;
+    const ents = marks.filter((m) => m.entry);
+    out.push({ id: LOG_ID, level: 1, pos: ents[0]?.pos ?? len, kind: "log", mark: null });
+    for (const m of ents) out.push({ id: m.id, level: 2, pos: m.pos, kind: "entry", mark: m });
+    return out;
+  }
+  itemsOf(state, marks) {
+    const p = state.field(import_obsidian24.editorInfoField, false)?.file?.path;
+    return _SectionMarkers.items(marks, !!p && this.host.hasLog(p), state.doc.length);
+  }
+  // where the Log starts in the text (the first entry's separator; the end when it has none): sections and their UI stop there
+  static logStart(marks, len) {
+    const e = marks.find((m) => m.entry);
+    return e ? e.pos - 1 : len;
+  }
+  // an entry's region: from its mark to the separator of the next entry (or the end)
+  static regionOf(marks, id, len) {
+    const k = marks.findIndex((m) => m.entry && m.id === id);
+    if (k < 0) return null;
+    const next = marks[k + 1];
+    return { from: marks[k].pos, to: next ? next.pos - 1 : len };
+  }
+  // an entry's text in this editor (null: it has no such region)
+  regionText(v, id) {
+    const st = v.state.field(this.field, false);
+    if (!st?.ready) return null;
+    const r = _SectionMarkers.regionOf(st.marks, id, v.state.doc.length);
+    return r ? v.state.doc.sliceString(r.from, r.to) : null;
+  }
+  // the Log's headers drawn again in every editor whose page has a Log or is an entry's (after the database or another tab changed)
+  // (the editors of tasks' pages and of entries' own pages; the effect only counts, and the headers are drawn again only
+  // where they differ)
+  refreshLogs() {
+    for (const v of this.views) {
+      const p = this.pathOf(v);
+      if (p && this.host.logRelated(p)) v.dispatch({ effects: refreshLog.of(null) });
+    }
   }
   state(v) {
     return v.state.field(this.field, false) ?? null;
@@ -3771,42 +4018,162 @@ var SectionMarkers = class _SectionMarkers {
     });
     return k;
   }
+  // the text a folded section hides: from its text's start to the end of its last line (its subsections included)
+  // (round 5, phase 3: over the page's outline; the Log with no entries, at the end, ends nothing)
+  static foldRange(items, id, doc) {
+    const k = items.findIndex((m) => m.id === id);
+    if (k < 0) return null;
+    const e = endOf(items, k), endItem = e < 0 ? null : items[e];
+    const from = Math.min(items[k].pos, doc.length), to = Math.min(doc.length, !endItem || endItem.kind === "log" && endItem.pos >= doc.length ? doc.length : endItem.pos - 1);
+    return { from, to: Math.max(from, to) };
+  }
   // ATX headings typed in the text (outside code, as Obsidian reads them), each with whether its level fits where it is
   static typedHeadings(state, marks) {
     const doc = state.doc, all = doc.toString();
     if (!all.includes("#")) return [];
     const start = frontMatterText(all).length, body = all.slice(start), lines = linesOf(body), out = [];
-    const firstLine = doc.lineAt(start).number + (start > 0 && doc.lineAt(start).from !== start ? 1 : 0);
+    const firstLine = doc.lineAt(start).number + (start > 0 && doc.lineAt(start).from !== start ? 1 : 0), logAt = _SectionMarkers.logStart(marks, doc.length);
     for (const h of scanLines(lines).headings) {
       if (!h.atx) continue;
       const l = doc.line(firstLine + h.line);
+      if (l.from >= logAt && marks.some((m) => m.entry)) continue;
       out.push({ line: l.number, from: l.from, to: l.to, level: h.level, name: cleanName(h.text), fits: levelFits(marks.filter((m) => m.pos <= l.from), h.level) });
     }
     return out;
   }
   // ---------- the extension ----------
   extension() {
-    const field = this.field;
+    const field = this.field, folds = this.folds, logVer = this.logVer, host = this.host;
+    const toggle = (v, id) => this.toggleFold(v, id), menu = (v, m, e) => this.host.menu(v, m, e), openOwn = (v) => this.openOwnText(v);
     class Marker extends import_view3.WidgetType {
-      constructor(m) {
+      constructor(m, prev, folded) {
         super();
         this.m = m;
+        this.prev = prev;
+        this.folded = folded;
       }
       eq(o) {
-        return o.m.id === this.m.id && o.m.name === this.m.name && o.m.level === this.m.level;
+        return o.m.id === this.m.id && o.m.name === this.m.name && o.m.level === this.m.level && o.prev === this.prev && o.folded === this.folded;
       }
       toDOM(view) {
-        const d = createDiv({ cls: "pn-sec" });
-        d.dataset.level = String(this.m.level);
-        d.dataset.id = this.m.id;
-        d.createSpan({ cls: "pn-sec-name", text: this.m.name || "(no name)" });
-        d.addEventListener("mousedown", (e) => {
-          e.preventDefault();
-          const s = view.state.field(field, false)?.marks.find((x) => x.id === this.m.id);
-          if (s) {
-            view.dispatch({ selection: { anchor: s.pos }, scrollIntoView: true });
+        return sectionHeader(view.dom.ownerDocument, {
+          id: this.m.id,
+          level: this.m.level,
+          name: this.m.name,
+          prev: this.prev,
+          folded: this.folded,
+          reading: false,
+          onFold: () => toggle(view, this.m.id),
+          onMenu: (e) => {
+            const s = view.state.field(field, false)?.marks.find((x) => x.id === this.m.id);
+            if (s) menu(view, s, e);
+          },
+          // a click on a header: the cursor at the start of its section's text (a folded section unfolds)
+          onClick: () => {
+            const s = view.state.field(field, false)?.marks.find((x) => x.id === this.m.id);
+            if (!s) return;
+            view.dispatch({ selection: { anchor: s.pos }, scrollIntoView: true, effects: foldSection.of({ id: s.id, fold: false }) });
             view.focus();
           }
+        });
+      }
+      ignoreEvent() {
+        return true;
+      }
+    }
+    class LogHead extends import_view3.WidgetType {
+      constructor(prev, folded, count, canAdd) {
+        super();
+        this.prev = prev;
+        this.folded = folded;
+        this.count = count;
+        this.canAdd = canAdd;
+      }
+      eq(o) {
+        return o.prev === this.prev && o.folded === this.folded && o.count === this.count && o.canAdd === this.canAdd;
+      }
+      toDOM(view) {
+        return logHeader(view.dom.ownerDocument, { prev: this.prev, folded: this.folded, reading: false, count: this.count, canAdd: this.canAdd, onFold: () => toggle(view, LOG_ID), onAdd: () => host.addEntry(view) });
+      }
+      ignoreEvent() {
+        return true;
+      }
+    }
+    class EntryHead extends import_view3.WidgetType {
+      constructor(id, info, prev, folded) {
+        super();
+        this.id = id;
+        this.info = info;
+        this.prev = prev;
+        this.folded = folded;
+      }
+      eq(o) {
+        return o.id === this.id && o.prev === this.prev && o.folded === this.folded && JSON.stringify(o.info) === JSON.stringify(this.info);
+      }
+      toDOM(view) {
+        return entryHeader(view.dom.ownerDocument, {
+          id: this.id,
+          info: this.info,
+          prev: this.prev,
+          folded: this.folded,
+          reading: false,
+          onFold: () => toggle(view, this.id),
+          onOpen: (e) => host.openEntry(this.id, e),
+          onMenu: (e) => host.entryMenu(view, this.id, e),
+          // a click on the header: the cursor at the start of the entry's text (a folded entry unfolds)
+          onClick: () => {
+            const s = view.state.field(field, false)?.marks.find((x) => x.entry && x.id === this.id);
+            if (!s) return;
+            view.dispatch({ selection: { anchor: s.pos }, scrollIntoView: true, effects: [foldSection.of({ id: s.id, fold: false }), foldSection.of({ id: LOG_ID, fold: false })] });
+            view.focus();
+          }
+        });
+      }
+      ignoreEvent() {
+        return true;
+      }
+    }
+    class LockNote extends import_view3.WidgetType {
+      constructor(task) {
+        super();
+        this.task = task;
+      }
+      eq(o) {
+        return o.task === this.task;
+      }
+      toDOM(view) {
+        return lockNote(view.dom.ownerDocument, this.task);
+      }
+      ignoreEvent() {
+        return true;
+      }
+    }
+    class End extends import_view3.WidgetType {
+      constructor(depth) {
+        super();
+        this.depth = depth;
+      }
+      eq(o) {
+        return o.depth === this.depth;
+      }
+      toDOM(view) {
+        return sectionEnd(view.dom.ownerDocument, this.depth, false);
+      }
+      ignoreEvent() {
+        return true;
+      }
+    }
+    class OwnText extends import_view3.WidgetType {
+      eq() {
+        return true;
+      }
+      toDOM(view) {
+        const d = view.dom.ownerDocument.createElement("div");
+        d.className = "pn-own-text";
+        d.createSpan({ cls: "pn-own-text-hint", text: "Text above the sections: click to write" });
+        d.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          openOwn(view);
         });
         return d;
       }
@@ -3814,10 +4181,62 @@ var SectionMarkers = class _SectionMarkers {
         return true;
       }
     }
-    const markers = import_view3.EditorView.decorations.compute([field], (state) => {
-      const st = state.field(field);
-      return import_view3.Decoration.set(st.ready ? st.marks.filter((m) => m.pos <= state.doc.length).map((m) => import_view3.Decoration.widget({ widget: new Marker(m), block: true, side: -1 }).range(m.pos)) : [], true);
+    const itemsOf = (state, marks) => this.itemsOf(state, marks);
+    const replaced = (state) => {
+      const st = state.field(field), f = state.field(folds);
+      if (!st.ready || !f.size) return import_view3.Decoration.none;
+      const items = itemsOf(state, st.marks), vis = shown(items, f).visible, out = [];
+      for (let k = 0; k < items.length; k++) {
+        if (!vis[k] || !f.has(items[k].id)) continue;
+        const r = _SectionMarkers.foldRange(items, items[k].id, state.doc);
+        if (r && r.to > r.from) out.push(import_view3.Decoration.replace({ block: true }).range(r.from, r.to));
+      }
+      return import_view3.Decoration.set(out, true);
+    };
+    const markers = import_view3.EditorView.decorations.compute([field, folds, logVer], (state) => {
+      const st = state.field(field), path = state.field(import_obsidian24.editorInfoField, false)?.file?.path ?? null;
+      const out = [], len = state.doc.length;
+      const by = path ? host.lockedBy(path) : null;
+      if (by !== null) out.push(import_view3.Decoration.widget({ widget: new LockNote(by), block: true, side: -4e3 }).range(_SectionMarkers.bodyStart(state.doc)));
+      const log = !!path && st.ready && host.hasLog(path);
+      if (!st.ready || !st.marks.length && !log) return import_view3.Decoration.set(out, true);
+      const f = state.field(folds), items = _SectionMarkers.items(st.marks, log, len), sh = shown(items, f);
+      const ents = st.marks.filter((m) => m.entry).length;
+      items.forEach((m, k) => {
+        if (!sh.visible[k] || m.pos > len) return;
+        if (m.kind === "section") out.push(import_view3.Decoration.widget({ widget: new Marker(m.mark, sh.prev[k], f.has(m.id)), block: true, side: -1 }).range(m.pos));
+        else if (m.kind === "log") out.push(import_view3.Decoration.widget({ widget: new LogHead(sh.prev[k], f.has(m.id), ents, host.canAdd(path)), block: true, side: ents ? -3 : 2 }).range(m.pos));
+        else out.push(import_view3.Decoration.widget({ widget: new EntryHead(m.id, host.entry(m.id), sh.prev[k], f.has(m.id)), block: true, side: -2 }).range(m.pos));
+      });
+      if (sh.endDepth > 0) out.push(import_view3.Decoration.widget({ widget: new End(sh.endDepth), block: true, side: log && !ents ? 3 : 1 }).range(len));
+      const top = _SectionMarkers.bodyStart(state.doc), first = st.marks.find((m) => !m.entry);
+      if (first && first.pos === top && top <= len) out.push(import_view3.Decoration.widget({ widget: new OwnText(), block: true, side: -5e3 }).range(top));
+      return import_view3.Decoration.set(out, true);
     });
+    const hidden = import_view3.EditorView.decorations.compute([field, folds], replaced);
+    const atomic = import_view3.EditorView.atomicRanges.of((view) => replaced(view.state));
+    const frames = import_view3.ViewPlugin.fromClass(class {
+      constructor(v) {
+        this.decorations = this.build(v);
+      }
+      update(u) {
+        if (u.docChanged || u.viewportChanged || u.startState.field(field, false) !== u.state.field(field, false) || u.startState.field(logVer, false) !== u.state.field(logVer, false)) this.decorations = this.build(u.view);
+      }
+      build(v) {
+        const st = v.state.field(field, false);
+        if (!st?.ready || !st.marks.length) return import_view3.Decoration.none;
+        const out = [], doc = v.state.doc, lockedIds = new Set(st.marks.filter((m) => m.entry && host.entry(m.id).locked).map((m) => m.id));
+        for (const { from, to } of v.visibleRanges) {
+          for (let pos = from; pos <= to; ) {
+            const l = doc.lineAt(pos), k = _SectionMarkers.sectionAt(st.marks, l.from), m = k >= 0 ? st.marks[k] : null;
+            if (m?.entry) out.push(import_view3.Decoration.line({ class: [...framedClasses(2), "pn-entry-line", lockedIds.has(m.id) ? "pn-entry-locked" : ""].filter(Boolean).join(" ") }).range(l.from));
+            else if (m) out.push(import_view3.Decoration.line({ class: framedClasses(m.level).join(" ") }).range(l.from));
+            pos = l.to + 1;
+          }
+        }
+        return import_view3.Decoration.set(out, true);
+      }
+    }, { decorations: (p) => p.decorations });
     const errors = import_view3.ViewPlugin.fromClass(class {
       constructor(v) {
         this.decorations = this.build(v);
@@ -3833,6 +4252,11 @@ var SectionMarkers = class _SectionMarkers {
     }, { decorations: (p) => p.decorations });
     const protect = import_state3.EditorState.transactionFilter.of((tr) => {
       if (!tr.docChanged || tr.annotation(ownChange) || !EDITS.some((u) => tr.isUserEvent(u))) return tr;
+      const path = tr.startState.field(import_obsidian24.editorInfoField, false)?.file?.path ?? null;
+      if (path && host.lockedBy(path) !== null) {
+        this.log.push({ at: Date.now(), event: "locked-refused", extra: { path } });
+        return [];
+      }
       const st = tr.startState.field(field, false);
       if (!st?.ready) return tr;
       let marked = false;
@@ -3840,7 +4264,20 @@ var SectionMarkers = class _SectionMarkers {
         if (hasMarkChars(ins.toString())) marked = true;
       });
       if (marked) return [];
-      const doc = tr.startState.doc, zones = st.marks.filter((m) => m.pos > 0 && m.pos <= doc.length && doc.sliceString(m.pos - 1, m.pos) === "\n").map((m) => [m.pos - 1, m.pos]);
+      const doc = tr.startState.doc;
+      for (const m of st.marks) {
+        if (!m.entry || !host.entry(m.id).locked) continue;
+        const r = _SectionMarkers.regionOf(st.marks, m.id, doc.length);
+        let hit = false;
+        tr.changes.iterChanges((fA, tA) => {
+          if (tA >= r.from && fA <= r.to) hit = true;
+        });
+        if (hit) {
+          this.log.push({ at: Date.now(), event: "locked-refused", extra: { path, entry: m.id } });
+          return [];
+        }
+      }
+      const zones = st.marks.filter((m) => m.pos > 0 && m.pos <= doc.length && doc.sliceString(m.pos - 1, m.pos) === "\n").map((m) => [m.pos - 1, m.pos]);
       if (!zones.length) return tr;
       const ue = tr.annotation(import_state3.Transaction.userEvent) ?? null;
       let touched = false, cursorAt = null;
@@ -3875,6 +4312,7 @@ var SectionMarkers = class _SectionMarkers {
       return spec;
     });
     const shortcut = import_view3.EditorView.updateListener.of((u) => {
+      if (u.docChanged) host.docChanged(u.view);
       if (!u.docChanged || u.transactions.some((t) => t.annotation(ownChange)) || !u.transactions.some(isUser)) return;
       const st = u.state.field(field, false);
       if (!st?.ready) {
@@ -3893,7 +4331,7 @@ var SectionMarkers = class _SectionMarkers {
         views.delete(view);
       } };
     });
-    return [field, markers, errors, protect, shortcut, track];
+    return [field, folds, logVer, markers, hidden, atomic, frames, errors, protect, shortcut, track];
   }
   // ---------- changes made by the plugin (the shortcut, our UI) ----------
   newId(view, marks) {
@@ -3962,6 +4400,7 @@ var SectionMarkers = class _SectionMarkers {
     const st = view.state.field(this.field, false);
     if (!st?.ready) return null;
     const head = view.state.selection.main.head, k = _SectionMarkers.sectionAt(st.marks, head), cur = k >= 0 ? st.marks[k].level : 0;
+    if (k >= 0 && st.marks[k].entry) return null;
     const level = Math.min(6, Math.max(1, sub ? cur + 1 : cur || 1));
     const line = view.state.doc.lineAt(Math.max(head, _SectionMarkers.bodyStart(view.state.doc)));
     if (!levelFits(st.marks.filter((m) => m.pos <= line.from), level)) return null;
@@ -3990,17 +4429,351 @@ var SectionMarkers = class _SectionMarkers {
     this.host.changed(view);
     return "removed";
   }
+  // ---------- round 5, phase 2: folding, a subsection from a header's menu, the note's own text ----------
+  folded(view) {
+    return view.state.field(this.folds, false) ?? /* @__PURE__ */ new Set();
+  }
+  // fold or unfold a section in this editor; a cursor in the text being hidden moves to just above the section (the end
+  // of the text before it), so the fold is not undone at once
+  toggleFold(view, id, fold) {
+    const st = view.state.field(this.field, false), items = st?.ready ? this.itemsOf(view.state, st.marks) : [];
+    if (!st?.ready || !items.some((m) => m.id === id)) return false;
+    const on = fold ?? !this.folded(view).has(id), r = _SectionMarkers.foldRange(items, id, view.state.doc);
+    const spec = { effects: foldSection.of({ id, fold: on }) };
+    if (on && r) {
+      const head = view.state.selection.main.head;
+      if (head >= r.from && head <= r.to) {
+        const top = _SectionMarkers.bodyStart(view.state.doc);
+        if (r.from - 1 >= top && r.from > 0) spec.selection = { anchor: r.from - 1 };
+        else if (r.to < view.state.doc.length) spec.selection = { anchor: r.to + 1 };
+      }
+    }
+    view.dispatch(spec);
+    this.log.push({ at: Date.now(), event: on ? "fold" : "unfold", extra: { id } });
+    if (this.log.length > 100) this.log.shift();
+    return true;
+  }
+  // a header's menu, "Add subsection": a new last subsection of that section (one level deeper, after its existing
+  // subsections), with an empty line of its own and the cursor in it; the section unfolded. Our UI, as addSection
+  addSubsectionOf(view, id, name) {
+    const st = view.state.field(this.field, false);
+    if (!st?.ready || !cleanName(name)) return null;
+    const k = st.marks.findIndex((m) => m.id === id);
+    if (k < 0) return null;
+    const level = st.marks[k].level + 1;
+    if (level > 6) return null;
+    const e = endOf(st.marks, k), doc = view.state.doc, nid = this.newId(view, st.marks);
+    const at = e < 0 ? doc.length : st.marks[e].pos, pos = e < 0 ? doc.length + 1 : at;
+    const marks = [...st.marks.map((m) => ({ ...m, pos: e >= 0 && m.pos >= at ? m.pos + 1 : m.pos })), { id: nid, level, name: cleanName(name), pos }].sort((a, b) => a.pos - b.pos || (a.id === nid ? -1 : b.id === nid ? 1 : 0));
+    view.dispatch({ changes: { from: at, insert: "\n" }, selection: { anchor: pos }, scrollIntoView: true, effects: [setMarks.of({ marks, ready: true }), foldSection.of({ id, fold: false })], annotations: [ownChange.of(true), import_state3.Transaction.addToHistory.of(false)] });
+    this.syncTwins(view);
+    this.host.changed(view);
+    view.focus();
+    return nid;
+  }
+  // the drawn place above the first section: a line opened there for the note's own text (the first section moves down),
+  // the cursor on it; a blank line after it when the first section's text starts with text (else Markdown would join the
+  // two into one paragraph, and Reading view would draw the section's header above both). Kept out of the undo history,
+  // like the shortcut (#234): the line break before a section cannot be deleted, so Undo could not take it back
+  openOwnText(view) {
+    const st = view.state.field(this.field, false);
+    if (!st?.ready || !st.marks.length) return false;
+    const doc = view.state.doc, top = _SectionMarkers.bodyStart(doc);
+    if (st.marks[0].pos !== top || st.marks[0].entry) return false;
+    const insert = top < doc.length && doc.lineAt(top).text.trim() ? "\n\n" : "\n";
+    const marks = st.marks.map((m) => ({ ...m, pos: m.pos + insert.length }));
+    view.dispatch({ changes: { from: top, insert }, selection: { anchor: top }, scrollIntoView: true, effects: setMarks.of({ marks, ready: true }), annotations: [ownChange.of(true), import_state3.Transaction.addToHistory.of(false)] });
+    this.syncTwins(view);
+    view.focus();
+    this.log.push({ at: Date.now(), event: "own-text", extra: { top } });
+    if (this.log.length > 100) this.log.shift();
+    return true;
+  }
   // the section the cursor is in (for the commands), or null in the note's own text
   current(view) {
     const st = view.state.field(this.field, false);
     if (!st?.ready) return null;
     const k = _SectionMarkers.sectionAt(st.marks, view.state.selection.main.head);
-    return k >= 0 ? st.marks[k] : null;
+    return k >= 0 && !st.marks[k].entry ? st.marks[k] : null;
+  }
+};
+
+// src/editor/pageLayout.ts
+var import_obsidian25 = require("obsidian");
+var import_state4 = require("@codemirror/state");
+var import_view4 = require("@codemirror/view");
+var recheckPage = import_state4.StateEffect.define();
+var NONE = { id: null, path: null, top: 0 };
+var PageLayout = class _PageLayout {
+  constructor(host) {
+    this.views = /* @__PURE__ */ new Set();
+    // the drawn block of each editor, kept while the editor lives: CodeMirror drops a widget's DOM when it scrolls out of
+    // view and asks for it again later; the same block comes back (its lists keep their state)
+    this.drawn = /* @__PURE__ */ new Map();
+    this.host = host;
+    this.field = import_state4.StateField.define({
+      create: (state) => this.pageOfState(state),
+      update: (v, tr) => {
+        if (tr.effects.some((e) => e.is(recheckPage))) return this.pageOfState(tr.state);
+        if (!tr.docChanged) return v;
+        const path = _PageLayout.pathOf(tr.state);
+        if (path !== v.path) return this.pageOfState(tr.state);
+        if (!v.id) return v;
+        return { ...v, top: _PageLayout.topMoved(v.top, tr) };
+      }
+    });
+  }
+  static pathOf(state) {
+    return state.field(import_obsidian25.editorInfoField, false)?.file?.path ?? null;
+  }
+  // where the note's text starts: after its properties (the start of the file when it has none)
+  static topOf(state) {
+    const d = state.doc;
+    return frontMatterText(d.sliceString(0, Math.min(d.length, 2e4))).length;
+  }
+  // a change after the properties leaves the top where it is; one in or next to them reads it again
+  static topMoved(top, tr) {
+    let near = false;
+    tr.changes.iterChangedRanges((fromA) => {
+      if (fromA <= top) near = true;
+    });
+    return near ? _PageLayout.topOf(tr.state) : top;
+  }
+  pageOfState(state) {
+    const path = _PageLayout.pathOf(state), id = path ? this.host.pageOf(path) : null;
+    return id ? { id, path, top: _PageLayout.topOf(state) } : { ...NONE, path };
+  }
+  // an editor whose page is not what it shows now (the note became known after the editor was made): looked at again
+  recheck(view) {
+    const st = view.state.field(this.field, false);
+    if (!st) return;
+    const path = _PageLayout.pathOf(view.state), id = path ? this.host.pageOf(path) : null;
+    if (st.path !== path || st.id !== id) view.dispatch({ effects: recheckPage.of(null) });
+  }
+  recheckAll() {
+    for (const v of this.views) this.recheck(v);
+  }
+  // the drawn block for this editor and note (the one kept, or a new one)
+  topFor(view, id, path) {
+    const d = this.drawn.get(view);
+    if (d && d.id === id) return d.el;
+    d?.unload();
+    const n = { id, ...this.host.drawTop(id, path, view.dom.ownerDocument) };
+    this.drawn.set(view, n);
+    return n.el;
+  }
+  forget(view) {
+    this.drawn.get(view)?.unload();
+    this.drawn.delete(view);
+    this.views.delete(view);
+  }
+  extension() {
+    const field = this.field, topFor = (view, id, path) => this.topFor(view, id, path);
+    class TopWidget extends import_view4.WidgetType {
+      constructor(id, path) {
+        super();
+        this.id = id;
+        this.path = path;
+      }
+      eq(o) {
+        return o.id === this.id && o.path === this.path;
+      }
+      toDOM(view) {
+        return topFor(view, this.id, this.path);
+      }
+      // the block is kept for its editor (drawn again when scrolled back), so nothing is undone here
+      destroy() {
+      }
+      ignoreEvent() {
+        return true;
+      }
+    }
+    const regions = import_view4.EditorView.decorations.compute([field], (state) => {
+      const s = state.field(field);
+      if (!s.id || !s.path) return import_view4.Decoration.none;
+      const at = Math.min(s.top, state.doc.length), lineStart = at === 0 || state.doc.sliceString(at - 1, at) === "\n";
+      return import_view4.Decoration.set([import_view4.Decoration.widget({ widget: new TopWidget(s.id, s.path), block: true, side: lineStart ? -1e4 : 1e4 }).range(at)]);
+    });
+    const track = import_view4.ViewPlugin.define((view) => {
+      this.views.add(view);
+      window.setTimeout(() => this.recheck(view), 0);
+      return { destroy: () => this.forget(view) };
+    });
+    return [field, regions, track];
+  }
+};
+
+// src/views/ReadingSections.ts
+var import_obsidian26 = require("obsidian");
+var OURS = ":scope > .pn-sec-rv, :scope > .pn-sec-end-rv, :scope > .pn-logh-rv, :scope > .pn-entry-rv";
+var ReadingSections = class {
+  // what a block holds now (skipped when the same)
+  constructor(host) {
+    this.docs = /* @__PURE__ */ new Map();
+    this.texts = /* @__PURE__ */ new Map();
+    // per note: the last text shown and its marks with their lines
+    this.drawn = /* @__PURE__ */ new WeakMap();
+    this.host = host;
+  }
+  // the post-processor: this block is kept for its rendering; its headers drawn now, every block's again right after
+  add(el, ctx) {
+    let d = this.docs.get(ctx.docId);
+    if (!d || d.path !== ctx.sourcePath) {
+      d = { path: ctx.sourcePath, blocks: /* @__PURE__ */ new Map(), folded: /* @__PURE__ */ new Set(), timer: null, tries: 0 };
+      this.docs.set(ctx.docId, d);
+    }
+    if (!d.blocks.has(el)) {
+      const docId = ctx.docId, c = new import_obsidian26.MarkdownRenderChild(el);
+      c.register(() => {
+        const x = this.docs.get(docId);
+        if (x?.blocks.get(el) === ctx) {
+          x.blocks.delete(el);
+          this.schedule(docId);
+        }
+      });
+      ctx.addChild(c);
+    }
+    d.blocks.set(el, ctx);
+    this.redrawDoc(ctx.docId, el);
+    this.schedule(ctx.docId);
+  }
+  // the marks of a note changed with no change to its text (our UI), or its file changed: every rendering of it drawn
+  // again, now and (Obsidian may not have the new text in its renderings yet) until they settle
+  redraw(path) {
+    this.texts.delete(path);
+    for (const [id, d] of this.docs) if (d.path === path) {
+      this.redrawDoc(id);
+      this.schedule(id);
+    }
+  }
+  forget(path) {
+    this.texts.delete(path);
+  }
+  // round 5, phase 3: every rendering of a note with a Log drawn again (an entry's date, type or title changed; blocks
+  // whose headers are the same are skipped)
+  redrawLogs() {
+    for (const [id, d] of this.docs) if (this.host.hasLog(d.path)) this.redrawDoc(id);
+  }
+  toggle(docId, sid) {
+    const d = this.docs.get(docId);
+    if (!d) return;
+    if (d.folded.has(sid)) d.folded.delete(sid);
+    else d.folded.add(sid);
+    this.host.note("reading-fold", { path: d.path, id: sid, folded: d.folded.has(sid) });
+    this.redrawDoc(docId);
+  }
+  // a pass over the whole rendering right after; while a block still has no place in the text shown (Obsidian not done
+  // rendering or loading the text), again every 100 ms, for at most a second
+  schedule(docId, retry = false) {
+    const d = this.docs.get(docId);
+    if (!d) return;
+    if (!retry) d.tries = 0;
+    if (d.timer !== null) return;
+    d.timer = window.setTimeout(() => {
+      d.timer = null;
+      if (this.redrawDoc(docId) && d.tries++ < 10) window.setTimeout(() => this.schedule(docId, true), 100);
+    }, 0);
+  }
+  textInfo(path, text) {
+    const c = this.texts.get(path);
+    if (c && c.text === text) return c;
+    const marks = this.host.marksOf(path, text), starts = [0];
+    for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+    const lineOf = (pos) => {
+      let lo = 0, hi = starts.length - 1;
+      while (lo < hi) {
+        const mid = lo + hi + 1 >> 1;
+        if (starts[mid] <= pos) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo;
+    };
+    const lines = text.split("\n"), out = marks.filter((m) => !m.entry).map((m) => ({ id: m.id, level: m.level, name: m.name, kind: "section", line: lineOf(m.pos) }));
+    const ents = marks.filter((m) => m.entry);
+    if (marks.length && this.host.hasLog(path)) out.push({ id: LOG_ID, level: 1, name: "Log", kind: "log", line: ents.length ? lineOf(ents[0].pos) : lines.length });
+    for (const m of ents) out.push({ id: m.id, level: 2, name: "", kind: "entry", line: lineOf(m.pos) });
+    const n = { text, lines, marks: out, count: ents.length };
+    if (marks.length) this.texts.set(path, n);
+    else this.texts.delete(path);
+    return n;
+  }
+  // every kept block of a rendering (or only `only`) drawn from the marks of the text shown now. Returns true when a block
+  // still in the page had no place in the text yet (Obsidian not done rendering): tried again shortly
+  redrawDoc(docId, only) {
+    const d = this.docs.get(docId);
+    if (!d) return false;
+    const live = [];
+    let pending = false;
+    for (const [el, ctx] of d.blocks) {
+      const s = ctx.getSectionInfo(el);
+      if (!s) {
+        if (el.isConnected) pending = true;
+        else d.blocks.delete(el);
+        continue;
+      }
+      live.push({ el, s });
+    }
+    if (!d.blocks.size) {
+      this.docs.delete(docId);
+      return false;
+    }
+    if (!live.length) return pending;
+    const shownOf = /* @__PURE__ */ new Map();
+    for (const { el, s } of live) {
+      if (only && el !== only) continue;
+      const t = this.textInfo(d.path, s.text), lines = t.lines, marks = t.marks, path = d.path;
+      if (!s.text || s.lineStart >= lines.length) {
+        pending = true;
+        continue;
+      }
+      let sh = shownOf.get(s.text);
+      if (!sh) {
+        sh = shown(marks, d.folded);
+        shownOf.set(s.text, sh);
+      }
+      let prev = Math.min(s.lineStart, lines.length) - 1;
+      while (prev >= 0 && !(lines[prev] ?? "").trim()) prev--;
+      let next = s.lineEnd + 1;
+      while (next < lines.length && !(lines[next] ?? "").trim()) next++;
+      const last = next >= lines.length;
+      const before = [], after = [];
+      marks.forEach((m, k) => {
+        if (m.line > prev && m.line <= s.lineEnd) before.push(k);
+        else if (last && m.line > s.lineEnd) after.push(k);
+      });
+      let own = -1;
+      marks.forEach((m, k) => {
+        if (m.line <= s.lineEnd) own = k;
+      });
+      const hideContent = own >= 0 && (!sh.visible[own] || d.folded.has(marks[own].id));
+      const depth = own >= 0 ? marks[own].level : 0;
+      const infoOf = (k) => marks[k].kind === "entry" ? this.host.entry(marks[k].id) : marks[k].kind === "log" ? [t.count, this.host.canAdd(path)] : null;
+      const keyOf = (k) => [marks[k].id, marks[k].name, marks[k].level, sh.visible[k], sh.prev[k], d.folded.has(marks[k].id), infoOf(k)];
+      const key = JSON.stringify([before.map(keyOf), after.map(keyOf), depth, hideContent, last ? sh.endDepth : -1]);
+      if (this.drawn.get(el) === key && el.querySelectorAll(OURS).length === before.length + after.length + (last && sh.endDepth > 0 ? 1 : 0)) continue;
+      this.drawn.set(el, key);
+      el.querySelectorAll(OURS).forEach((x) => x.remove());
+      el.removeClass("pn-rvb", "pn-framed", "pn-rv-hide", "pn-d0", "pn-d1", "pn-d2", "pn-d3", "pn-d4", "pn-d5", "pn-d6");
+      el.addClass("pn-rvb", ...framedClasses(depth));
+      if (hideContent) el.addClass("pn-rv-hide");
+      const header = (k) => {
+        const m = marks[k], folded = d.folded.has(m.id), onFold = () => this.toggle(docId, m.id);
+        const h = m.kind === "log" ? logHeader(el.ownerDocument, { prev: sh.prev[k], folded, reading: true, count: t.count, canAdd: this.host.canAdd(path), onFold, onAdd: () => this.host.addEntry(path) }) : m.kind === "entry" ? entryHeader(el.ownerDocument, { id: m.id, info: this.host.entry(m.id), prev: sh.prev[k], folded, reading: true, onFold, onOpen: (e) => this.host.openEntry(m.id, e) }) : sectionHeader(el.ownerDocument, { id: m.id, level: m.level, name: m.name, prev: sh.prev[k], folded, reading: true, onFold });
+        if (!sh.visible[k]) h.addClass("pn-hidden");
+        return h;
+      };
+      const firstContent = [...Array.from(el.children)].find((c) => !c.classList.contains("pn-page-top")) ?? null;
+      for (const k of before) el.insertBefore(header(k), firstContent);
+      for (const k of after) el.append(header(k));
+      if (last && sh.endDepth > 0) el.append(sectionEnd(el.ownerDocument, sh.endDepth, true));
+      if (before.length || after.length) this.host.note("section-headers", { lines: [s.lineStart, s.lineEnd], before: before.map((k) => marks[k].name || marks[k].id), after: after.map((k) => marks[k].name || marks[k].id) });
+    }
+    return pending;
   }
 };
 
 // src/forms/NoteForm.ts
-var import_obsidian23 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 var FORM_FIELDS = {
   Project: ["title", "areas", "relatedAreas", "scope", "started", "people", "about"],
   Area: ["title", "about"],
@@ -4092,22 +4865,22 @@ var NoteForm = class extends FormBase {
       const wi = row.createEl("input", { type: "text", attr: { placeholder: "today, fri, next week, 12/4, yesterday" } });
       wi.value = v.when;
       const cal = row.createEl("input", { type: "date", attr: { tabindex: "-1" } });
-      const shown = ww.createDiv({ cls: "pn-date-shown" });
+      const shown2 = ww.createDiv({ cls: "pn-date-shown" });
       this.markBad(wi, "when");
       if (this.badKeys.has("when")) cal.disabled = true;
       this.drawWhen = () => {
         if (this.badKeys.has("when")) {
-          shown.setText("");
+          shown2.setText("");
           return null;
         }
         const r = parseWhen(wi.value);
         if (r.bad) {
-          shown.setText(`"${wi.value}" is not a date I know`);
-          shown.addClass("is-bad");
+          shown2.setText(`"${wi.value}" is not a date I know`);
+          shown2.addClass("is-bad");
           return null;
         }
-        shown.removeClass("is-bad");
-        shown.setText("\u2192 " + r.date.format("ddd D MMM YYYY"));
+        shown2.removeClass("is-bad");
+        shown2.setText("\u2192 " + r.date.format("ddd D MMM YYYY"));
         return r.date;
       };
       wi.oninput = () => {
@@ -4188,7 +4961,7 @@ var NoteForm = class extends FormBase {
         }
         const ok = n === "Project" ? await plugin.saveProjectEdit(this.existing, vals, start) : await plugin.saveSimpleEdit(this.existing, vals, start);
         if (!ok) return;
-        new import_obsidian23.Notice(`${capitalize(TYPE_LABEL[n])} saved`);
+        new import_obsidian27.Notice(`${capitalize(TYPE_LABEL[n])} saved`);
         this.confirmed = true;
         this.close();
         return;
@@ -4213,8 +4986,8 @@ var NoteForm = class extends FormBase {
 };
 
 // src/forms/SetupForm.ts
-var import_obsidian24 = require("obsidian");
-var SetupForm = class extends import_obsidian24.Modal {
+var import_obsidian28 = require("obsidian");
+var SetupForm = class extends import_obsidian28.Modal {
   constructor(plugin) {
     super(plugin.app);
     this.plugin = plugin;
@@ -4245,7 +5018,7 @@ var SetupForm = class extends import_obsidian24.Modal {
     row.createEl("code", { text: "Links/" });
     addButton(row, "Copy \u201CLinks/\u201D", async () => {
       await navigator.clipboard.writeText("Links/");
-      new import_obsidian24.Notice("Copied: Links/");
+      new import_obsidian28.Notice("Copied: Links/");
     });
     const hw = c.createDiv({ cls: "pn-field pn-checklist" });
     hw.createEl("label", { text: "Optional: Ctrl+P for the Action palette (do this yourself, once)" });
@@ -4278,10 +5051,10 @@ var SetupForm = class extends import_obsidian24.Modal {
 };
 
 // src/objects/Shared.ts
-var import_obsidian27 = require("obsidian");
+var import_obsidian31 = require("obsidian");
 
 // src/concepts/transactions/Transaction.ts
-var import_obsidian25 = require("obsidian");
+var import_obsidian29 = require("obsidian");
 
 // src/concepts/transactions/TransactionView.ts
 var TransactionView = class {
@@ -4379,7 +5152,7 @@ var Transaction2 = class {
   // a note at a fixed path (the fixed pages): its basename is its ID
   createAt(path, fm, body) {
     const id = path.split("/").pop().replace(/\.(md|pnote)$/, "");
-    this.changes.set(id, { id, path: (0, import_obsidian25.normalizePath)(path), kind: "create", link: false, frontMatter: fm, body, frontMatterOperations: [], bodyOps: [] });
+    this.changes.set(id, { id, path: (0, import_obsidian29.normalizePath)(path), kind: "create", link: false, frontMatter: fm, body, frontMatterOperations: [], bodyOps: [] });
     return id;
   }
   // a property edit as a function (relinking: every value of the note)
@@ -4406,7 +5179,7 @@ var Transaction2 = class {
   // any file by path (a page, a note the user made): only property and body edits
   touchPath(path) {
     const f = this.plugin.app.vault.getAbstractFileByPath(path);
-    if (!(f instanceof import_obsidian25.TFile)) throw new Error("No file " + path);
+    if (!(f instanceof import_obsidian29.TFile)) throw new Error("No file " + path);
     return this.change(f.basename);
   }
   // a property; an empty value (undefined, null, '', []) removes it
@@ -4629,8 +5402,8 @@ var StoreView = class {
 };
 
 // src/objects/Person.ts
-var import_obsidian26 = require("obsidian");
-var PERSON_BODY = templateBody("```pn-view\n```\n\n", [["Notes", ""]]);
+var import_obsidian30 = require("obsidian");
+var PERSON_BODY = templateBody("", [["Notes", ""]]);
 var PersonModel = {
   // ---------- create (one create function for every way in) ----------
   // people picked in a form: ids, or { name } for "+ New person" (made on save, in the same transaction)
@@ -4648,7 +5421,7 @@ var PersonModel = {
   // (the plugin writes the name, not `<deleted>`: a bare <word> breaks Live Preview), their link notes go with them.
   async deletePerson(id) {
     if (this.isYou(id)) {
-      new import_obsidian26.Notice("Not done: You cannot be deleted.");
+      new import_obsidian30.Notice("Not done: You cannot be deleted.");
       return;
     }
     const name = this.titleOf(id);
@@ -4690,15 +5463,9 @@ function bodyFor(name, about) {
   const intro = about ? about.trim() + "\n" : "";
   switch (name) {
     case "Project":
-      return templateBody("", [["What it is", `${intro}
-\`\`\`pn-view
-\`\`\`
-`]]);
+      return templateBody("", [["What it is", intro]]);
     case "Area":
-      return templateBody("", [["What it covers", `${intro}
-\`\`\`pn-view
-\`\`\`
-`]]);
+      return templateBody("", [["What it covers", intro]]);
     case "Meeting":
       return "```pn-view\n```\n\n## Prep / questions to ask\n\n## Agenda\n\n## Notes\n\n## Decisions\n";
     case "Person":
@@ -4732,10 +5499,7 @@ ${intro}
 ${intro}`;
     // round 4, phase 4 (decision 13): a log entry's text is its own text (no sections), under the drawn part
     case "LogEntry":
-      return `\`\`\`pn-view
-\`\`\`
-
-${intro}`;
+      return intro;
   }
   return intro;
 }
@@ -4754,7 +5518,7 @@ var SharedModel = {
     return this.store.nameOf(id);
   },
   idOf(f) {
-    return f instanceof import_obsidian27.TFile ? f.basename : f || null;
+    return f instanceof import_obsidian31.TFile ? f.basename : f || null;
   },
   fileOf(id) {
     return this.store.file(id);
@@ -4785,7 +5549,7 @@ var SharedModel = {
   page(key) {
     const p = PAGES.find((x) => x.key === key);
     const f = p && this.app.vault.getAbstractFileByPath(p.file);
-    return f instanceof import_obsidian27.TFile ? f.basename : null;
+    return f instanceof import_obsidian31.TFile ? f.basename : null;
   },
   // round 2: a notebook note (a .pnote) is linked by its file name, so Obsidian can open it (and make its file when closed)
   linkText(id) {
@@ -4826,9 +5590,9 @@ var SharedModel = {
     this.bump();
     setTimeout(() => {
       const leaf = this.app.workspace.getMostRecentLeaf();
-      const shown = [...this.live].some((c) => c.wouldShow && c.root?.isConnected && leaf?.view?.containerEl?.contains(c.root) && c.wouldShow(id));
-      this.note("after-create", { id, shown });
-      if (!shown) this.choiceNotice(`${capitalize(TYPE_LABEL[this.nameOf(id)] || "note")} created: ${this.titleOf(id)}`, [["Open", () => this.openId(id)]], 8e3);
+      const shown2 = [...this.live].some((c) => c.wouldShow && c.root?.isConnected && leaf?.view?.containerEl?.contains(c.root) && c.wouldShow(id));
+      this.note("after-create", { id, shown: shown2 });
+      if (!shown2) this.choiceNotice(`${capitalize(TYPE_LABEL[this.nameOf(id)] || "note")} created: ${this.titleOf(id)}`, [["Open", () => this.openId(id)]], 8e3);
     }, 150);
   },
   // ---------- progress notes (round 4, phase 4, decision 13): a log entry is an object of its own (LogEntry), the part
@@ -4841,7 +5605,8 @@ var SharedModel = {
     const r = await this.runOrShow(transaction);
     if (!r?.ok) return null;
     this.note("log-entry-added", { id, task, date: v.date, kind: v.kind });
-    this.afterCreate(id);
+    if (this.workingCopies.entryOf(task)) this.bump();
+    else this.afterCreate(id);
     return id;
   },
   async saveLogEntryEdit(id, v, start) {
@@ -4859,7 +5624,8 @@ var SharedModel = {
     return this.store.sources("LogEntryOf", task).filter((x) => this.exists(x)).sort((a, b) => key(b).localeCompare(key(a)));
   },
   // an entry's text as shown in its task's list: the last save of its open file while its text is modified there, else
-  // the database's; the drawn part (the pn-view block) and section markers left out
+  // the database's; section markers left out (round 5, phase 1: no drawn block in the text; a typed pn-view block is
+  // the entry's text, #321)
   logEntryText(id) {
     const s = this.store;
     let body = null;
@@ -4868,7 +5634,7 @@ var SharedModel = {
       if (t !== null) body = t.slice(frontMatterText(t).length);
     }
     if (body === null) body = plainOf(s.fromDatabase(id)?.body ?? "").text;
-    return body.replace(/^(`{3,}|~{3,})pn-view[^\n]*\n[\s\S]*?^\1[^\n]*(\n|$)/m, "").trim();
+    return body.trim();
   },
   // round 4, phase 4: a type shown only under its whole (UNLISTED: log entries) is left out of the Navigator, search and lists
   listed(id) {
@@ -4950,12 +5716,12 @@ var SharedModel = {
     if (n === "Person") return this.deletePerson(id);
     if (this.store.schema.implements(n, "IContainer")) return this.deleteContainer(id);
     if (n) return this.deleteSimple(id);
-    if (this.pageKeyOf(id)) new import_obsidian27.Notice("Not done: the fixed pages cannot be deleted.");
+    if (this.pageKeyOf(id)) new import_obsidian31.Notice("Not done: the fixed pages cannot be deleted.");
   }
 };
 
 // src/objects/Titles.ts
-var import_obsidian28 = require("obsidian");
+var import_obsidian32 = require("obsidian");
 var TitlesModel = {
   // ---------- titles (one function for every way a title changes) ----------
   aliasesAfter(al, old, t) {
@@ -4982,7 +5748,7 @@ var TitlesModel = {
   },
   async changeTitle(id, t) {
     if (this.isViewPage(id)) {
-      new import_obsidian28.Notice(`Not changed: ${this.titleOf(id)} is a view, its title is fixed.`);
+      new import_obsidian32.Notice(`Not changed: ${this.titleOf(id)} is a view, its title is fixed.`);
       return false;
     }
     const old = this.titleOf(id);
@@ -5015,7 +5781,7 @@ var TitlesModel = {
 };
 
 // src/objects/Properties.ts
-var import_obsidian29 = require("obsidian");
+var import_obsidian33 = require("obsidian");
 var PropertiesModel = {
   // ---------- property values (step 4c): typed readers. A value of the wrong type cannot be read: null, like not set ----------
   // text-like properties (text, date, datetime, link): a string fits, anything else is not set or cannot be read
@@ -5061,7 +5827,7 @@ var PropertiesModel = {
     if (!this.fileOf(id) && !this.workingCopies.inDatabase(id)) return;
     const line = await this.propLine(id, prop), leaf = await this.workingCopies.open(id, false, { state: { mode: "source" }, active: true });
     const v = leaf?.view;
-    if (!(v instanceof import_obsidian29.MarkdownView)) return;
+    if (!(v instanceof import_obsidian33.MarkdownView)) return;
     const pos = { line: Math.max(0, line - 1), ch: 0 };
     v.editor.setCursor(pos);
     v.editor.scrollIntoView({ from: pos, to: pos }, true);
@@ -5079,7 +5845,7 @@ ${errs}
 
 The properties as written:
 ${block}`);
-    new import_obsidian29.Notice("Copied the properties and the error.");
+    new import_obsidian33.Notice("Copied the properties and the error.");
   },
   // a conversion button: the one write allowed over a value that cannot be read, because the person clicked it
   async convertProp(id, prop, value) {
@@ -5093,11 +5859,11 @@ ${block}`);
 };
 
 // src/objects/Task.ts
-var import_obsidian31 = require("obsidian");
+var import_obsidian35 = require("obsidian");
 
 // src/palettes/PickPalette.ts
-var import_obsidian30 = require("obsidian");
-var PickPalette = class extends import_obsidian30.SuggestModal {
+var import_obsidian34 = require("obsidian");
+var PickPalette = class extends import_obsidian34.SuggestModal {
   constructor(plugin, items, placeholder, onPick, newLabel) {
     super(plugin.app);
     this.items = items;
@@ -5265,6 +6031,15 @@ var TaskModel = {
       return [blocked ? "blocked by" : "waiting on", names.join(", ")];
     });
   },
+  // Home's sections (13 Dec 2026, interim until TODO 154): a set status decides; the worked-out label counts only when no
+  // status is set. Every open task you own is in Open or Held up, never both
+  heldUpAs(id) {
+    const st = this.text(id, "status");
+    if (st === "blocked" || st === "waiting") return st;
+    if (st) return null;
+    const w = this.waitLabel(id);
+    return w ? w[0] === "blocked by" ? "blocked" : "waiting" : null;
+  },
   // work views count work projects only: a task whose home is a personal project stays on that project's page
   isWork(id) {
     const hs = this.containersOf(id);
@@ -5273,12 +6048,12 @@ var TaskModel = {
   inList(id, list, host) {
     const y = this.you();
     switch (list) {
-      case "mine":
-        return this.ownedByYou(id) && this.isWork(id);
-      case "waiting":
-        return !this.ownedByYou(id) && !!y && this.notifyOf(id).includes(y) && this.isWork(id);
-      case "waitingOnMe":
+      case "open":
+        return this.ownedByYou(id) && this.isWork(id) && !this.heldUpAs(id);
+      case "neededByOthers":
         return this.ownedByYou(id) && this.notifyOf(id).some((p) => p !== y) && this.isWork(id);
+      case "heldUp":
+        return this.ownedByYou(id) && this.isWork(id) && !!this.heldUpAs(id);
       case "noHome":
         return this.rules.warnings().find((s) => s.rule === "E-task-has-home")?.ids.includes(id) || false;
       case "noOwner":
@@ -5380,7 +6155,7 @@ var TaskModel = {
       v.title,
       { kind: v.kind || "task", done, done_date: done ? today() : void 0, status: st !== "open" && st !== "done" ? st : void 0, due: v.due, target: v.target, priority: v.priority, branch: v.branch, ordered: true },
       // round 4, phase 2 (decision 9): sections "What's needed" and "Notes" (phase 4: no Log section; log entries are objects)
-      templateBody("```pn-view\n```\n\n", [["What's needed", `${v.needed ? v.needed.trim() + "\n" : ""}
+      templateBody("", [["What's needed", `${v.needed ? v.needed.trim() + "\n" : ""}
 `], ["Notes", ""]])
     );
     if (v.reopenParent) this.stampDone(transaction, parent, false, false);
@@ -5460,7 +6235,7 @@ var TaskModel = {
   // was in (the old parent's parents are written)
   async moveUnder(id, newParent) {
     if (newParent && (newParent === id || this.descendants(id).includes(newParent))) {
-      new import_obsidian31.Notice("Not done: that would make a loop. Circular relationships are not allowed.");
+      new import_obsidian35.Notice("Not done: that would make a loop. Circular relationships are not allowed.");
       return;
     }
     const transaction = new Transaction2(this, newParent ? `Move ${this.titleOf(id)} under ${this.titleOf(newParent)}` : `Move ${this.titleOf(id)} to the top level`);
@@ -5482,7 +6257,7 @@ var TaskModel = {
       for (const h of oldHomes) this.attachHome(transaction, id, h);
     }
     const r = await this.runOrShow(transaction);
-    if (r?.ok) new import_obsidian31.Notice(newParent ? `Moved under ${this.titleOf(newParent)}` : `${this.titleOf(id)} is now a top-level task${oldHomes.length ? ` in ${oldHomes.map((h) => this.titleOf(h)).join(", ")}` : ""}`);
+    if (r?.ok) new import_obsidian35.Notice(newParent ? `Moved under ${this.titleOf(newParent)}` : `${this.titleOf(id)} is now a top-level task${oldHomes.length ? ` in ${oldHomes.map((h) => this.titleOf(h)).join(", ")}` : ""}`);
   },
   // (the default is set in the body: TypeScript cannot type `this` in a mixed-in method's default parameter)
   pickParent(id, showDone) {
@@ -5679,7 +6454,7 @@ var MeetingModel = {
 };
 
 // src/relationships/Mentions.ts
-var import_obsidian32 = require("obsidian");
+var import_obsidian36 = require("obsidian");
 
 // src/database/sql.ts
 var q = (name) => `"${name.replace(/"/g, '""')}"`;
@@ -6058,12 +6833,12 @@ var MentionsModel = {
     if (f) {
       for (const v of this.sectionMarkers.viewsOf(f.path)) {
         const st = this.sectionMarkers.state(v);
-        if (st?.ready) return st.marks.map((m) => ({ id: m.id, level: m.level, name: m.name }));
+        if (st?.ready) return st.marks.filter((m) => !m.entry).map((m) => ({ id: m.id, level: m.level, name: m.name }));
       }
       const e = wc.entries.get(f.path);
       if (e && e.state !== "outside") {
         const t = wc.markedText(f.path);
-        if (t !== null) return plainOf(t).marks.map((m) => ({ id: m.id, level: m.level, name: m.name }));
+        if (t !== null) return plainOf(t).marks.filter((m) => !m.entry).map((m) => ({ id: m.id, level: m.level, name: m.name }));
       }
     }
     return this.database?.sectionsOf(note).map((r) => ({ id: r.id, level: r.level, name: r.name })) ?? [];
@@ -6087,7 +6862,7 @@ var MentionsModel = {
     redrawLivePreviewTitles();
     this.app.workspace.iterateAllLeaves((l) => {
       const v = l.view;
-      if (v instanceof import_obsidian32.MarkdownView && v.getMode() === "preview" && v.previewMode.containerEl.querySelector('a.internal-link[data-href*="#^"]')) v.previewMode.rerender(true);
+      if (v instanceof import_obsidian36.MarkdownView && v.getMode() === "preview" && v.previewMode.containerEl.querySelector('a.internal-link[data-href*="#^"]')) v.previewMode.rerender(true);
     });
     this.note("section-links-redrawn");
   }
@@ -6260,7 +7035,7 @@ var IArchivableModel = {
 };
 
 // src/concepts/Archive.ts
-var import_obsidian33 = require("obsidian");
+var import_obsidian37 = require("obsidian");
 
 // src/dialogs/ArchiveDialog.ts
 var ArchiveDialog = class {
@@ -6419,14 +7194,14 @@ var ArchiveModel = {
   // Archive and Restore: one tree dialog with tick boxes (ArchiveDialog); the boxes follow the rule
   archive(id) {
     if (this.archived(id)) {
-      new import_obsidian33.Notice(`${this.titleOf(id)} is already archived.`);
+      new import_obsidian37.Notice(`${this.titleOf(id)} is already archived.`);
       return;
     }
     new ArchiveDialog(this, id, "archive").open();
   },
   restore(id) {
     if (!this.archived(id)) {
-      new import_obsidian33.Notice(`${this.titleOf(id)} is not archived.`);
+      new import_obsidian37.Notice(`${this.titleOf(id)} is not archived.`);
       return;
     }
     new ArchiveDialog(this, id, "restore").open();
@@ -6466,7 +7241,20 @@ var OrderingModel = {
       const n = this.orderIn(id, owner);
       return Number.isFinite(n) && n > 0 ? n : 1e9;
     };
-    return [...ids].sort((a, b) => ordered ? o(a) - o(b) || c(a).localeCompare(c(b)) : c(a).localeCompare(c(b)));
+    return [...ids].sort((a, b) => (ordered ? o(a) - o(b) : 0) || c(a).localeCompare(c(b)) || this.titleOf(a).localeCompare(this.titleOf(b)) || a.localeCompare(b));
+  },
+  // Home's sections (13 Dec 2026): overdue, due today, in progress before no status, due date (none last), the lowest
+  // In order number among its ordered projects (none last), title, ID. Held up: blocked before waiting first
+  sortHome(ids, heldUp) {
+    const now = today(), key = (t) => {
+      const due = this.text(t, "due"), orders = this.containersOf(t).filter((h) => this.isOrdered(h)).map((h) => this.orderIn(t, h)).filter((n) => Number.isFinite(n) && n > 0);
+      return { held: heldUp && this.heldUpAs(t) === "waiting" ? 1 : 0, when: !due ? 2 : due < now ? 0 : due === now ? 1 : 2, going: this.text(t, "status") === "in progress" ? 0 : 1, due: due || LAST, order: orders.length ? Math.min(...orders) : 1e9, title: this.titleOf(t) };
+    };
+    const keys = new Map(ids.map((t) => [t, key(t)]));
+    return [...ids].sort((a, b) => {
+      const x = keys.get(a), y = keys.get(b);
+      return x.held - y.held || x.when - y.when || x.going - y.going || x.due.localeCompare(y.due) || x.order - y.order || x.title.localeCompare(y.title) || a.localeCompare(b);
+    });
   },
   isOrdered(id) {
     return this.store.frontMatter(id)?.ordered === true;
@@ -6520,7 +7308,7 @@ var YouModel = {
 };
 
 // src/concepts/transactions/Transactions.ts
-var import_obsidian34 = require("obsidian");
+var import_obsidian38 = require("obsidian");
 var nameOfPath = (path) => path.split("/").pop().replace(/\.(md|pnote)$/, "");
 var movedText = (moved) => moved.length ? `${moved.length === 1 ? nameOfPath(moved[0]) : plural(moved.length, "note")} could not be moved to the system trash and ${moved.length === 1 ? "is" : "are"} now in ${NOT_REMOVED}/.` : "";
 var putBackText = (rb) => {
@@ -6536,7 +7324,7 @@ var TransactionsModel = {
     if (r.ok || r.why === "back") return r;
     if (r.why === "refused") throw new Refused(r.problems);
     const error = r.why === "failed" ? r.error : r.why;
-    if (r.why === "failed") new import_obsidian34.Notice(`Not done: ${transaction.title}. ${error}. ${putBackText(r.rollback)}`, 1e4);
+    if (r.why === "failed") new import_obsidian38.Notice(`Not done: ${transaction.title}. ${error}. ${putBackText(r.rollback)}`, 1e4);
     throw Object.assign(new Error(error), { rolledBack: true });
   },
   // run, and show a refusal as a notice (actions not started from a form)
@@ -6545,13 +7333,13 @@ var TransactionsModel = {
       return await this.run(transaction);
     } catch (e) {
       if (e instanceof Refused) {
-        new import_obsidian34.Notice(`Not done: ${e.problems.map((p) => p.message).join(" ")}`, 1e4);
+        new import_obsidian38.Notice(`Not done: ${e.problems.map((p) => p.message).join(" ")}`, 1e4);
         this.note("refused", e.problems);
         return null;
       }
       if (!e.rolledBack) {
         console.error(e);
-        new import_obsidian34.Notice(`Not done: ${e.message}`);
+        new import_obsidian38.Notice(`Not done: ${e.message}`);
       }
       return null;
     }
@@ -6564,19 +7352,19 @@ var TransactionsModel = {
       return;
     }
     const text = `${title}: ${done.toLocaleString()} of ${total.toLocaleString()} notes`;
-    if (!this._progress) this._progress = new import_obsidian34.Notice(text, 0);
+    if (!this._progress) this._progress = new import_obsidian38.Notice(text, 0);
     else this._progress.setMessage(text);
   }
 };
 
 // src/concepts/Undo.ts
-var import_obsidian35 = require("obsidian");
+var import_obsidian39 = require("obsidian");
 var UndoModel = {
   // ---------- Undo / Redo (step 4) ----------
   async undoLast() {
     const n = this.transactions.lastUndoable();
     if (n === null) {
-      new import_obsidian35.Notice("Nothing to undo.");
+      new import_obsidian39.Notice("Nothing to undo.");
       return false;
     }
     return this.showUndone(await this.transactions.undo(n));
@@ -6584,7 +7372,7 @@ var UndoModel = {
   async redoLast() {
     const n = this.transactions.lastRedoable();
     if (n === null) {
-      new import_obsidian35.Notice("Nothing to redo.");
+      new import_obsidian39.Notice("Nothing to redo.");
       return false;
     }
     return this.showUndone(await this.transactions.undo(n));
@@ -6594,16 +7382,16 @@ var UndoModel = {
   },
   async showUndone(r) {
     if (r.ok) {
-      if (r.entry) new import_obsidian35.Notice(r.entry.kind === "undo" ? `Redone: ${r.entry.title.replace(/^Undo: /, "")}` : `Undone: ${r.entry.title}`);
+      if (r.entry) new import_obsidian39.Notice(r.entry.kind === "undo" ? `Redone: ${r.entry.title.replace(/^Undo: /, "")}` : `Undone: ${r.entry.title}`);
       await this.refreshTrash();
       return true;
     }
     const verb = "entry" in r && r.entry?.kind === "undo" ? "redo" : "undo";
-    if (r.why === "nothing") new import_obsidian35.Notice(`Nothing to ${verb}.`);
-    else if (r.why === "changed") new import_obsidian35.Notice(`Can't ${verb} "${r.title}": ${r.what} has changed since.`, 8e3);
-    else if (r.why === "typed") new import_obsidian35.Notice(`Can't ${verb} "${r.title}": ${r.what} has typing not saved to the notebook yet in ${r.pieces.map((p) => p.replace(/^§/, "")).join(", ")}. Close its tab to save it, then try again.`, 8e3);
-    else if (r.why === "failed") new import_obsidian35.Notice(r.trashFailed ? `Can't ${verb} "${r.title}": ${r.error}. ${putBackText(r.rollback)}` : `Undo failed: ${r.error}${r.rollback.conflicts.length ? "" : " Nothing was changed."}`, 8e3);
-    else if (r.why === "refused") new import_obsidian35.Notice(`Can't ${verb}: ${r.problems.map((p) => p.message).join(" ")}`, 8e3);
+    if (r.why === "nothing") new import_obsidian39.Notice(`Nothing to ${verb}.`);
+    else if (r.why === "changed") new import_obsidian39.Notice(`Can't ${verb} "${r.title}": ${r.what} has changed since.`, 8e3);
+    else if (r.why === "typed") new import_obsidian39.Notice(`Can't ${verb} "${r.title}": ${r.what} has typing not saved to the notebook yet in ${r.pieces.map((p) => p.replace(/^§/, "")).join(", ")}. Close its tab to save it, then try again.`, 8e3);
+    else if (r.why === "failed") new import_obsidian39.Notice(r.trashFailed ? `Can't ${verb} "${r.title}": ${r.error}. ${putBackText(r.rollback)}` : `Undo failed: ${r.error}${r.rollback.conflicts.length ? "" : " Nothing was changed."}`, 8e3);
+    else if (r.why === "refused") new import_obsidian39.Notice(`Can't ${verb}: ${r.problems.map((p) => p.message).join(" ")}`, 8e3);
     return false;
   }
 };
@@ -7243,7 +8031,7 @@ var Schema = class {
 };
 
 // src/relationships/Store.ts
-var import_obsidian36 = require("obsidian");
+var import_obsidian40 = require("obsidian");
 var nodeFs = __toESM(require("fs"));
 
 // src/schema/Obj.ts
@@ -7304,7 +8092,7 @@ function brokenReason(text) {
   const m = t.match(/^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/);
   if (!m) return { line: 1, message: "The properties are not closed: they should end with a --- line." };
   try {
-    const v = (0, import_obsidian36.parseYaml)(m[1] ?? "");
+    const v = (0, import_obsidian40.parseYaml)(m[1] ?? "");
     if (v === null || v === void 0) return { line: 1, message: "The properties are empty." };
     if (typeof v !== "object" || Array.isArray(v)) return { line: 2, message: "The properties are not written as name: value lines." };
     return null;
@@ -7314,7 +8102,7 @@ function brokenReason(text) {
     return { line: typeof lp === "number" ? lp + 1 : null, message: msg };
   }
 }
-var isNoteFile = (f) => f instanceof import_obsidian36.TFile && (f.extension === "md" || f.extension === PNOTE || f.extension === PNVIEW);
+var isNoteFile = (f) => f instanceof import_obsidian40.TFile && (f.extension === "md" || f.extension === PNOTE || f.extension === PNVIEW);
 var Store = class {
   // round 3, phase 3: open notes whose file has modified sections
   constructor(plugin, schema, database = null, layout = null) {
@@ -7370,12 +8158,12 @@ var Store = class {
     if (f) return f.path;
     const n = this.byPrefix.get(id.split("-")[0]);
     if (this.layout && n && (n === "Link" || this.inPrototype(n)) && this.schema.idRe.test(id)) return this.managedPath(id);
-    if (n === "Link") return (0, import_obsidian36.normalizePath)(`${this.schema.linkNotes.folder}/${id}.md`);
-    return n && this.schema.idRe.test(id) ? (0, import_obsidian36.normalizePath)(`${this.schema.objects[n].folder}/${id}.md`) : `${id}.md`;
+    if (n === "Link") return (0, import_obsidian40.normalizePath)(`${this.schema.linkNotes.folder}/${id}.md`);
+    return n && this.schema.idRe.test(id) ? (0, import_obsidian40.normalizePath)(`${this.schema.objects[n].folder}/${id}.md`) : `${id}.md`;
   }
   // where the database's notes are written (round 2): `<MANAGED>/<ID>.pnote`, one flat folder
   managedPath(id) {
-    return (0, import_obsidian36.normalizePath)(`${MANAGED}/${id}.${PNOTE}`);
+    return (0, import_obsidian40.normalizePath)(`${MANAGED}/${id}.${PNOTE}`);
   }
   exists(id) {
     return !!id && (this.held.has(id) || this.files.has(id));
@@ -7406,7 +8194,7 @@ var Store = class {
     const ad = this.app.vault.adapter;
     let text;
     try {
-      if (!(ad instanceof import_obsidian36.FileSystemAdapter)) return void 0;
+      if (!(ad instanceof import_obsidian40.FileSystemAdapter)) return void 0;
       text = nodeFs.readFileSync(ad.getFullPath(f.path), "utf8");
     } catch {
       this.pnoteProps.delete(f.path);
@@ -7416,8 +8204,8 @@ var Store = class {
     if (c && c.text === text) return c.fm;
     let fm;
     try {
-      const info = (0, import_obsidian36.getFrontMatterInfo)(text);
-      const v = info.exists ? (0, import_obsidian36.parseYaml)(info.frontmatter) : null;
+      const info = (0, import_obsidian40.getFrontMatterInfo)(text);
+      const v = info.exists ? (0, import_obsidian40.parseYaml)(info.frontmatter) : null;
       fm = v && typeof v === "object" && !Array.isArray(v) ? v : void 0;
     } catch {
       fm = void 0;
@@ -7613,7 +8401,7 @@ var Store = class {
   // and the file is left as it is. Round 2, phase 4 had this for the empty `ID.md` Obsidian makes for an `[[ID]]` link it
   // opened itself; round 3 (decision 1: `.md` files are user files) for every Markdown file
   notTheNotesFile(f) {
-    return this.userFile(f) && this.schema.idRe.test(f.basename) && (this.held.has(f.basename) || this.fromDatabase(f.basename) !== null || this.app.vault.getAbstractFileByPath(this.managedPath(f.basename)) instanceof import_obsidian36.TFile);
+    return this.userFile(f) && this.schema.idRe.test(f.basename) && (this.held.has(f.basename) || this.fromDatabase(f.basename) !== null || this.app.vault.getAbstractFileByPath(this.managedPath(f.basename)) instanceof import_obsidian40.TFile);
   }
   addFile(f) {
     if (this.notTheNotesFile(f)) return;
@@ -7749,7 +8537,7 @@ var Store = class {
   databaseText(id) {
     const d = this.fromDatabase(id);
     return d ? `---
-${(0, import_obsidian36.stringifyYaml)(d.fm)}---
+${(0, import_obsidian40.stringifyYaml)(d.fm)}---
 ${d.body}` : null;
   }
   // an object's properties from its row and the pointers it holds, in the shape of a note's properties
@@ -7835,7 +8623,7 @@ ${d.body}` : null;
         this.duplicateIds.delete(id);
         for (const p of rest) {
           const g = this.app.vault.getAbstractFileByPath(p);
-          if (g instanceof import_obsidian36.TFile) {
+          if (g instanceof import_obsidian40.TFile) {
             this.addFile(g);
             this.ingest(g);
           }
@@ -7854,7 +8642,7 @@ ${d.body}` : null;
   onRename(f, oldPath) {
     const oldId = idOfPath(oldPath);
     this.pnoteProps.delete(oldPath);
-    if (f instanceof import_obsidian36.TFile && (this.files.get(oldId)?.path === f.path || this.files.get(oldId) === f)) {
+    if (f instanceof import_obsidian40.TFile && (this.files.get(oldId)?.path === f.path || this.files.get(oldId) === f)) {
       if (oldId !== f.basename) {
         if (!this.held.has(oldId)) this.retract(oldId);
         this.files.delete(oldId);
@@ -8385,7 +9173,7 @@ var DatabaseBuild = class {
 };
 
 // src/concepts/transactions/TransactionManager.ts
-var import_obsidian39 = require("obsidian");
+var import_obsidian43 = require("obsidian");
 var nodeFs3 = __toESM(require("fs"));
 
 // src/database/NoteRows.ts
@@ -8499,11 +9287,11 @@ var NoteRows = class {
 };
 
 // src/editor/editorLock.ts
-var import_obsidian37 = require("obsidian");
-var import_state4 = require("@codemirror/state");
-var import_view4 = require("@codemirror/view");
-var setLock = import_state4.StateEffect.define();
-var lockField = import_state4.StateField.define({
+var import_obsidian41 = require("obsidian");
+var import_state5 = require("@codemirror/state");
+var import_view5 = require("@codemirror/view");
+var setLock = import_state5.StateEffect.define();
+var lockField = import_state5.StateField.define({
   create: () => false,
   update: (v, tr) => {
     for (const e of tr.effects) if (e.is(setLock)) v = e.value;
@@ -8511,10 +9299,10 @@ var lockField = import_state4.StateField.define({
   },
   // highest precedence: these facets take the first value given, and Obsidian gives its own
   provide: (f) => [
-    import_state4.Prec.highest(import_view4.EditorView.editable.from(f, (l) => !l)),
-    import_state4.Prec.highest(import_state4.EditorState.readOnly.from(f)),
-    import_state4.Prec.highest(import_view4.EditorView.contentAttributes.from(f, (l) => l ? { contenteditable: "false" } : {})),
-    import_view4.EditorView.editorAttributes.from(f, (l) => l ? { class: "pn-locked" } : {})
+    import_state5.Prec.highest(import_view5.EditorView.editable.from(f, (l) => !l)),
+    import_state5.Prec.highest(import_state5.EditorState.readOnly.from(f)),
+    import_state5.Prec.highest(import_view5.EditorView.contentAttributes.from(f, (l) => l ? { contenteditable: "false" } : {})),
+    import_view5.EditorView.editorAttributes.from(f, (l) => l ? { class: "pn-locked" } : {})
   ]
 });
 var USER_EVENTS = ["input", "delete", "move", "undo", "redo"];
@@ -8525,14 +9313,14 @@ var EditorLocks = class {
   }
   // path -> how many running transactions hold it
   pathOf(v) {
-    return v.state.field(import_obsidian37.editorInfoField, false)?.file?.path ?? null;
+    return v.state.field(import_obsidian41.editorInfoField, false)?.file?.path ?? null;
   }
   extension() {
     const locks = this;
     return [
       lockField,
-      import_state4.EditorState.transactionFilter.of((tr) => tr.docChanged && tr.startState.field(lockField, false) && USER_EVENTS.some((u) => tr.isUserEvent(u)) ? [] : tr),
-      import_view4.ViewPlugin.define((view) => {
+      import_state5.EditorState.transactionFilter.of((tr) => tr.docChanged && tr.startState.field(lockField, false) && USER_EVENTS.some((u) => tr.isUserEvent(u)) ? [] : tr),
+      import_view5.ViewPlugin.define((view) => {
         locks.views.add(view);
         setTimeout(() => {
           const p = locks.pathOf(view);
@@ -8579,12 +9367,12 @@ var EditorLocks = class {
 };
 
 // src/concepts/Pieces.ts
-var import_obsidian38 = require("obsidian");
+var import_obsidian42 = require("obsidian");
 var emptyDiff = (d) => !d.props.length && !d.sections.length && !d.added.length && !d.order && !d.broken;
 var takeAll = (d) => ({ props: d.props, sections: d.sections, added: d.added, order: d.order });
 var takeNothing = () => ({ props: [], sections: [], added: [], order: false });
 var emptyTake = (t) => !t.props.length && !t.sections.length && !t.added.length && !t.order;
-var pieceLabel = (s) => s ? s.level === 0 ? "(note text)" : s.name : "?";
+var pieceLabel = (s) => s ? s.entry ? `(log entry ${s.id})` : s.level === 0 ? "(note text)" : s.name : "?";
 function pieceNames(d, sectionsById, source) {
   return [...d.props, ...d.sections.map((id) => `\xA7${pieceLabel(sectionsById(id))}`), ...d.added.map((i) => `\xA7+${pieceLabel(source?.sections[i])}`), ...d.order ? ["\xA7order"] : []];
 }
@@ -8593,12 +9381,12 @@ function stable(v) {
   if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
   return JSON.stringify(v ?? null);
 }
-var sameSection = (a, b) => a.level === b.level && a.name === b.name && a.text === b.text;
+var sameSection = (a, b) => a.level === b.level && a.name === b.name && a.text === b.text && !!a.entry === !!b.entry;
 var propsOfText = (text) => {
-  const info = (0, import_obsidian38.getFrontMatterInfo)(text);
+  const info = (0, import_obsidian42.getFrontMatterInfo)(text);
   if (!info.exists) return null;
   try {
-    const v = (0, import_obsidian38.parseYaml)(info.frontmatter);
+    const v = (0, import_obsidian42.parseYaml)(info.frontmatter);
     return v && typeof v === "object" && !Array.isArray(v) ? v : null;
   } catch {
     return null;
@@ -8607,15 +9395,18 @@ var propsOfText = (text) => {
 var bodyOfText = (text) => text.slice(frontMatterText(text).length);
 var asPieces = (note, own, sections) => [{ id: note, level: 0, name: "", text: own }, ...sections.map((s) => ({ ...s }))];
 var piecesOfRows = (note, props, own, rows) => ({ props, sections: asPieces(note, own, rows.map((r) => ({ id: r.id, level: r.level, name: r.name, text: r.text }))) });
+var entryPieces = (entries) => entries.map((e) => ({ id: e.id, level: 0, name: "", text: e.text, entry: true }));
+var withLog = (p, entries) => entries.length ? { props: p.props, sections: [...p.sections, ...entryPieces(entries)] } : p;
+var logOfPieces = (p) => p.sections.filter((s) => s.entry && s.id !== null).map((s) => ({ id: s.id, text: s.text }));
 function piecesOf(text, note) {
-  const b = parseBody(bodyOfText(text));
-  return { props: propsOfText(text), sections: asPieces(note, b.text, b.sections) };
+  const { entries } = splitLog(text), b = parseBody(bodyOfText(text));
+  return { props: propsOfText(text), sections: [...asPieces(note, b.text, b.sections), ...entryPieces(entries)] };
 }
 function textOf(p) {
-  const own = p.sections[0]?.level === 0 ? p.sections[0].text : "", rest = p.sections.filter((s) => s.level > 0);
-  return `---
-${(0, import_obsidian38.stringifyYaml)(p.props ?? {})}---
-${bodyOf2({ text: own, sections: rest })}`;
+  const own = p.sections[0]?.level === 0 && !p.sections[0].entry ? p.sections[0].text : "", rest = p.sections.filter((s) => s.level > 0 && !s.entry);
+  return joinLog(`---
+${(0, import_obsidian42.stringifyYaml)(p.props ?? {})}---
+${bodyOf2({ text: own, sections: rest })}`, logOfPieces(p));
 }
 function diff(a, b) {
   const out = { props: [], sections: [], added: [], order: false, broken: b.props === null };
@@ -8690,9 +9481,9 @@ function compose(target, source, take) {
       placed.set(i, piece);
     }
   }
-  const own = out.findIndex((s) => s.level === 0);
+  const own = out.findIndex((s) => s.level === 0 && !s.entry);
   if (own > 0) out.unshift(...out.splice(own, 1));
-  return { props, sections: out };
+  return { props, sections: [...out.filter((s) => !s.entry), ...out.filter((s) => s.entry)] };
 }
 function mapOf(text, marks) {
   const fm = frontMatterText(text), bodyStart = fm.length, props = propsOfText(text);
@@ -8705,7 +9496,7 @@ function mapOf(text, marks) {
     const close = () => {
       if (!cur || !keys) return;
       try {
-        const v = (0, import_obsidian38.parseYaml)(text.slice(cur.from, cur.to));
+        const v = (0, import_obsidian42.parseYaml)(text.slice(cur.from, cur.to));
         const ks = v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v) : [];
         if (ks.length === 1) keys.set(ks[0], { ...cur });
         else keys = null;
@@ -8725,10 +9516,10 @@ function mapOf(text, marks) {
     close();
     if (keys && [...keys.keys()].sort().join("\0") !== Object.keys(props).sort().join("\0")) keys = null;
   }
-  const starts = [bodyStart, ...marks.map((m) => m.pos)], pieces = starts.map((s, i) => ({ from: s, to: starts[i + 1] ?? text.length }));
+  const starts = [bodyStart, ...marks.map((m) => m.pos)], pieces = starts.map((s, i) => ({ from: s, to: starts[i + 1] === void 0 ? text.length : marks[i].entry ? starts[i + 1] - 1 : starts[i + 1] }));
   return { keys, yamlEnd, bodyStart, pieces };
 }
-var yamlOf = (k, v) => (0, import_obsidian38.stringifyYaml)({ [k]: v });
+var yamlOf = (k, v) => (0, import_obsidian42.stringifyYaml)({ [k]: v });
 function edits(fileText, marks, file, base, db, skip) {
   const changed = diff(base, db), map = mapOf(fileText, marks), out = [], kept = takeNothing();
   const skipProps = new Set(skip.props), dbProps = db.props ?? {};
@@ -8748,11 +9539,13 @@ function edits(fileText, marks, file, base, db, skip) {
   const baseIds = new Set(base.sections.map((s) => s.id).filter((x) => x !== null));
   const fileIds = new Set(file.sections.map((s) => s.id).filter((x) => x !== null));
   const inserts = /* @__PURE__ */ new Map();
+  const lastText = file.sections.reduce((n, x, i) => x.entry ? n : i, 0);
   db.sections.forEach((s, j) => {
     if (s.id !== null && (baseIds.has(s.id) || fileIds.has(s.id))) return;
-    let k = 0;
+    let k = s.entry ? lastText : 0;
     for (let i = j - 1; i >= 0; i--) {
       const p = db.sections[i];
+      if (s.entry && !p.entry) break;
       const fi = p.id !== null ? file.sections.findIndex((x) => x.id === p.id) : -1;
       if (fi >= 0) {
         k = fi;
@@ -8767,7 +9560,7 @@ function edits(fileText, marks, file, base, db, skip) {
   const newMarks = [], bodyEdits = [];
   file.sections.forEach((s, k) => {
     const at = map.pieces[k];
-    let text = s.text, mark = k > 0 && s.id !== null ? { id: s.id, level: s.level, name: s.name, pos: 0 } : null;
+    let text = s.text, removed = false, mark = k > 0 && s.id !== null ? { id: s.id, level: s.level, name: s.name, pos: 0, ...s.entry ? { entry: true } : {} } : null;
     if (s.id !== null && changedIds.has(s.id)) {
       if (skipSecs.has(s.id)) kept.sections.push(s.id);
       else {
@@ -8781,19 +9574,24 @@ function edits(fileText, marks, file, base, db, skip) {
         } else if (k > 0) {
           text = "";
           mark = null;
+          removed = true;
         }
       }
     }
+    if (s.entry && !removed) body += "\n";
     if (mark) {
       mark.pos = body.length;
       newMarks.push(mark);
     }
     body += text;
-    if (text !== s.text) bodyEdits.push({ from: at.from, to: at.to, insert: text });
+    if (removed && s.entry) bodyEdits.push({ from: at.from - 1, to: at.to, insert: "" });
+    else if (text !== s.text) bodyEdits.push({ from: at.from, to: at.to, insert: text });
     for (const n of inserts.get(k) ?? []) {
-      if (n.id) newMarks.push({ id: n.id, level: n.level, name: n.name, pos: body.length });
+      const sep = n.entry ? "\n" : "";
+      body += sep;
+      if (n.id) newMarks.push({ id: n.id, level: n.level, name: n.name, pos: body.length, ...n.entry ? { entry: true } : {} });
       body += n.text;
-      bodyEdits.push({ from: at.to, to: at.to, insert: n.text });
+      bodyEdits.push({ from: at.to, to: at.to, insert: sep + n.text });
     }
   });
   out.push(...bodyEdits);
@@ -8881,7 +9679,7 @@ var TransactionManager = class {
   // ---------- reading and writing notes ----------
   readText(path) {
     const ad = this.plugin.app.vault.adapter;
-    if (!(ad instanceof import_obsidian39.FileSystemAdapter)) throw new Error("the vault is not a folder on this computer");
+    if (!(ad instanceof import_obsidian43.FileSystemAdapter)) throw new Error("the vault is not a folder on this computer");
     try {
       return nodeFs3.readFileSync(ad.getFullPath(path), "utf8");
     } catch (e) {
@@ -8893,7 +9691,7 @@ var TransactionManager = class {
   async flush() {
     const views = [];
     this.plugin.app.workspace.iterateAllLeaves((l) => {
-      if (l.view instanceof import_obsidian39.MarkdownView && l.view.file) views.push(l.view);
+      if (l.view instanceof import_obsidian43.MarkdownView && l.view.file) views.push(l.view);
     });
     const saved = [], waits = [];
     for (const v of views) {
@@ -8920,12 +9718,12 @@ var TransactionManager = class {
     if (text === null) this.written.delete(path);
     else this.written.set(path, text);
     if (text === null) {
-      if (f instanceof import_obsidian39.TFile) {
+      if (f instanceof import_obsidian43.TFile) {
         if (!await this.plugin.app.fileManager.trashFile(f)) throw new TrashFailed(path, this.plugin.titleOf(id));
       } else if (await vault.adapter.exists(path)) await vault.adapter.remove(path);
       return;
     }
-    if (f instanceof import_obsidian39.TFile) {
+    if (f instanceof import_obsidian43.TFile) {
       await vault.modify(f, text);
       return;
     }
@@ -9043,7 +9841,7 @@ var TransactionManager = class {
   }
   // a note step touches a file when the note has one, or when it is a note the database does not hold (a page)
   writesFile(s) {
-    const exists = this.plugin.app.vault.getAbstractFileByPath(s.path) instanceof import_obsidian39.TFile || this.readText(s.path) !== null;
+    const exists = this.plugin.app.vault.getAbstractFileByPath(s.path) instanceof import_obsidian43.TFile || this.readText(s.path) !== null;
     if (s.after === null) return exists;
     return exists || !this.plugin.workingCopies.managedText(s.id, s.after);
   }
@@ -9140,10 +9938,10 @@ var TransactionManager = class {
   // the properties of a note's text (null when it has none, or they cannot be read)
   propertiesOf(text) {
     if (text === null) return null;
-    const info = (0, import_obsidian39.getFrontMatterInfo)(text);
+    const info = (0, import_obsidian43.getFrontMatterInfo)(text);
     if (!info.exists) return null;
     try {
-      const v = (0, import_obsidian39.parseYaml)(info.frontmatter);
+      const v = (0, import_obsidian43.parseYaml)(info.frontmatter);
       return v && typeof v === "object" && !Array.isArray(v) ? v : null;
     } catch {
       return null;
@@ -9154,15 +9952,15 @@ var TransactionManager = class {
   textAfter(c, cur) {
     if (c.kind === "trash") return null;
     if (c.kind === "create") return `---
-${(0, import_obsidian39.stringifyYaml)(c.frontMatter)}---
+${(0, import_obsidian43.stringifyYaml)(c.frontMatter)}---
 ${c.body}`;
     if (cur === null) throw new Error(`${c.path} is gone`);
     let text = cur;
     if (c.frontMatterOperations.length) {
-      const info = (0, import_obsidian39.getFrontMatterInfo)(cur), m = info.exists ? (0, import_obsidian39.parseYaml)(info.frontmatter) ?? {} : {}, was = JSON.stringify(m);
+      const info = (0, import_obsidian43.getFrontMatterInfo)(cur), m = info.exists ? (0, import_obsidian43.parseYaml)(info.frontmatter) ?? {} : {}, was = JSON.stringify(m);
       for (const fn of c.frontMatterOperations) fn(m);
-      if (JSON.stringify(m) !== was) text = info.exists ? cur.slice(0, info.from) + (0, import_obsidian39.stringifyYaml)(m) + cur.slice(info.to) : `---
-${(0, import_obsidian39.stringifyYaml)(m)}---
+      if (JSON.stringify(m) !== was) text = info.exists ? cur.slice(0, info.from) + (0, import_obsidian43.stringifyYaml)(m) + cur.slice(info.to) : `---
+${(0, import_obsidian43.stringifyYaml)(m)}---
 ${cur}`;
     }
     if (c.bodyOps.length) {
@@ -9451,8 +10249,12 @@ ${cur}`;
   // with those pieces; null when there is none. Worked out on the database as the steps would leave it (a dry run,
   // nothing kept). A note the steps remove (Undo of a create) is not asked: it goes with its file and the typing in it
   typedOver(c) {
-    const wc = this.plugin.workingCopies;
-    for (const id of this.touched(c.rows)) {
+    const wc = this.plugin.workingCopies, ids = this.touched(c.rows);
+    for (const id of [...ids]) {
+      const t = wc.taskOfEntry(id);
+      if (t) ids.add(t);
+    }
+    for (const id of ids) {
       const e = wc.entryOf(id);
       if (!e || !wc.inDatabase(id)) continue;
       const removed = c.rows.some((s) => s.a === null && s.k.id === id && !!this.layout.object(s.t));
@@ -9524,13 +10326,13 @@ ${cur}`;
 };
 
 // src/concepts/WorkingCopies.ts
-var import_obsidian40 = require("obsidian");
+var import_obsidian44 = require("obsidian");
 var import_crypto = require("crypto");
-var import_state5 = require("@codemirror/state");
+var import_state6 = require("@codemirror/state");
 function structuralOf(text) {
   const p = propsOfText(text);
   if (p) return stable(p);
-  const info = (0, import_obsidian40.getFrontMatterInfo)(text);
+  const info = (0, import_obsidian44.getFrontMatterInfo)(text);
   return `unreadable:${info.exists ? info.frontmatter : ""}`;
 }
 function intersect(a, b, aSrc, bSrc) {
@@ -9543,6 +10345,7 @@ var problemOfText = (s) => {
   return m ? { rule: m[1], message: m[2] } : { rule: "C-property-type", message: s };
 };
 var hashOf = (text) => (0, import_crypto.createHash)("sha1").update(text, "utf8").digest("hex");
+var str = (v) => typeof v === "string" ? v : "";
 var OUTSIDE = { rule: "C-outside", message: "this file no longer matches what Project Notebook last saved (changed outside the plugin)" };
 var WorkingCopies = class {
   // for the checks
@@ -9560,6 +10363,7 @@ var WorkingCopies = class {
     // round 4: path -> the marks of the file's texts the plugin knows, newest first
     this.checkQueued = false;
     this.log = [];
+    this.baseLogs = /* @__PURE__ */ new WeakMap();
     this.plugin = plugin;
     this.database = database;
     this.layout = layout;
@@ -9582,10 +10386,10 @@ var WorkingCopies = class {
   }
   // ---------- which notes are working copies ----------
   propertiesOf(text) {
-    const info = (0, import_obsidian40.getFrontMatterInfo)(text);
+    const info = (0, import_obsidian44.getFrontMatterInfo)(text);
     if (!info.exists) return null;
     try {
-      const v = (0, import_obsidian40.parseYaml)(info.frontmatter);
+      const v = (0, import_obsidian44.parseYaml)(info.frontmatter);
       return v && typeof v === "object" && !Array.isArray(v) ? v : null;
     } catch {
       return null;
@@ -9736,9 +10540,86 @@ var WorkingCopies = class {
   }
   // ---------- pieces (round 3, phase 3; round 4, phase 2: the IDs are in the texts) ----------
   // the database's note as pieces (null: it does not hold it)
+  // (round 5, phase 3: a task with its log entries)
   dbPieces(id) {
     const d = this.store.fromDatabase(id), type = d ? this.database.typeOf(id) : null, t = type ? this.layout.objectOfType(type) : null;
-    return d ? piecesOfRows(id, d.fm, t ? this.database.ownText(t.name, id) ?? "" : "", this.database.sectionsOf(id)) : null;
+    return d ? withLog(piecesOfRows(id, d.fm, t ? this.database.ownText(t.name, id) ?? "" : "", this.database.sectionsOf(id)), this.logOf(id)) : null;
+  }
+  // ---------- round 5, phase 3 (decision 3): a task's log entries in its working copy ----------
+  // the database holds this note as a task (its working copy holds its log entries after its text)
+  hasLog(id) {
+    const t = this.database.typeOf(id);
+    return !!t && this.layout.objectOfType(t)?.name === "Task";
+  }
+  // a task's log entries as the database holds them, newest first (date, then created, then ID: as logEntriesOf), each
+  // with its text. Read from the database itself, so also inside a dry run
+  logOf(id) {
+    if (!this.hasLog(id)) return [];
+    const rows = this.database.rowsWhere("LogEntryOf", "to_id", id).map((r) => this.database.row("LogEntry", { id: str(r.from_id) })).filter((r) => !!r);
+    const key = (r) => `${str(r.date)}|${str(r.created)}|${str(r.id)}`;
+    return rows.sort((a, b) => key(b).localeCompare(key(a))).map((r) => ({ id: str(r.id), text: str(r.text) }));
+  }
+  // the task an entry belongs to (the database's)
+  taskOfEntry(id) {
+    const r = this.database.rowsWhere("LogEntryOf", "from_id", id)[0];
+    return r ? str(r.to_id) || null : null;
+  }
+  // the database's text of a note as its working copy holds it: a task's with its log entries
+  dbText(id) {
+    const t = this.store.databaseText(id);
+    return t === null ? null : joinLog(t, this.logOf(id));
+  }
+  // the log entries whose text a commit of their task's working copy changes, as other notes of that commit (each its own
+  // row with the new text), so they go in the same SQLite transaction and history entry
+  entryOthers(entries) {
+    const out = [];
+    for (const x of entries) {
+      const before = this.store.databaseText(x.id);
+      if (before === null || this.database.ownText("LogEntry", x.id) === x.text) continue;
+      const after = frontMatterText(before) + x.text, path = this.store.pathOf(x.id), r = this.rowsFor(path, after);
+      if (r.rows) out.push({ id: x.id, path, before, after, rows: r.rows });
+    }
+    return out;
+  }
+  // round 5, phase 3: the other open copies a commit of this note changes besides the notes it names: a log entry's text is
+  // also a piece of its task's open copy, which then follows (the callers patch every open copy when this is not empty)
+  linkedCopies(id, steps) {
+    if (!steps.length || this.plugin.nameOf(id) !== "LogEntry") return [];
+    const task = this.taskOfEntry(id);
+    return task && this.entryOf(task) ? [task] : [];
+  }
+  // a log entry's text in its task's open copy differs from that copy's base (typed there and not committed: in an editor,
+  // saved or not, or in the file); false when the task's copy does not hold it. For the rule of one place editing an
+  // entry at a time (#326)
+  regionModified(task, entry) {
+    const e = this.entryOf(task);
+    if (!e || e.state === "outside") return false;
+    const base = this.baseLog(e).get(entry);
+    if (base === void 0) return false;
+    for (const cm of this.plugin.sectionMarkers.viewsOf(e.path)) {
+      const t = this.plugin.sectionMarkers.regionText(cm, entry);
+      if (t !== null) return t !== base;
+    }
+    const f = this.markedText(e.path);
+    if (f === null) return false;
+    const now = splitLog(f).entries.find((x) => x.id === entry);
+    return !!now && now.text !== base;
+  }
+  // an entry's own working copy (its own tab) has its text modified (in an editor not saved yet, or in its file)
+  ownTextModified(entry) {
+    const e = this.entryOf(entry);
+    if (!e || e.state === "outside") return false;
+    const base = bodyOfText(e.base);
+    for (const cm of this.plugin.sectionMarkers.viewsOf(e.path)) return bodyOfText(cm.state.doc.toString()) !== base;
+    const f = this.tm.readText(e.path);
+    return f !== null && bodyOfText(f) !== base;
+  }
+  baseLog(e) {
+    const c = this.baseLogs.get(e);
+    if (c && c.base === e.base) return c.log;
+    const log = new Map(splitLog(e.base).entries.map((x) => [x.id, x.text]));
+    this.baseLogs.set(e, { base: e.base, log });
+    return log;
   }
   // a working copy's base as pieces
   basePieces(e) {
@@ -9749,12 +10630,19 @@ var WorkingCopies = class {
     return piecesOf(text, e.id);
   }
   // the pieces of this text that differ from the working copy's base
+  // (round 5, phase 3: a file that does not hold a log entry at all says nothing about it: entries are only removed
+  // through the database, never by editing a file; e.g. a task's file written before round 5 or kept as text)
   modifiedOf(e, text) {
-    return diff(this.basePieces(e), this.filePieces(e, text));
+    const base = this.basePieces(e), file = this.filePieces(e, text), d = diff(base, file);
+    if (base.sections.some((s) => s.entry)) {
+      const inFile = new Set(file.sections.filter((s) => s.entry).map((s) => s.id));
+      d.sections = d.sections.filter((id) => inFile.has(id) || !base.sections.some((s) => s.entry && s.id === id));
+    }
+    return d;
   }
   // the database's text of a note: a base in step with the database
   freshBase(id) {
-    const t = this.store.databaseText(id);
+    const t = this.dbText(id);
     return t === null ? null : { base: t };
   }
   // the base after the database changed: the database's pieces, apart from `keep` (pieces not brought in step with the
@@ -9826,7 +10714,7 @@ var WorkingCopies = class {
   // the text the database had for a note before a commit (null: it holds no such note)
   committedBase(id, e) {
     const t = this.store.databaseText(id);
-    return t === null ? null : e?.base || t;
+    return t === null ? null : e?.base ? splitLog(e.base).note : t;
   }
   changed(ids) {
     this.store.reload(ids);
@@ -9835,8 +10723,9 @@ var WorkingCopies = class {
   }
   // ---------- checking and committing a working copy's text (inside the queue) ----------
   // the rows a note's text stands for, or the problems that keep it out of the database (before SQLite's own checks)
-  rowsFor(path, text) {
-    const id = idOfPath(path), problems = [], store = this.store, schema = store.schema;
+  // (round 5, phase 3: a task's own rows: its log entries are not part of them)
+  rowsFor(path, full) {
+    const text = splitLog(full).note, id = idOfPath(path), problems = [], store = this.store, schema = store.schema;
     const broken = brokenReason(text);
     if (broken) {
       problems.push({ rule: "C-property-type", message: `the properties can't be read${broken.line ? ` (line ${broken.line})` : ""}: ${broken.message}` });
@@ -9946,10 +10835,11 @@ var WorkingCopies = class {
     const opened = e.opened;
     if (!problems.length && r.rows) {
       let res = null;
-      const aff = this.affected(id, c.text);
+      const split = splitLog(c.text), aff = this.affected(id, c.text), logOthers = this.entryOthers(split.entries);
+      aff.others.push(...logOthers);
       try {
         res = this.tm.commitText(
-          { id, path, before: this.store.databaseText(id), after: c.text, rows: r.rows, title: `Edits to ${this.plugin.titleOf(id)}`, others: aff.others },
+          { id, path, before: this.store.databaseText(id), after: split.note, rows: r.rows, title: `Edits to ${this.plugin.titleOf(id)}`, others: aff.others },
           register ? () => {
             const b = this.rebase(e, stale, derived);
             this.database.putWorkingCopy({ path, id, base: b.base, state: "clean", problems: [], opened, marks: this.entries.get(path)?.marks });
@@ -9964,7 +10854,7 @@ var WorkingCopies = class {
           this.put({ path, id, base: b.base, state: "clean", problems: [], opened });
         } else this.remove(path);
         this.changed([id, ...this.tm.touchedIds(res.steps)]);
-        const others = aff.others.map((o) => o.id).filter((x) => res.steps.some((s) => this.tm.touchedIds([s]).includes(x)));
+        const others = [...aff.others.map((o) => o.id).filter((x) => res.steps.some((s) => this.tm.touchedIds([s]).includes(x))), ...this.linkedCopies(id, res.steps)];
         this.note("committed", path, { n: res.n, steps: res.steps.length, pieces: names, others, notes: others.length ? aff.notes : void 0 });
         return { ok: true, problems: [], steps: res.steps.length, n: res.n, pieces: names, others };
       }
@@ -9986,7 +10876,7 @@ var WorkingCopies = class {
       const aff = this.affected(id, text);
       try {
         res = this.tm.commitText(
-          { id, path, before: this.committedBase(id, e), after: text, rows: r.rows, title: `Edits to ${this.plugin.titleOf(id)}`, others: aff.others },
+          { id, path, before: this.committedBase(id, e), after: splitLog(text).note, rows: r.rows, title: `Edits to ${this.plugin.titleOf(id)}`, others: aff.others },
           register ? () => {
             const b = this.wholeBase(id, fd);
             this.database.putWorkingCopy({ path, id, base: b?.base ?? text, state: "clean", problems: [], opened, marks: e?.marks });
@@ -10001,7 +10891,7 @@ var WorkingCopies = class {
           this.put({ path, id, base: b?.base ?? text, state: "clean", problems: [], opened });
         } else this.remove(path);
         this.changed([id, ...this.tm.touchedIds(res.steps)]);
-        const others = aff.others.map((o) => o.id).filter((x) => res.steps.some((s) => this.tm.touchedIds([s]).includes(x)));
+        const others = [...aff.others.map((o) => o.id).filter((x) => res.steps.some((s) => this.tm.touchedIds([s]).includes(x))), ...this.linkedCopies(id, res.steps)];
         this.note("committed", path, { n: res.n, steps: res.steps.length, whole: true, others, notes: others.length ? aff.notes : void 0 });
         return { ok: true, problems: [], steps: res.steps.length, n: res.n, others };
       }
@@ -10018,7 +10908,7 @@ var WorkingCopies = class {
     if (!db || brokenReason(text)) return null;
     const file = piecesOf(text, id), p = { props: file.props ? { ...file.props } : null, sections: file.sections }, props = this.derive(db, p);
     return props.length && p.props ? { text: `---
-${(0, import_obsidian40.stringifyYaml)(p.props)}---
+${(0, import_obsidian44.stringifyYaml)(p.props)}---
 ${bodyOfText(text)}`, file, props } : null;
   }
   // the base after a whole-text commit: the database's note, with the derived properties as the file has them
@@ -10036,6 +10926,15 @@ ${bodyOfText(text)}`, file, props } : null;
     let others = false;
     for (const c of changes) {
       if (c.kind === "create") continue;
+      const task = this.plugin.nameOf(c.id) === "LogEntry" ? this.taskOfEntry(c.id) : null, te = task ? this.entryOf(task) : null;
+      if (te && te.state !== "outside" && this.inDatabase(te.id)) {
+        const text2 = this.markedText(te.path), m2 = text2 === null || brokenReason(text2) ? null : this.modifiedOf(te, text2);
+        if (m2 && m2.sections.includes(c.id)) {
+          const r2 = this.commitPieces(te.path, text2, { props: [], sections: [c.id], added: [], order: false });
+          if (r2.others?.length) others = true;
+          this.note("committed-before-action", te.path, { ok: r2.ok, n: r2.n ?? null, pieces: r2.pieces ?? null, entry: c.id });
+        }
+      }
       const e = this.entries.get(c.path);
       if (!e || !this.inDatabase(e.id) || e.state === "outside") continue;
       const text = this.markedText(c.path);
@@ -10057,7 +10956,7 @@ ${bodyOfText(text)}`, file, props } : null;
           continue;
         }
         if (t1 === null) continue;
-        const a = piecesOf(t1, e.id), p = diff(db, a);
+        const a = piecesOf(joinLog(t1, this.logOf(e.id)), e.id), p = diff(db, a);
         take = intersect(m, p, this.filePieces(e, text), a);
       }
       if (emptyTake(take)) {
@@ -10076,7 +10975,7 @@ ${bodyOfText(text)}`, file, props } : null;
   editorOf(path) {
     let found = null;
     this.plugin.app.workspace.iterateAllLeaves((l) => {
-      if (found || !(l.view instanceof import_obsidian40.MarkdownView) || l.view.file?.path !== path || l.view.getMode() !== "source") return;
+      if (found || !(l.view instanceof import_obsidian44.MarkdownView) || l.view.file?.path !== path || l.view.getMode() !== "source") return;
       const view = l.view, cm = [...this.tm.locks.views].find((v) => view.contentEl.contains(v.dom));
       if (cm) found = { view, cm };
     });
@@ -10105,7 +11004,7 @@ ${bodyOfText(text)}`, file, props } : null;
       const t = this.tm.readText(path), m = t === null ? null : this.marksFor(path, t);
       return t !== null && m ? { plain: t, marks: m } : null;
     })();
-    if (cur === null || !(f instanceof import_obsidian40.TFile)) return false;
+    if (cur === null || !(f instanceof import_obsidian44.TFile)) return false;
     const plan = (plain, marks) => {
       const marked = markedOf(plain, marks, frontMatterText(plain).length);
       if (marked === null) return null;
@@ -10137,7 +11036,7 @@ ${bodyOfText(text)}`, file, props } : null;
       let how = ed ? "editor" : "file";
       if (ed && edSt?.ready) {
         this.remember(path, out, p.marks);
-        ed.cm.dispatch({ changes: p.edits.map((x) => ({ from: x.from, to: x.to, insert: x.insert })), effects: setMarks.of({ marks: p.marks, ready: true }), annotations: [import_state5.Transaction.addToHistory.of(false), import_state5.Transaction.userEvent.of("pn.patch"), ownChange.of(true)] });
+        ed.cm.dispatch({ changes: p.edits.map((x) => ({ from: x.from, to: x.to, insert: x.insert })), effects: setMarks.of({ marks: p.marks, ready: true }), annotations: [import_state6.Transaction.addToHistory.of(false), import_state6.Transaction.userEvent.of("pn.patch"), ownChange.of(true)] });
         if (ed.cm.state.doc.toString() === out) {
           this.plugin.sectionMarkers.syncTwins(ed.cm);
           const n = put();
@@ -10244,7 +11143,7 @@ ${bodyOfText(text)}`, file, props } : null;
         return f;
       }
       if (!this.inDatabase(id)) return null;
-      const path = this.store.pathOf(id), text = this.store.databaseText(id);
+      const path = this.store.pathOf(id), text = this.dbText(id);
       if (text === null) return null;
       this.hold(path);
       this.put({ path, id, base: text, state: "clean", problems: [], opened: (/* @__PURE__ */ new Date()).toISOString() });
@@ -10252,7 +11151,7 @@ ${bodyOfText(text)}`, file, props } : null;
       this.tried.set(path, text);
       this.note("written", path);
       const g = this.plugin.app.vault.getAbstractFileByPath(path);
-      return g instanceof import_obsidian40.TFile ? g : null;
+      return g instanceof import_obsidian44.TFile ? g : null;
     });
   }
   // A view is about to load this path (our view's setState). A notebook note's file that is missing (Back / Forward to a
@@ -10267,7 +11166,7 @@ ${bodyOfText(text)}`, file, props } : null;
     const asked = performance.now();
     try {
       return await this.tm.queue("fill for view", async () => {
-        const t0 = performance.now(), cur = this.tm.readText(path), text = this.store.databaseText(id);
+        const t0 = performance.now(), cur = this.tm.readText(path), text = this.dbText(id);
         if (cur || text === null || cur === "" && this.entries.has(path)) return null;
         const target = cur === "" && path.endsWith(`.${PNOTE}`) ? path : this.store.file(id)?.path ?? this.store.managedPath(id);
         this.hold(target);
@@ -10334,8 +11233,8 @@ ${bodyOfText(text)}`, file, props } : null;
     void this.tm.queue("close-check", async () => {
       this.checkQueued = false;
       if (this.plugin.closing || this.plugin.viewChanges > 0) return;
-      const shown = this.shown(), closed = [];
-      for (const path of [...this.entries.keys()]) if (!shown.has(path) && !this.opening.has(path)) closed.push(`${path}: ${await this.closeNow(path)}`);
+      const shown2 = this.shown(), closed = [];
+      for (const path of [...this.entries.keys()]) if (!shown2.has(path) && !this.opening.has(path)) closed.push(`${path}: ${await this.closeNow(path)}`);
       this.note("checked", "", { open: this.entries.size, closed });
     });
   }
@@ -10343,7 +11242,7 @@ ${bodyOfText(text)}`, file, props } : null;
   // refused. Round 4: a file changed outside the plugin is kept as it is (nothing committed)
   async closeNow(path, opts = {}) {
     const vault = this.plugin.app.vault, f = vault.getAbstractFileByPath(path), nf = this.readNote(path), e = this.entries.get(path);
-    if (!(f instanceof import_obsidian40.TFile) || nf === null) {
+    if (!(f instanceof import_obsidian44.TFile) || nf === null) {
       this.remove(path);
       return "gone";
     }
@@ -10413,7 +11312,7 @@ ${bodyOfText(text)}`, file, props } : null;
         const id = idOfPath(path), cur = this.tm.readText(path);
         if (cur || cur === "" && this.entries.has(path) || !this.inDatabase(id)) continue;
         if (path !== (this.store.file(id)?.path ?? this.store.managedPath(id))) continue;
-        const text = this.store.databaseText(id);
+        const text = this.dbText(id);
         if (text === null) continue;
         const w0 = performance.now();
         this.put({ path, id, base: text, state: "clean", problems: [], opened: (/* @__PURE__ */ new Date()).toISOString() });
@@ -10437,9 +11336,9 @@ ${bodyOfText(text)}`, file, props } : null;
   // the file written again from the database (its marks with it); a note not in the notebook: the file to the trash
   discard(path) {
     return this.tm.queue("discard", async () => {
-      const id = idOfPath(path), text = this.store.databaseText(id), f = this.plugin.app.vault.getAbstractFileByPath(path);
+      const id = idOfPath(path), text = this.dbText(id), f = this.plugin.app.vault.getAbstractFileByPath(path);
       if (text === null) {
-        if (f instanceof import_obsidian40.TFile) await this.plugin.app.fileManager.trashFile(f);
+        if (f instanceof import_obsidian44.TFile) await this.plugin.app.fileManager.trashFile(f);
         this.remove(path);
         this.note("discarded-new", path);
         this.changed([id]);
@@ -10451,6 +11350,7 @@ ${bodyOfText(text)}`, file, props } : null;
       for (const cm of this.plugin.sectionMarkers.viewsOf(path)) if (cm.state.doc.toString() === p.text) cm.dispatch({ effects: setMarks.of({ marks: p.marks, ready: true }), annotations: ownChange.of(true) });
       this.tried.set(path, text);
       this.changed([id]);
+      this.plugin.rerenderReading(path);
       this.note("discarded", path);
       this.reconcile();
     });
@@ -10468,6 +11368,14 @@ ${bodyOfText(text)}`, file, props } : null;
       this.plugin.sectionMarkers.put(path, { marks: [], ready: true });
       const r = this.commit(path, text, { register: true });
       if (r.others?.length) await this.patchAll();
+      const full = r.ok && this.logOf(id).length ? this.dbText(id) : null;
+      if (full !== null) {
+        this.put({ path, id, base: full, state: "clean", problems: [], opened: n.opened });
+        const p = await this.writeMarked(path, full, id);
+        for (const cm of this.plugin.sectionMarkers.viewsOf(path)) if (cm.state.doc.toString() === p.text) cm.dispatch({ effects: setMarks.of({ marks: p.marks, ready: true }), annotations: ownChange.of(true) });
+        this.tried.set(path, full);
+      }
+      this.plugin.rerenderReading(path);
       this.note("kept-as-text", path, { ok: r.ok, steps: r.steps, n: r.n ?? null });
       this.changed([id]);
       return r;
@@ -10494,7 +11402,7 @@ ${bodyOfText(text)}`, file, props } : null;
   // ---------- start-up (layout ready, after the database is built when there was none) ----------
   startup() {
     return this.tm.queue("working copies at start", async () => {
-      const t0 = performance.now(), shown = this.shown(), report = { kept: 0, committed: 0, removed: 0, blocked: [], pending: 0, outside: 0, ms: 0 };
+      const t0 = performance.now(), shown2 = this.shown(), report = { kept: 0, committed: 0, removed: 0, blocked: [], pending: 0, outside: 0, ms: 0 };
       for (const path of [...this.entries.keys()]) if (this.tm.readText(path) === null) this.remove(path);
       for (const f of this.plugin.app.vault.getFiles()) {
         if (f.extension !== PNOTE) continue;
@@ -10502,7 +11410,7 @@ ${bodyOfText(text)}`, file, props } : null;
         if (nf === null) continue;
         if (!this.managedFile(f.path, nf.plain)) continue;
         const e = this.entries.get(f.path);
-        if (nf.marked === null && nf.plain === "" && shown.has(f.path) && e?.state !== "outside") {
+        if (nf.marked === null && nf.plain === "" && shown2.has(f.path) && e?.state !== "outside") {
           report.kept++;
           this.note("empty-read", f.path);
           continue;
@@ -10510,12 +11418,12 @@ ${bodyOfText(text)}`, file, props } : null;
         if (e?.state === "outside" || nf.marked === null && (e || this.inDatabase(idOfPath(f.path)))) {
           if (e?.state !== "outside") this.markOutside(f.path, idOfPath(f.path));
           report.outside++;
-          if (!shown.has(f.path)) report.blocked.push(f.path);
+          if (!shown2.has(f.path)) report.blocked.push(f.path);
           else report.kept++;
           continue;
         }
         const text = nf.marked ?? nf.plain;
-        if (shown.has(f.path)) {
+        if (shown2.has(f.path)) {
           if (!e || e.state === "blocked" || !emptyDiff(this.modifiedOf(e, text))) {
             this.validate(f.path, text);
             report.pending++;
@@ -10543,7 +11451,7 @@ ${bodyOfText(text)}`, file, props } : null;
       report.ms = Math.round(performance.now() - t0);
       this.note("startup", "", report);
       if (report.blocked.length) this.plugin.note("notice", `kept as files: ${report.blocked.join(", ")}`);
-      if (report.blocked.length) new import_obsidian40.Notice(`Project Notebook: ${plural(report.blocked.length, "note")} with changes that can't be saved to the notebook ${report.blocked.length === 1 ? "was" : "were"} kept as files: ${report.blocked.map((p) => this.plugin.titleOf(idOfPath(p))).slice(0, 5).join(", ")}. See Warnings.`, 15e3);
+      if (report.blocked.length) new import_obsidian44.Notice(`Project Notebook: ${plural(report.blocked.length, "note")} with changes that can't be saved to the notebook ${report.blocked.length === 1 ? "was" : "were"} kept as files: ${report.blocked.map((p) => this.plugin.titleOf(idOfPath(p))).slice(0, 5).join(", ")}. See Warnings.`, 15e3);
       return report;
     });
   }
@@ -10561,21 +11469,21 @@ ${bodyOfText(text)}`, file, props } : null;
 var undocumented = (row, o) => o;
 
 // src/obsidian/version.ts
-var import_obsidian41 = require("obsidian");
+var import_obsidian45 = require("obsidian");
 function checkVersion(tested = TESTED_UP_TO) {
   const [major = 0, minor = 0, patch = 0] = tested.split(".").map(Number);
-  const result = (0, import_obsidian41.requireApiVersion)(`${major}.${minor + 1}.0`) ? "minor" : (0, import_obsidian41.requireApiVersion)(`${major}.${minor}.${patch + 1}`) ? "patch" : "tested";
-  return { running: import_obsidian41.apiVersion, tested, result };
+  const result = (0, import_obsidian45.requireApiVersion)(`${major}.${minor + 1}.0`) ? "minor" : (0, import_obsidian45.requireApiVersion)(`${major}.${minor}.${patch + 1}`) ? "patch" : "tested";
+  return { running: import_obsidian45.apiVersion, tested, result };
 }
 var testedLine = (tested = TESTED_UP_TO) => `${tested.split(".").slice(0, 2).join(".")}.x`;
 
 // src/database/Export.ts
-var import_obsidian42 = require("obsidian");
+var import_obsidian46 = require("obsidian");
 var nodeFs4 = __toESM(require("fs"));
 var nodePath2 = __toESM(require("path"));
 async function exportToFiles(host, schema) {
   const t0 = performance.now(), app = host.app, ad = app.vault.adapter;
-  if (!(ad instanceof import_obsidian42.FileSystemAdapter)) throw new Error("the vault is not a folder on this computer");
+  if (!(ad instanceof import_obsidian46.FileSystemAdapter)) throw new Error("the vault is not a folder on this computer");
   const engine = Database.loadEngine();
   if (!engine) throw new Error("this Obsidian has no SQLite (node:sqlite)");
   const file = nodePath2.join(ad.getBasePath(), STATE_DIR, DATABASE_FILE);
@@ -10592,7 +11500,7 @@ async function exportToFiles(host, schema) {
     await app.vault.createFolder(folder);
     let written = 0, fromFiles = 0;
     for (const id of ids) {
-      const own = (0, import_obsidian42.normalizePath)(`${MANAGED}/${id}.${PNOTE}`);
+      const own = (0, import_obsidian46.normalizePath)(`${MANAGED}/${id}.${PNOTE}`);
       const fileText = await ad.exists(own) ? (fromFiles++, host.workingCopies?.markedText(own) ?? await ad.read(own)) : null;
       let text = fileText ?? store.databaseText(id);
       if (text === null) continue;
@@ -10609,8 +11517,8 @@ async function exportToFiles(host, schema) {
 }
 
 // src/palettes/ActionPalette.ts
-var import_obsidian43 = require("obsidian");
-var ActionPalette = class extends import_obsidian43.SuggestModal {
+var import_obsidian47 = require("obsidian");
+var ActionPalette = class extends import_obsidian47.SuggestModal {
   constructor(plugin) {
     super(plugin.app);
     this.plugin = plugin;
@@ -10622,12 +11530,12 @@ var ActionPalette = class extends import_obsidian43.SuggestModal {
   }
   getSuggestions(q2) {
     if (!q2.trim()) return [...this.page, ...this.cmds];
-    const fz = (0, import_obsidian43.prepareFuzzySearch)(q2.trim()), hit = (list) => list.map((a) => ({ a, r: fz(a.title) })).filter((x) => !!x.r).sort((x, y) => y.r.score - x.r.score).map((x) => ({ ...x.a, matches: x.r.matches }));
+    const fz = (0, import_obsidian47.prepareFuzzySearch)(q2.trim()), hit = (list) => list.map((a) => ({ a, r: fz(a.title) })).filter((x) => !!x.r).sort((x, y) => y.r.score - x.r.score).map((x) => ({ ...x.a, matches: x.r.matches }));
     return [...hit(this.page), ...hit(this.cmds)];
   }
   renderSuggestion(a, el) {
     el.addClass("pn-jb-row");
-    (0, import_obsidian43.renderMatches)(el.createDiv({ cls: "pn-jb-title" }), a.title, a.matches || null);
+    (0, import_obsidian47.renderMatches)(el.createDiv({ cls: "pn-jb-title" }), a.title, a.matches || null);
     el.createDiv({ cls: "pn-jb-sub", text: a.where ? `This page: ${a.where}` : "Command" });
   }
   onChooseSuggestion(a) {
@@ -10637,8 +11545,8 @@ var ActionPalette = class extends import_obsidian43.SuggestModal {
 };
 
 // src/palettes/NavigationPalette.ts
-var import_obsidian44 = require("obsidian");
-var NavigationPalette = class extends import_obsidian44.SuggestModal {
+var import_obsidian48 = require("obsidian");
+var NavigationPalette = class extends import_obsidian48.SuggestModal {
   constructor(plugin) {
     super(plugin.app);
     this.plugin = plugin;
@@ -10691,7 +11599,7 @@ var NavigationPalette = class extends import_obsidian44.SuggestModal {
     if (!q2) return;
     const ex = this.exactTask(q2);
     if (ex) {
-      new import_obsidian44.Notice(`A task called \u201C${this.plugin.titleOf(ex)}\u201D already exists, so no new one was started.`);
+      new import_obsidian48.Notice(`A task called \u201C${this.plugin.titleOf(ex)}\u201D already exists, so no new one was started.`);
       return;
     }
     this.close();
@@ -10725,8 +11633,8 @@ var DEFAULTS = {
 };
 
 // src/settings/SettingsTab.ts
-var import_obsidian45 = require("obsidian");
-var SettingsTab = class extends import_obsidian45.PluginSettingTab {
+var import_obsidian49 = require("obsidian");
+var SettingsTab = class extends import_obsidian49.PluginSettingTab {
   constructor(plugin) {
     super(plugin.app, plugin);
     this.plugin = plugin;
@@ -10734,8 +11642,8 @@ var SettingsTab = class extends import_obsidian45.PluginSettingTab {
   display() {
     const c = this.containerEl, plugin = this.plugin;
     c.empty();
-    new import_obsidian45.Setting(c).setName("You").setDesc(`Your Person note: ${plugin.you() ? plugin.titleOf(plugin.you()) : '(not set: run "Set up Project Notebook")'}`).addButton((b) => b.setButtonText("Set up / repair").onClick(() => plugin.openSetup()));
-    new import_obsidian45.Setting(c).setName("Undo history").setDesc("How many actions Undo and the History list keep (kept after closing Obsidian, on this computer only).").addText((t) => t.setValue(String(plugin.settings.undoHistory)).onChange(async (v) => {
+    new import_obsidian49.Setting(c).setName("You").setDesc(`Your Person note: ${plugin.you() ? plugin.titleOf(plugin.you()) : '(not set: run "Set up Project Notebook")'}`).addButton((b) => b.setButtonText("Set up / repair").onClick(() => plugin.openSetup()));
+    new import_obsidian49.Setting(c).setName("Undo history").setDesc("How many actions Undo and the History list keep (kept after closing Obsidian, on this computer only).").addText((t) => t.setValue(String(plugin.settings.undoHistory)).onChange(async (v) => {
       const n = Math.max(1, Math.min(1e3, parseInt(v, 10) || 100));
       plugin.settings.undoHistory = n;
       await plugin.save();
@@ -10765,7 +11673,7 @@ var SettingsTab = class extends import_obsidian45.PluginSettingTab {
       });
       if (plugin.settings.hangingOff && HANGING[r.id]) t.setDisabled(true);
     });
-    new import_obsidian45.Setting(c).setName("Hanging items").setDesc("Things with no project, area or other parent. Off: none of the types below is listed.").addToggle((t) => t.setValue(!plugin.settings.hangingOff).onChange(async (on) => {
+    new import_obsidian49.Setting(c).setName("Hanging items").setDesc("Things with no project, area or other parent. Off: none of the types below is listed.").addToggle((t) => t.setValue(!plugin.settings.hangingOff).onChange(async (on) => {
       plugin.settings.hangingOff = !on;
       await plugin.save();
       plugin.store.version++;
@@ -10773,26 +11681,26 @@ var SettingsTab = class extends import_obsidian45.PluginSettingTab {
       this.display();
     }));
     for (const r of Object.keys(HANGING).map((id) => plugin.rules.byId(id)).filter((r2) => !!r2)) {
-      const s = new import_obsidian45.Setting(c).setName(HANGING_LABEL[r.id]).setClass("pn-setting-sub");
+      const s = new import_obsidian49.Setting(c).setName(HANGING_LABEL[r.id]).setClass("pn-setting-sub");
       exRow(s, r);
       muteToggle(s, r);
     }
     for (const r of plugin.rules.expectationsList.filter((r2) => !HANGING[r2.id])) {
-      const s = new import_obsidian45.Setting(c).setName(r.label);
+      const s = new import_obsidian49.Setting(c).setName(r.label);
       exRow(s, r);
       muteToggle(s, r);
     }
     c.createEl("h3", { text: "View" });
-    new import_obsidian45.Setting(c).setName("Open Home at start").addToggle((t) => t.setValue(plugin.settings.homeAtStart).onChange(async (v) => {
+    new import_obsidian49.Setting(c).setName("Open Home at start").addToggle((t) => t.setValue(plugin.settings.homeAtStart).onChange(async (v) => {
       plugin.settings.homeAtStart = v;
       await plugin.save();
     }));
-    new import_obsidian45.Setting(c).setName("Clicking a broken link creates a note").setDesc("Obsidian's own behaviour. Off: a link that cannot be found reads as plain text.").addToggle((t) => t.setValue(plugin.settings.brokenLinkCreates).onChange(async (v) => {
+    new import_obsidian49.Setting(c).setName("Clicking a broken link creates a note").setDesc("Obsidian's own behaviour. Off: a link that cannot be found reads as plain text.").addToggle((t) => t.setValue(plugin.settings.brokenLinkCreates).onChange(async (v) => {
       plugin.settings.brokenLinkCreates = v;
       plugin.applyBodyClasses();
       await plugin.save();
     }));
-    new import_obsidian45.Setting(c).setName("Restore drill-down on Back").addToggle((t) => t.setValue(plugin.settings.restoreOnBack).onChange(async (v) => {
+    new import_obsidian49.Setting(c).setName("Restore drill-down on Back").addToggle((t) => t.setValue(plugin.settings.restoreOnBack).onChange(async (v) => {
       plugin.settings.restoreOnBack = v;
       await plugin.save();
     }));
@@ -10802,7 +11710,15 @@ var SettingsTab = class extends import_obsidian45.PluginSettingTab {
 };
 
 // src/ProjectNotebook.ts
-var ProjectNotebook = class extends import_obsidian46.Plugin {
+var ProjectNotebook = class extends import_obsidian50.Plugin {
+  constructor() {
+    super(...arguments);
+    // ---------- log entries in place (round 5, phase 3; decision 3; #322-327) ----------
+    // a task's page: its Log is drawn after its sections (in the editor and in Reading view)
+    this.logPages = /* @__PURE__ */ new Set();
+    // typing in a notebook editor: the read-only state of an entry in its other place follows (#326), once per burst
+    this.logRefreshT = null;
+  }
   async onload() {
     this.timing = { onload: performance.now() };
     this.closing = false;
@@ -10857,11 +11773,11 @@ var ProjectNotebook = class extends import_obsidian46.Plugin {
       return;
     }
     if (v.result === "minor") {
-      new import_obsidian46.Notice(`Project Notebook is running on Obsidian ${v.running}, which is newer than the versions it was tested with (up to ${testedLine(v.tested)}): you chose "Continue anyway" for this version.`, 1e4);
+      new import_obsidian50.Notice(`Project Notebook is running on Obsidian ${v.running}, which is newer than the versions it was tested with (up to ${testedLine(v.tested)}): you chose "Continue anyway" for this version.`, 1e4);
       this.note("version-continued-warning", v);
     }
     if (v.result === "patch" && this.settings.versionWarned !== v.running) {
-      new import_obsidian46.Notice(`Project Notebook was tested with Obsidian up to ${v.tested}; this is ${v.running}. Updates like this one usually change nothing it relies on, so it runs as usual. If something looks wrong, tell the plugin's author. (Shown once for this version.)`, 0);
+      new import_obsidian50.Notice(`Project Notebook was tested with Obsidian up to ${v.tested}; this is ${v.running}. Updates like this one usually change nothing it relies on, so it runs as usual. If something looks wrong, tell the plugin's author. (Shown once for this version.)`, 0);
       this.settings.versionWarned = v.running;
       await this.saveData(this.settings);
       this.note("version-warned", v);
@@ -10875,7 +11791,7 @@ var ProjectNotebook = class extends import_obsidian46.Plugin {
       const problems = schema;
       this.schemaProblems = problems;
       console.error("PN schema", problems);
-      new import_obsidian46.Notice(`Project Notebook did not start: its schema.json is not usable.
+      new import_obsidian50.Notice(`Project Notebook did not start: its schema.json is not usable.
 ${problems.slice(0, 5).join("\n")}`, 0);
       return;
     }
@@ -10883,12 +11799,12 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     const engine = Database.loadEngine();
     this.timing.engine = performance.now();
     if (!engine) {
-      new import_obsidian46.Notice("Project Notebook did not start: it needs SQLite (node:sqlite), which this Obsidian does not include. Installing the latest Obsidian from obsidian.md (the installer, not only the in-app update) brings it.", 0);
+      new import_obsidian50.Notice("Project Notebook did not start: it needs SQLite (node:sqlite), which this Obsidian does not include. Installing the latest Obsidian from obsidian.md (the installer, not only the in-app update) brings it.", 0);
       return;
     }
     try {
       const ad = this.app.vault.adapter;
-      if (!(ad instanceof import_obsidian46.FileSystemAdapter)) throw new Error("the vault is not a folder on this computer");
+      if (!(ad instanceof import_obsidian50.FileSystemAdapter)) throw new Error("the vault is not a folder on this computer");
       this.layout = new Layout(this.schema, IN_DATABASE);
       this.database = Database.open(engine, nodePath3.join(ad.getBasePath(), STATE_DIR));
       this.timing.dbOpen = performance.now();
@@ -10900,7 +11816,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     } catch (e) {
       this.database?.close();
       this.database = null;
-      new import_obsidian46.Notice(`Project Notebook did not start: its database could not be opened (${e.message}).`, 0);
+      new import_obsidian50.Notice(`Project Notebook did not start: its database could not be opened (${e.message}).`, 0);
       return;
     }
     this.store = new Store(this, this.schema, this.database, this.layout);
@@ -10911,11 +11827,46 @@ ${problems.slice(0, 5).join("\n")}`, 0);
       return transactions.historyEntries();
     }, leftovers: () => transactions.pending() };
     this.workingCopies = new WorkingCopies(this, this.database, this.layout);
-    this.sectionMarkers = new SectionMarkers({ sectioned: (p) => this.workingCopies.sectioned(p), known: (p, t) => this.workingCopies.marksFor(p, t), changed: (v) => {
-      void this.workingCopies.marksChanged(v);
-      this.redrawSectionLinks();
-    } });
-    this.readingMarks = /* @__PURE__ */ new Map();
+    this.sectionMarkers = new SectionMarkers({
+      sectioned: (p) => this.workingCopies.sectioned(p),
+      known: (p, t) => this.workingCopies.marksFor(p, t),
+      changed: (v) => {
+        void this.workingCopies.marksChanged(v);
+        this.redrawSectionLinks();
+      },
+      menu: (v, m, e) => this.sectionMenu(v, m, e),
+      // round 5, phase 3 (decision 3): a task's Log in its editor
+      hasLog: (p) => this.pageHasLog(p),
+      entry: (id) => this.entryInfo(id),
+      lockedBy: (p) => this.entryLockedBy(p),
+      entryMenu: (v, id, e) => this.entryMenu(v, id, e),
+      openEntry: (id, e) => {
+        void this.openId(id, import_obsidian50.Keymap.isModEvent(e));
+      },
+      addEntry: (v) => this.addEntryFromPage(v),
+      canAdd: (p) => this.canAddEntry(p),
+      docChanged: (v) => {
+        const p = this.sectionMarkers.pathOf(v);
+        if (p && this.logRelated(p)) this.scheduleLogRefresh();
+      },
+      logRelated: (p) => this.logRelated(p)
+    });
+    this.readingSections = new ReadingSections({
+      marksOf: (p, t) => this.workingCopies.marksFor(p, t) ?? this.sectionMarkers.marksOfText(p, t) ?? [],
+      note: (e, x) => this.note(e, x),
+      hasLog: (p) => this.pageHasLog(p),
+      entry: (id) => this.entryInfo(id),
+      canAdd: (p) => this.canAddEntry(p),
+      openEntry: (id, e) => {
+        void this.openId(id, import_obsidian50.Keymap.isModEvent(e));
+      },
+      addEntry: (p) => {
+        const t = idOfPath(p);
+        if (this.exists(t)) new LogForm(this, t).open();
+      }
+    });
+    this.pageLayout = new PageLayout({ pageOf: (p) => this.pageOf(p), drawTop: (id, p, doc) => this.drawTop(id, p, doc) });
+    this.readingTops = /* @__PURE__ */ new Map();
     this.registerDomEvent(window, "beforeunload", () => {
       this.closing = true;
     });
@@ -10931,7 +11882,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     this.registerView(PANEL, (leaf) => new NavigatorPanel(leaf, this));
     this.app.workspace.onLayoutReady(() => this.start());
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-      if (!(file instanceof import_obsidian46.TFile) || !this.nameOf(file.basename)) return;
+      if (!(file instanceof import_obsidian50.TFile) || !this.nameOf(file.basename)) return;
       const on = this.pins.includes(file.basename);
       menu.addItem((i) => i.setTitle(on ? "Unpin from the panel" : "Pin to the panel").setIcon("pin").onClick(() => this.togglePin(file.basename)));
     }));
@@ -10941,15 +11892,18 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     const block = (mode) => (src, el, ctx) => {
       let cfg = {};
       try {
-        cfg = (0, import_obsidian46.parseYaml)(src) || {};
+        cfg = (0, import_obsidian50.parseYaml)(src) || {};
       } catch {
       }
       ctx.addChild(new Block(this, el, ctx.sourcePath, mode, cfg));
     };
-    this.registerMarkdownCodeBlockProcessor("pn-view", block("view"));
+    this.registerMarkdownCodeBlockProcessor("pn-view", (src, el, ctx) => {
+      if (ctx.sourcePath.endsWith("." + PNOTE)) el.createEl("pre").createEl("code", { cls: "language-pn-view", text: src });
+      else block("view")(src, el, ctx);
+    });
     this.registerMarkdownCodeBlockProcessor("pn-page", block("page"));
     this.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
-    this.registerEditorExtension([livePreviewTitles(this), this.aliasPickListener(), this.transactions.locks.extension(), linkCatcher(this), this.sectionMarkers.extension()]);
+    this.registerEditorExtension([livePreviewTitles(this), this.aliasPickListener(), this.transactions.locks.extension(), linkCatcher(this), this.pageLayout.extension(), this.sectionMarkers.extension()]);
     this.registerEditorSuggest(new TitleLinkSuggest(this));
     this.commands();
     this.addRibbonIcon(iconOr("book-open", "folder"), "Project Notebook: Navigator", () => this.ensurePanel(true));
@@ -10960,7 +11914,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
   async readSchema() {
     let raw = null, problems = [];
     try {
-      raw = JSON.parse(await this.app.vault.adapter.read((0, import_obsidian46.normalizePath)(`${this.manifest.dir}/schema.json`)));
+      raw = JSON.parse(await this.app.vault.adapter.read((0, import_obsidian50.normalizePath)(`${this.manifest.dir}/schema.json`)));
     } catch (e) {
       problems = [`schema.json could not be read: ${e.message}`];
     }
@@ -10977,7 +11931,7 @@ ${problems.slice(0, 5).join("\n")}`, 0);
     this.note("version-stopped", v);
     this.addCommand({ id: "export-files", name: "Export notes to Markdown files", callback: () => this.exportFiles() });
     this.addCommand({ id: "continue-anyway", name: `Continue anyway on Obsidian ${v.running}`, callback: () => this.continueAnyway() });
-    const n = this.versionNotice = new import_obsidian46.Notice(createFragment((d) => {
+    const n = this.versionNotice = new import_obsidian50.Notice(createFragment((d) => {
       d.createDiv({ text: `Project Notebook is stopped: this Obsidian (${v.running}) is newer than the versions it was tested with (up to ${testedLine(v.tested)}).` });
       d.createDiv({ text: "So that nothing is changed by mistake, it does not open its database and writes nothing. Your notes stay as they are; notes left open stay as files and are saved to the notebook when it runs again." });
       d.createDiv({ text: "Export to files writes every note as a Markdown file into a new folder in this vault. To go back, install Obsidian " + testedLine(v.tested) + " (its installer) and turn off Settings \u2192 General \u2192 Automatic updates, or wait for a Project Notebook update tested with this version." });
@@ -10997,18 +11951,18 @@ ${problems.slice(0, 5).join("\n")}`, 0);
   async exportFiles() {
     const schema = await this.readSchema();
     if (Array.isArray(schema)) {
-      new import_obsidian46.Notice(`Project Notebook could not export: its schema.json is not usable.
+      new import_obsidian50.Notice(`Project Notebook could not export: its schema.json is not usable.
 ${schema.slice(0, 5).join("\n")}`, 0);
       return null;
     }
     try {
       const r = await exportToFiles(this, schema);
       this.note("export", r);
-      new import_obsidian46.Notice(`Project Notebook exported ${plural(r.written, "note")} to the folder "${r.folder}"${r.fromFiles ? ` (${r.fromFiles} from their open files)` : ""}.`, 0);
+      new import_obsidian50.Notice(`Project Notebook exported ${plural(r.written, "note")} to the folder "${r.folder}"${r.fromFiles ? ` (${r.fromFiles} from their open files)` : ""}.`, 0);
       return r;
     } catch (e) {
       console.error("PN export", e);
-      new import_obsidian46.Notice(`Project Notebook could not export: ${e.message}`, 0);
+      new import_obsidian50.Notice(`Project Notebook could not export: ${e.message}`, 0);
       return null;
     }
   }
@@ -11040,7 +11994,10 @@ ${schema.slice(0, 5).join("\n")}`, 0);
     });
     this.registerEvent(this.app.metadataCache.on("changed", (f) => this.onChanged(f)));
     this.registerEvent(this.app.vault.on("modify", (f) => {
-      if (f instanceof import_obsidian46.TFile && f.extension === PNOTE) void this.onChanged(f);
+      if (f instanceof import_obsidian50.TFile && f.extension === PNOTE) {
+        void this.onChanged(f);
+        this.readingSections.redraw(f.path);
+      }
     }));
     this.registerEvent(this.app.vault.on("create", (f) => {
       this.store.onCreate(f);
@@ -11061,7 +12018,7 @@ ${schema.slice(0, 5).join("\n")}`, 0);
     }));
     await this.rules.loadExceptions();
     const rec = await this.transactions.recover();
-    if (rec && (rec.written.length || rec.conflicts.length)) new import_obsidian46.Notice(`Project Notebook: "${rec.title}" was interrupted last time; its notes have been brought in line with the database (${plural(rec.written.length, "note")} written${rec.conflicts.length ? `; could not write ${rec.conflicts.join(", ")}` : ""}).`, 0);
+    if (rec && (rec.written.length || rec.conflicts.length)) new import_obsidian50.Notice(`Project Notebook: "${rec.title}" was interrupted last time; its notes have been brought in line with the database (${plural(rec.written.length, "note")} written${rec.conflicts.length ? `; could not write ${rec.conflicts.join(", ")}` : ""}).`, 0);
     try {
       Object.assign(this.nav, JSON.parse(await this.app.vault.adapter.read(`${STATE_DIR}/nav-${this.device}.json`)));
     } catch {
@@ -11079,6 +12036,7 @@ ${schema.slice(0, 5).join("\n")}`, 0);
     }));
     this.registerEvent(this.app.workspace.on("file-open", (f) => {
       this.workingCopies.reconcile();
+      this.pageLayout.recheckAll();
       if (this.refreshing) return;
       this.trackLeaves();
       this.onOpenNav(f);
@@ -11173,10 +12131,10 @@ ${schema.slice(0, 5).join("\n")}`, 0);
       this.bump();
       const failed = [...Object.values(r.objects), ...Object.values(r.links)].reduce((n, x) => n + x.failed.length, 0);
       this.note("database-build", { ms: r.ms, failed });
-      if (failed) new import_obsidian46.Notice(`Project Notebook: ${failed} notes or links could not be put into the database (the reasons are in the database's build report).`);
+      if (failed) new import_obsidian50.Notice(`Project Notebook: ${failed} notes or links could not be put into the database (the reasons are in the database's build report).`);
     } catch (e) {
       console.error("PN database build", e);
-      new import_obsidian46.Notice(`Project Notebook could not build its database from the notes (${e.message}). It tries again at the next start.`, 0);
+      new import_obsidian50.Notice(`Project Notebook could not build its database from the notes (${e.message}). It tries again at the next start.`, 0);
     }
   }
   commands() {
@@ -11213,18 +12171,14 @@ ${schema.slice(0, 5).join("\n")}`, 0);
       const cm = this.activeSectionEditor(), m = cm ? this.sectionMarkers.current(cm) : null;
       if (!cm || !m) return false;
       if (!chk) new TextDialog(this, "Rename section", m.name, (v) => {
-        if (!this.sectionMarkers.rename(cm, m.id, v)) new import_obsidian46.Notice("Not renamed: a section needs a name.");
+        if (!this.sectionMarkers.rename(cm, m.id, v)) new import_obsidian50.Notice("Not renamed: a section needs a name.");
       }).open();
       return true;
     } });
     this.addCommand({ id: "delete-section", name: "Delete this section (its text joins the section above)", checkCallback: (chk) => {
       const cm = this.activeSectionEditor(), m = cm ? this.sectionMarkers.current(cm) : null;
       if (!cm || !m) return false;
-      if (!chk) {
-        const r = this.sectionMarkers.remove(cm, m.id);
-        this.note("section-delete", { id: m.id, r });
-        if (r === "has-subsections") new import_obsidian46.Notice(`Not deleted: "${m.name}" has subsections. Delete them first.`);
-      }
+      if (!chk) this.deleteSection(cm, m);
       return true;
     } });
     onActive("change-title", "Change title", (id) => this.frontMatter(id)?.title != null && !!this.nameOf(id), (id) => new TextDialog(this, "Change title", this.titleOf(id), (v) => this.changeTitle(id, v)).open());
@@ -11257,9 +12211,9 @@ ${schema.slice(0, 5).join("\n")}`, 0);
     if (!r) return;
     const title = this.titleOf(f.basename);
     this.note("ctrl-s", { path: f.path, ok: r.ok, steps: r.steps, others: r.others ?? [] });
-    if (!r.ok) new import_obsidian46.Notice(`${title}: can't be saved to the notebook (${r.problems.map((p) => p.message).join("; ")}). Nothing was saved; see the bar above the note.`, 6e3);
-    else if (r.steps) new import_obsidian46.Notice(`Saved to the notebook: ${title}`, 2e3);
-    else new import_obsidian46.Notice(`${title}: nothing new to save to the notebook`, 2e3);
+    if (!r.ok) new import_obsidian50.Notice(`${title}: can't be saved to the notebook (${r.problems.map((p) => p.message).join("; ")}). Nothing was saved; see the bar above the note.`, 6e3);
+    else if (r.steps) new import_obsidian50.Notice(`Saved to the notebook: ${title}`, 2e3);
+    else new import_obsidian50.Notice(`${title}: nothing new to save to the notebook`, 2e3);
   }
   // ---------- basics ----------
   note(ev, extra) {
@@ -11298,7 +12252,7 @@ ${schema.slice(0, 5).join("\n")}`, 0);
   }
   openNewForm(name, ctx = {}) {
     if (!IN_DATABASE.includes(name)) {
-      new import_obsidian46.Notice(`${capitalize(TYPE_LABEL[name] || name)}: ${NOT_IN_PROTOTYPE}`);
+      new import_obsidian50.Notice(`${capitalize(TYPE_LABEL[name] || name)}: ${NOT_IN_PROTOTYPE}`);
       return;
     }
     if (name === "Task") new TaskForm(this, ctx).open();
@@ -11322,7 +12276,7 @@ ${schema.slice(0, 5).join("\n")}`, 0);
     }
   }
   choiceNotice(text, buttons, ms = 12e3) {
-    const n = new import_obsidian46.Notice(createFragment((d) => {
+    const n = new import_obsidian50.Notice(createFragment((d) => {
       d.createDiv({ text });
       const row = d.createDiv({ cls: "pn-notice-btns" });
       for (const [label, fn] of buttons) {
@@ -11367,7 +12321,7 @@ ${schema.slice(0, 5).join("\n")}`, 0);
     return y && o.includes(y) ? [y] : [];
   }
   newMenu(e) {
-    const m = new import_obsidian46.Menu(), cur = this.mainFile()?.basename;
+    const m = new import_obsidian50.Menu(), cur = this.mainFile()?.basename;
     for (const n of ["Task", "Project", "Area", "Meeting", "Person"]) m.addItem((i) => i.setTitle(capitalize(TYPE_LABEL[n])).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
     m.addSeparator();
     for (const n of KNOWLEDGE) m.addItem((i) => i.setTitle(KNOWLEDGE_LABEL[n]).onClick(() => this.openNewForm(n, this.newContext(n, cur))));
@@ -11378,7 +12332,7 @@ ${schema.slice(0, 5).join("\n")}`, 0);
       this.openNewForm("Note", ctx);
       return;
     }
-    const m = new import_obsidian46.Menu();
+    const m = new import_obsidian50.Menu();
     for (const n of KNOWLEDGE) m.addItem((i) => i.setTitle(KNOWLEDGE_LABEL[n]).onClick(() => this.openNewForm(n, ctx)));
     m.showAtMouseEvent(e);
   }
@@ -11430,7 +12384,7 @@ ${schema.slice(0, 5).join("\n")}`, 0);
     return out;
   }
   objectMenu(id, e) {
-    const m = new import_obsidian46.Menu();
+    const m = new import_obsidian50.Menu();
     let g = 1;
     for (const a of this.pageActions(id)) {
       if (a.group !== g) {
@@ -11495,6 +12449,8 @@ ${schema.slice(0, 5).join("\n")}`, 0);
       const t0 = performance.now();
       this.updateLive();
       this.renderPanels();
+      this.pageLayout.recheckAll();
+      this.refreshLogs();
       this._lastEnd = performance.now();
       this._gap = Math.min(3e3, 4 * (this._lastEnd - t0));
       this._raf = null;
@@ -11534,13 +12490,13 @@ ${schema.slice(0, 5).join("\n")}`, 0);
   // it); Archive.md is still a Markdown page written through a transaction, as in round 2
   pageText(p) {
     return `---
-${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { page: p.key } : {}, title: p.title })}---
+${(0, import_obsidian50.stringifyYaml)({ type: p.type, ...p.type === "page" ? { page: p.key } : {}, title: p.title })}---
 \`\`\`pn-page
 \`\`\`
 `;
   }
   missingPages() {
-    return PAGES.filter((p) => !(this.app.vault.getAbstractFileByPath(p.file) instanceof import_obsidian46.TFile));
+    return PAGES.filter((p) => !(this.app.vault.getAbstractFileByPath(p.file) instanceof import_obsidian50.TFile));
   }
   // the missing views' files written (a file in the way, such as a folder of that name, is left alone and reported)
   async writeViewFiles(pages) {
@@ -11565,9 +12521,9 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
       const r = await this.runOrShow(transaction);
       if (!r?.ok && !views.length) return;
     }
-    const back = miss.filter((p) => this.app.vault.getAbstractFileByPath(p.file) instanceof import_obsidian46.TFile);
+    const back = miss.filter((p) => this.app.vault.getAbstractFileByPath(p.file) instanceof import_obsidian50.TFile);
     if (!back.length) return;
-    new import_obsidian46.Notice(`Project Notebook put back: ${back.map((p) => p.title).join(", ")}.`, 8e3);
+    new import_obsidian50.Notice(`Project Notebook put back: ${back.map((p) => p.title).join(", ")}.`, 8e3);
     this.note("pages-repaired", back.map((p) => p.file));
   }
   // a view's file deleted or renamed away: put back at once (decision 2: permanent, so links to it keep working)
@@ -11605,7 +12561,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     await this.ensurePanel(true);
     await this.openId(this.page("home"));
     const what = [...transaction.changes.values()].map((c) => c.kind === "create" ? typeof c.frontMatter.title === "string" ? c.frontMatter.title : c.id : null).filter(Boolean);
-    new import_obsidian46.Notice(first ? `Set up. You = ${name}. Start with \u201C+ New\u201D in the Navigator.` : what.length ? `Made: ${what.join(", ")}.` : "Everything was already there.", 8e3);
+    new import_obsidian50.Notice(first ? `Set up. You = ${name}. Start with \u201C+ New\u201D in the Navigator.` : what.length ? `Made: ${what.join(", ")}.` : "Everything was already there.", 8e3);
     return true;
   }
   // ---------- the integrity check: every constraint over the whole vault ----------
@@ -11681,7 +12637,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
         if (!this.trashTitles.has(p)) {
           try {
             const fmTxt = (await ad.read(p)).match(/^---\n([\s\S]*?)\n---/);
-            const y = fmTxt ? (0, import_obsidian46.parseYaml)(fmTxt[1]) : null;
+            const y = fmTxt ? (0, import_obsidian50.parseYaml)(fmTxt[1]) : null;
             this.trashTitles.set(p, y?.title != null ? String(y.title) : null);
           } catch {
             this.trashTitles.set(p, null);
@@ -11711,7 +12667,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     const list = await ad.exists(".trash") ? (await ad.list(".trash")).files : [];
     const cands = list.filter((p) => re.test(p.split("/").pop()));
     if (!cands.length) {
-      new import_obsidian46.Notice(`Could not restore ${id}: not in .trash`);
+      new import_obsidian50.Notice(`Could not restore ${id}: not in .trash`);
       return { ok: false };
     }
     let best = cands[0], bm = -1;
@@ -11723,7 +12679,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
       }
     }
     if (await ad.exists(origPath)) {
-      new import_obsidian46.Notice("Could not restore: a file with that name exists again");
+      new import_obsidian50.Notice("Could not restore: a file with that name exists again");
       return { ok: false };
     }
     const transaction = new Transaction2(this, `Restore ${this.trashTitle(id) || id}`, { raw: true });
@@ -11731,7 +12687,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     const c = transaction.changes.get(id);
     const text = await ad.read(best);
     const fp = frontMatterText(text);
-    c.frontMatter = fp ? (0, import_obsidian46.parseYaml)(fp.replace(/^---\n/, "").replace(/\n---\n?$/, "")) || {} : {};
+    c.frontMatter = fp ? (0, import_obsidian50.parseYaml)(fp.replace(/^---\n/, "").replace(/\n---\n?$/, "")) || {} : {};
     c.body = text.slice(fp.length);
     const r = await this.runOrShow(transaction);
     if (!r?.ok) return { ok: false };
@@ -11740,7 +12696,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     } catch {
     }
     await this.refreshTrash();
-    new import_obsidian46.Notice(`Restored ${this.titleOf(id)}`);
+    new import_obsidian50.Notice(`Restored ${this.titleOf(id)}`);
     return { ok: true };
   }
   // ---------- our note view ----------
@@ -11757,7 +12713,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     }
     fm.registerFileParentCreator(PNOTE, () => {
       const f = this.app.vault.getAbstractFileByPath(MANAGED);
-      return f instanceof import_obsidian46.TFolder ? f : this.app.vault.getRoot();
+      return f instanceof import_obsidian50.TFolder ? f : this.app.vault.getRoot();
     });
     this.pnoteCreator = true;
     this.register(() => fm.unregisterFileCreator?.(PNOTE));
@@ -11784,7 +12740,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
   viewOfEditor(cm) {
     let v = null;
     this.app.workspace.iterateAllLeaves((l) => {
-      if (!v && l.view instanceof import_obsidian46.MarkdownView && l.view.contentEl.contains(cm.dom)) v = l.view;
+      if (!v && l.view instanceof import_obsidian50.MarkdownView && l.view.contentEl.contains(cm.dom)) v = l.view;
     });
     return v;
   }
@@ -11801,16 +12757,108 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
   addSection(cm, name, sub) {
     const id = this.sectionMarkers.addSection(cm, name, sub);
     this.note("section-add", { id, name, sub });
-    if (!id) new import_obsidian46.Notice(name.trim() ? "Not added: no section above at the level before it." : "Not added: a section needs a name.");
+    if (!id) new import_obsidian50.Notice(name.trim() ? "Not added: no section above at the level before it." : "Not added: a section needs a name.");
     return id;
   }
-  // Reading views of this file drawn again (a section renamed or removed changes no text)
+  deleteSection(cm, m) {
+    const r = this.sectionMarkers.remove(cm, m.id);
+    this.note("section-delete", { id: m.id, r });
+    if (r === "has-subsections") new import_obsidian50.Notice(`Not deleted: "${m.name}" has subsections. Delete them first.`);
+    return r;
+  }
+  // round 5, phase 2 (#328): a section header's ⋯ menu in the editor: round 4's UI for that section
+  sectionMenu(cm, m, e) {
+    const menu = new import_obsidian50.Menu();
+    menu.addItem((i) => i.setTitle("Rename").setIcon("pencil").onClick(() => new TextDialog(this, "Rename section", m.name, (v) => {
+      if (!this.sectionMarkers.rename(cm, m.id, v)) new import_obsidian50.Notice("Not renamed: a section needs a name.");
+    }).open()));
+    menu.addItem((i) => i.setTitle("Add subsection").setIcon("list-plus").onClick(() => new TextDialog(this, "Add subsection", "", (v) => {
+      const id = this.sectionMarkers.addSubsectionOf(cm, m.id, v);
+      this.note("section-add", { id, name: v, sub: true, of: m.id });
+      if (!id) new import_obsidian50.Notice(v.trim() ? "Not added: sections nest six levels deep at most." : "Not added: a section needs a name.");
+    }).open()));
+    menu.addItem((i) => i.setTitle("Delete").setIcon("trash-2").onClick(() => this.deleteSection(cm, m)));
+    this.note("section-menu", { id: m.id });
+    menu.showAtMouseEvent(e);
+  }
+  // Reading views of this file drawn again (a section renamed or removed changes no text): their headers redrawn from the
+  // marks (round 5, phase 2; round 4 rendered them in full)
   rerenderReading(path) {
-    this.readingMarks.delete(path);
-    this.app.workspace.iterateAllLeaves((l) => {
-      const v = l.view;
-      if (v instanceof import_obsidian46.MarkdownView && v.file?.path === path && v.getMode() === "preview") v.previewMode.rerender(true);
-    });
+    this.readingSections.redraw(path);
+  }
+  pageHasLog(path) {
+    if (!path.endsWith("." + PNOTE) || !this.workingCopies) return false;
+    if (this.logPages.has(path)) return true;
+    const yes = this.workingCopies.hasLog(idOfPath(path));
+    if (yes) this.logPages.add(path);
+    return yes;
+  }
+  logRelated(path) {
+    return this.pageHasLog(path) || path.endsWith("." + PNOTE) && this.nameOf(idOfPath(path)) === "LogEntry";
+  }
+  canAddEntry(path) {
+    const id = idOfPath(path);
+    return this.exists(id) && !this.archived(id);
+  }
+  // an entry's header: its date, type and title (never in the text), and whether its region on its task's page is
+  // read-only (its text has changes not saved yet in its own tab, #326)
+  entryInfo(id) {
+    return { date: this.text(id, "date") || "", kind: this.text(id, "kind") || "", title: this.titleOf(id), locked: this.workingCopies.ownTextModified(id) };
+  }
+  // an entry's own page while its text has changes on its task's page: read-only there (#326); the task's title
+  entryLockedBy(path) {
+    if (!path.endsWith("." + PNOTE) || !this.workingCopies) return null;
+    const id = idOfPath(path);
+    if (this.nameOf(id) !== "LogEntry") return null;
+    const task = this.workingCopies.taskOfEntry(id);
+    return task && this.workingCopies.regionModified(task, id) ? this.titleOf(task) : null;
+  }
+  // an entry header's ⋯ in the editor (#324): Open, Edit details (round 4's form), Delete
+  entryMenu(_cm, id, e) {
+    const menu = new import_obsidian50.Menu();
+    menu.addItem((i) => i.setTitle("Open").setIcon("external-link").onClick(() => {
+      void this.openId(id);
+    }));
+    if (!this.archived(id)) menu.addItem((i) => i.setTitle("Edit details").setIcon("pencil").onClick(() => this.openEdit(id)));
+    menu.addItem((i) => i.setTitle("Delete").setIcon("trash-2").onClick(() => {
+      void this.deleteAny(id);
+    }));
+    this.note("entry-menu", { id });
+    menu.showAtMouseEvent(e);
+  }
+  // "+ Add progress note" under the Log header (#323): round 4's form; the new entry's region (drawn at the top of the Log
+  // once the transaction has written it into this editor) gets the cursor at the end of its text
+  addEntryFromPage(cm) {
+    const path = this.sectionMarkers.pathOf(cm), task = path ? idOfPath(path) : null;
+    if (!task || !this.exists(task)) return;
+    this.note("entry-add-open", { task });
+    new LogForm(this, task, null, (id) => this.focusEntry(cm, id)).open();
+  }
+  focusEntry(cm, id) {
+    const go = (n) => {
+      const st = this.sectionMarkers.state(cm), r = st?.ready ? SectionMarkers.regionOf(st.marks, id, cm.state.doc.length) : null;
+      if (!r) {
+        if (n < 20) window.setTimeout(() => go(n + 1), 50);
+        else this.note("entry-focus", { id, found: false });
+        return;
+      }
+      const text = cm.state.doc.sliceString(r.from, r.to), at = r.from + text.replace(/\n+$/, "").length;
+      cm.dispatch({ selection: { anchor: at }, scrollIntoView: true, effects: [foldSection.of({ id, fold: false }), foldSection.of({ id: LOG_ID, fold: false })] });
+      cm.focus();
+      this.note("entry-focus", { id, found: true, at });
+    };
+    go(0);
+  }
+  scheduleLogRefresh() {
+    if (this.logRefreshT !== null) return;
+    this.logRefreshT = window.setTimeout(() => {
+      this.logRefreshT = null;
+      this.refreshLogs();
+    }, 0);
+  }
+  refreshLogs() {
+    this.sectionMarkers?.refreshLogs();
+    this.readingSections?.redrawLogs();
   }
   async refreshViews(id, t) {
     const f = this.fileOf(id);
@@ -11849,7 +12897,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     undocumented("U1", this.app.workspace).updateTitle?.();
     this.app.workspace.iterateAllLeaves((l) => {
       const v = l.view;
-      if (v instanceof import_obsidian46.MarkdownView && v.getMode() === "preview" && v.file !== f) v.previewMode.rerender(true);
+      if (v instanceof import_obsidian50.MarkdownView && v.getMode() === "preview" && v.file !== f) v.previewMode.rerender(true);
     });
     redrawLivePreviewTitles();
   }
@@ -12020,7 +13068,7 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
       if (e.button !== 0 && e.button !== 1) return;
       const el = e.target;
       if (!el?.closest) return;
-      const pane = import_obsidian46.Keymap.isModEvent(e), hit = this.linkTargetAt(el, !!pane);
+      const pane = import_obsidian50.Keymap.isModEvent(e), hit = this.linkTargetAt(el, !!pane);
       if (!hit) return;
       e.preventDefault();
       e.stopPropagation();
@@ -12081,8 +13129,8 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     };
     const w = el.closest(".pn-lp-title");
     if (w) {
-      const ed2 = w.closest(".cm-editor"), v = ed2 ? import_view5.EditorView.findFromDOM(ed2) : null;
-      return parse(w.dataset.pnTarget, v?.state.field(import_obsidian46.editorInfoField, false)?.file?.path ?? source, true);
+      const ed2 = w.closest(".cm-editor"), v = ed2 ? import_view6.EditorView.findFromDOM(ed2) : null;
+      return parse(w.dataset.pnTarget, v?.state.field(import_obsidian50.editorInfoField, false)?.file?.path ?? source, true);
     }
     const a = el.closest("a.internal-link, .metadata-container .internal-link");
     if (a) return a.closest(".markdown-preview-view, .markdown-rendered, .metadata-container") ? parse(a.getAttribute("data-href"), source) : null;
@@ -12090,14 +13138,14 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
     if (!lp || !ed) return null;
     sourceMode = !ed.closest(".is-live-preview");
     if (sourceMode && !mod) return null;
-    const view = import_view5.EditorView.findFromDOM(ed);
+    const view = import_view6.EditorView.findFromDOM(ed);
     if (!view) return null;
     const pos = view.posAtDOM(lp), line = view.state.doc.lineAt(pos), sel = view.state.selection.main;
     for (const m of line.text.matchAll(/\[\[([^\]|\n]+)(?:\|[^\]\n]*)?\]\]/g)) {
       const s0 = line.from + m.index, e0 = s0 + m[0].length;
       if (pos < s0 || pos > e0) continue;
       if (!mod && !sourceMode && sel.from <= e0 && sel.to >= s0) return null;
-      return parse(m[1], view.state.field(import_obsidian46.editorInfoField, false)?.file?.path ?? source);
+      return parse(m[1], view.state.field(import_obsidian50.editorInfoField, false)?.file?.path ?? source);
     }
     return null;
   }
@@ -12105,50 +13153,66 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
   // Round 4, phase 2: a notebook note's section headers (not in its text) drawn before the block each section starts in,
   // from the marks the plugin keeps for that text (the working copy's: the database's names, or ones changed through our
   // UI and not committed yet). Round 4, phase 4: no "+ Add progress note" under a Log header any more (a task's log
-  // entries are objects, drawn in its pn-view block with that button)
+  // entries are objects, drawn in its drawn block with that button). Round 5, phase 1: the drawn block at the top.
+  // Round 5, phase 2: the headers, frames and folding by views/ReadingSections (every block of the rendering redrawn)
   postProcess(el, ctx) {
     for (const a of el.querySelectorAll("a.internal-link[data-href]")) this.titleLink(a);
     const id = ctx.sourcePath.split("/").pop().replace(/\.(md|pnote)$/, "");
-    this.drawSectionHeaders(el, ctx, id);
+    if (ctx.sourcePath.endsWith(".pnote") && this.workingCopies?.sectioned(ctx.sourcePath)) this.readingSections.add(el, ctx);
+    this.drawPageTop(el, ctx, id);
   }
-  // the headers of the sections starting in this rendered block: those whose first line is after the previous block's
-  // last line and not after this block's last line; the last block also gets the sections after it (empty ones at the end)
-  drawSectionHeaders(el, ctx, id) {
+  // ---------- the whole page (round 5, phase 1; decisions 1, 2; #319-321) ----------
+  // the note whose page the plugin draws for a file: a notebook note (a .pnote of a type the plugin draws), else null
+  pageOf(path) {
+    if (!path.endsWith("." + PNOTE) || !this.store) return null;
+    const id = path.split("/").pop().slice(0, -(PNOTE.length + 1));
+    return this.nameOf(id) ? id : null;
+  }
+  // the drawn block (views/Dashboard's parts, the same as round 4's pn-view block drew), loaded into an element of its own
+  drawTop(id, path, doc = activeDocument) {
+    const el = doc.createElement("div");
+    el.className = "pn-page-top markdown-rendered";
+    el.dataset.id = id;
+    const b = new Block(this, el, path, "view");
+    b.load();
+    return { el, unload: () => b.unload() };
+  }
+  // Reading view: the drawn block in the property block's own element, after it (Obsidian renders the note's properties
+  // as the first block of the text; its element is re-rendered only when the properties change), so the block sits
+  // where the editor draws it, below the properties, whatever the text below does; a note with no property block gets
+  // it before its first block. One per rendering of the note (ctx.docId): a block drawn again replaces the one before.
+  // Drawn after the section headers, before any of them in the same element
+  drawPageTop(el, ctx, id) {
     const path = ctx.sourcePath;
-    if (!path.endsWith(".pnote") || !this.workingCopies?.sectioned(path)) return;
+    if (this.pageOf(path) !== id) return;
     const info = ctx.getSectionInfo(el);
     if (!info) return;
-    let c = this.readingMarks.get(path);
-    if (!c || c.text !== info.text) {
-      const marks = this.workingCopies.marksFor(path, info.text) ?? this.sectionMarkers.marksOfText(path, info.text) ?? [];
-      const lineOf = (pos) => {
-        let n = 0;
-        for (let i = info.text.indexOf("\n"); i >= 0 && i < pos; i = info.text.indexOf("\n", i + 1)) n++;
-        return n;
-      };
-      c = { text: info.text, lines: marks.map((m) => ({ line: lineOf(m.pos), level: m.level, name: m.name, id: m.id })) };
-      this.readingMarks.set(path, c);
+    const fm = frontMatterText(info.text), fmLines = fm ? fm.split("\n").length - (fm.endsWith("\n") ? 1 : 0) : 0;
+    let first;
+    if (fmLines) first = info.lineStart === 0;
+    else {
+      const lines = info.text.split("\n");
+      let k = 0;
+      while (k < lines.length && !lines[k].trim()) k++;
+      first = info.lineStart <= k;
     }
-    if (!c.lines.length) return;
-    const lines = info.text.split("\n");
-    let prev = info.lineStart - 1;
-    while (prev >= 0 && !lines[prev].trim()) prev--;
-    let next = info.lineEnd + 1;
-    while (next < lines.length && !lines[next].trim()) next++;
-    const last = next >= lines.length;
-    const header = (m) => {
-      const d = createDiv({ cls: "pn-sec pn-sec-rv" });
-      d.dataset.level = String(m.level);
-      d.dataset.id = m.id;
-      d.dataset.name = m.name;
-      d.createSpan({ cls: "pn-sec-name", text: m.name || "(no name)" });
-      return d;
-    };
-    el.querySelectorAll(":scope > .pn-sec-rv").forEach((x) => x.remove());
-    const before = c.lines.filter((m) => m.line > prev && m.line <= info.lineEnd), after = last ? c.lines.filter((m) => m.line > info.lineEnd) : [];
-    for (const m of [...before].reverse()) el.prepend(header(m));
-    for (const m of after) el.append(header(m));
-    if (before.length || after.length) this.note("section-headers", { id, lines: [info.lineStart, info.lineEnd], before: before.map((m) => m.name), after: after.map((m) => m.name) });
+    if (!first) return;
+    const top = createDiv({ cls: "pn-page-top" });
+    top.dataset.id = id;
+    if (fmLines) el.insertBefore(top, el.querySelector(":scope > .pn-sec-rv, :scope > .pn-sec-end-rv"));
+    else el.prepend(top);
+    const b = new Block(this, top, path, "view");
+    ctx.addChild(b);
+    const old = this.readingTops.get(ctx.docId);
+    if (old && old !== b) {
+      old.unload();
+      old.containerEl.remove();
+    }
+    this.readingTops.set(ctx.docId, b);
+    b.register(() => {
+      if (this.readingTops.get(ctx.docId) === b) this.readingTops.delete(ctx.docId);
+    });
+    this.note("page-top", { id, mode: "reading", at: fmLines ? "properties" : "first-block", lines: [info.lineStart, info.lineEnd] });
   }
   // §4a U14: Obsidian draws a bare [[ID]] as the ID (and [[ID#Heading]] as "ID > Heading"); those words become the
   // title. Words typed by hand ([[ID|this task]]) are left as written.
@@ -12168,11 +13232,11 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
   }
   // a link picked in Obsidian's own [[ list by an ALIAS gets the title as its words (setting)
   aliasPickListener() {
-    return import_view5.EditorView.updateListener.of((u) => {
+    return import_view6.EditorView.updateListener.of((u) => {
       if (!u.docChanged || this.settings.aliasPickObsidian) return;
       const fixes = [];
       for (const tr of u.transactions) {
-        if (!(tr.annotation(import_state6.Transaction.userEvent) || "").startsWith("input.autocomplete")) continue;
+        if (!(tr.annotation(import_state7.Transaction.userEvent) || "").startsWith("input.autocomplete")) continue;
         tr.changes.iterChanges((fa, ta, fb, tb, ins) => {
           if (!ins.length) return;
           const line = u.state.doc.lineAt(Math.min(fb, u.state.doc.length));
@@ -12199,12 +13263,12 @@ ${(0, import_obsidian46.stringifyYaml)({ type: p.type, ...p.type === "page" ? { 
       const r = l.getRoot();
       return r === ws.leftSplit || r === ws.rightSplit;
     };
-    let shown = null;
+    let shown2 = null;
     ws.iterateAllLeaves((l) => {
-      if (!shown && !side(l) && (l.view?.file === h || l.getViewState().state?.file === h.path)) shown = l;
+      if (!shown2 && !side(l) && (l.view?.file === h || l.getViewState().state?.file === h.path)) shown2 = l;
     });
-    if (shown) {
-      this.app.workspace.setActiveLeaf(shown, { focus: true });
+    if (shown2) {
+      this.app.workspace.setActiveLeaf(shown2, { focus: true });
       return;
     }
     const cur = this.app.workspace.getMostRecentLeaf();

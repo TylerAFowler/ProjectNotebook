@@ -24,10 +24,11 @@ export function Dashboard(block: Block) {
     return;
   }
   // property errors first (never dismissed)
-  block.part(null, () => { const es = plugin.propErrors(id); return es.length ? es : null; }, (es, el) => drawPropErrors(plugin, id, es, el), { className: 'pn-errbar', always: true });
+  block.part(null, () => { const es = plugin.propErrors(id); return es.length ? es : null; }, (es, el) => drawPropErrors(plugin, id, es, el), { className: 'pn-errbar' });
   // the line under the title: where it is, the facts, the actions (every type)
   block.part(null, () => factsSpecification(plugin, id), (s, el) => drawFacts(plugin, id, s, el), { className: 'pn-facts' });
-  if (name === 'Task') { block.list('Subtasks', { list: 'subtasks' }); logPart(block, id); return; }
+  // (round 5, phase 3, decision 3: a task's log entries are regions of its page after its sections, not a list here)
+  if (name === 'Task') { block.list('Subtasks', { list: 'subtasks' }); return; }
   // round 4, phase 4: a log entry's page is its facts line (its task, date, type) above its text
   if (name === 'LogEntry') return;
   if (name === 'Project') {
@@ -72,27 +73,6 @@ export function Dashboard(block: Block) {
     return;
   }
   // knowledge items: the facts line is all
-}
-// round 4, phase 4 (decision 13, #238): a task's log entries, drawn by the plugin (nothing in the task's text): newest
-// first, each with its date, type, title and the first lines of its text (option A: shown, not edited here); a click
-// opens the entry in its own note
-const LOG_LINES = 3;
-function logPart(block: Block, task: string) {
-  const plugin = block.plugin;
-  block.part('Log', () => ({ arch: plugin.archived(task), rows: plugin.logEntriesOf(task).map(e => { const t = plugin.logEntryText(e).split('\n'), lines = t.slice(0, LOG_LINES); return { id: e, date: plugin.text(e, 'date') || '', kind: plugin.text(e, 'kind') || '', title: plugin.titleOf(e), lines, more: t.length > LOG_LINES }; }) }), (s, el, part) => {
-    if (!s.rows.length) el.createDiv({ cls: 'pn-empty', text: 'No progress notes yet.' });
-    const list = el.createDiv({ cls: 'pn-log' });
-    for (const r of s.rows) {
-      const row = list.createDiv({ cls: 'pn-log-entry', attr: { 'data-id': r.id } }); part.shown.add(r.id);
-      const head = row.createDiv({ cls: 'pn-log-head' });
-      head.createSpan({ cls: 'pn-log-date', text: r.date ? shortDate(r.date) + ' ' + r.date.slice(0, 4) : '—' });
-      head.createSpan({ cls: 'pn-tag pn-log-kind', text: r.kind || '—' });
-      linkTo(plugin, head, r.id, r.title, 'pn-log-title');
-      if (r.lines.some(l => l.trim())) { const tx = row.createDiv({ cls: 'pn-log-text' }); tx.setText(r.lines.join('\n') + (r.more ? '\n…' : '')); }
-      row.onclick = e => { if ((e.target as HTMLElement).closest('a')) return; void plugin.openId(r.id, e.ctrlKey || e.metaKey); };
-    }
-    if (!s.arch) addButton(el, '+ Add progress note', () => new LogForm(plugin, task).open(), 'pn-add pn-log-add');
-  }, { className: 'pn-logpart' });
 }
 // a part for a type outside the SQLite prototype (PLAN, SQLite prototype, decision 3)
 export const inPrototype = (name: string) => IN_DATABASE.includes(name);

@@ -11,7 +11,7 @@ import { nearView, addButton, shortDate } from './draw';
 
 // =====================================================================================================
 // The task list, by ID. Lists: home (a project's or area's top-level tasks), subtasks, meeting,
-// personOwns, personNotify, related, mine, waiting, waitingOnMe, noHome, noOwner.
+// personOwns, personNotify, related, open, neededByOthers, heldUp, noHome, noOwner.
 // =====================================================================================================
 export interface ListConfig { list: string; name?: string; show?: string; empty?: string }
 // a piece the list shows: [key, signature, build]; it is built again only when the signature changes
@@ -64,7 +64,9 @@ export class TaskList extends MarkdownRenderChild {
   setShowDone(level: string, on: boolean) { const k = this.stateKey(); if (k) this.plugin.showDone.set(k + '|' + level, on); else this.local.showDone.set(level, on); this.refreshSame(); }
   refreshSame() { const k = this.stateKey(); this.update(true); if (k) this.plugin.updateLive(c => c !== this && c.stateKey?.() === k); }
   update(force?: boolean) {
-    if (!force && !nearView(this.root)) { this.dirty = true; this.plugin.stats.skipped = (this.plugin.stats.skipped || 0) + 1; return; }
+    // a list hidden while empty has no height, so it never counts as near the view: it is computed anyway (TODO 114)
+    const hiddenEmpty = !!this.parentBlock && !this.rowCount && !this.stack.length;
+    if (!force && !hiddenEmpty && !nearView(this.root)) { this.dirty = true; this.plugin.stats.skipped = (this.plugin.stats.skipped || 0) + 1; return; }
     this.dirty = false;
     const t0 = performance.now(); let m: { head: Wanted[]; rows: Wanted[]; tail: Wanted[] };
     try { m = this.compute(); } catch (e) { console.error(e); m = { head: [['err', 'err:' + (e as Error).message, () => createDiv({ cls: 'pn-err', text: 'Task list failed: ' + (e as Error).message })]], rows: [], tail: [] }; }
@@ -118,7 +120,7 @@ export class TaskList extends MarkdownRenderChild {
     else {
       // one rule in every list; a task whose parent is in the list shows under it, not again
       const inl = plugin.tasks().filter(t => plugin.inList(t, list, host) && showOk(t) && !plugin.archived(t));
-      const inSet = new Set(inl); rows = plugin.sortList(inl.filter(t => { const p = plugin.parentOf(t); return !(p && inSet.has(p)); }), false);
+      const inSet = new Set(inl); const top = inl.filter(t => { const p = plugin.parentOf(t); return !(p && inSet.has(p)); }); rows = ['open', 'neededByOthers', 'heldUp'].includes(list) ? plugin.sortHome(top, list === 'heldUp') : plugin.sortList(top, false);
     }
     const ordered = barFor ? plugin.isOrdered(barFor) : false;
     if (barFor) {
@@ -130,7 +132,7 @@ export class TaskList extends MarkdownRenderChild {
         return hdr;
       }]);
     }
-    const addText = level ? `+ Add subtask to ${plugin.titleOf(level)}` : list === 'subtasks' ? '+ Add subtask' : list === 'meeting' ? '+ Add action item' : ['home', 'mine', 'noHome'].includes(list) ? '+ Add task' : null;
+    const addText = level ? `+ Add subtask to ${plugin.titleOf(level)}` : list === 'subtasks' ? '+ Add subtask' : list === 'meeting' ? '+ Add action item' : ['home', 'open', 'noHome'].includes(list) ? '+ Add task' : null;
     const stepParent = level || (list === 'subtasks' ? host : null);
     head.push(['top', JSON.stringify([addText, level, host, stepParent]), () => {
       const top = createDiv({ cls: 'pn-topbar' });

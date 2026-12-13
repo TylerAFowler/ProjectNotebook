@@ -15,26 +15,46 @@
 // text as Obsidian does: the `#` shortcut (a heading typed in the text becomes a section, not inside code) and the
 // links in a note's text (round 4, phase 3: read from the text into the link index, database/LinkIndex.ts). Plain code:
 // no Obsidian calls.
+// Round 5, phase 3 (decision 3; #322): a task's log entries are edited in place on its page, after its sections. The
+// task's working copy (its file while a tab shows it) holds each entry's text after the task's own text, newest first,
+// each one after a line break of its own (the separator: not part of any text, so the texts are kept exactly). Inside
+// the plugin such a text carries an entry marker `ENTRY id \n` where the file has that separator; the marks of the file
+// say where each entry's text starts (`entry: true`). Entries have no sections (#327). Only the working copies' code
+// (concepts/WorkingCopies.ts, concepts/Pieces.ts) ever sees a text with entries: the task's own rows never do.
 // =====================================================================================================
 
-export const MARK = '\uFDD0', SEP = '\uFDD1';
+export const MARK = '\uFDD0', SEP = '\uFDD1', ENTRY = '\uFDD2';
 // a section as a note's text holds it (id null: new, no row yet)
 export interface Section { id: string | null; level: number; name: string; text: string }
 // a note's text below its properties: its own text and its sections, in order
 export interface NoteBody { text: string; sections: Section[] }
 // a section as the `sections` table holds it (parent null: the note itself)
 export interface SectionRow { id: string; note: string; parent: string | null; ord: number; level: number; name: string; text: string }
-// where a section starts in a file's text (the plain text, no marker lines): its marker's position
-export interface Mark { id: string; level: number; name: string; pos: number }
+// where a section starts in a file's text (the plain text, no marker lines): its marker's position. Round 5, phase 3: a
+// log entry's text in its task's working copy (`entry`: level 0, no name; `pos` right after its separator line break)
+export interface Mark { id: string; level: number; name: string; pos: number; entry?: true }
 
 // a name as a marker holds it: one line, no MARK / SEP, spaces trimmed
-export const cleanName = (n: string) => n.replace(/[\uFDD0\uFDD1\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+export const cleanName = (n: string) => n.replace(/[\uFDD0\uFDD1\uFDD2\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
 export const markLine = (s: Pick<Section, 'id' | 'level' | 'name'>) => `${MARK}${s.id ?? ''}${SEP}${s.level}${SEP}${cleanName(s.name)}\n`;
 const MARK_RE = /\uFDD0([^\uFDD0\uFDD1\n]*)\uFDD1([1-6])\uFDD1([^\uFDD0\uFDD1\n]*)\n/g;
-export const hasMarkChars = (t: string) => /[\uFDD0\uFDD1]/.test(t);
+export const hasMarkChars = (t: string) => /[\uFDD0\uFDD1\uFDD2]/.test(t);
+// round 5, phase 3: a task's text with its log entries (a working copy's) split into the task's own text and the
+// entries' texts (in order), and joined again
+export interface LogText { id: string; text: string }
+export function splitLog(text: string): { note: string; entries: LogText[] } {
+  const k = text.indexOf(ENTRY); if (k < 0) return { note: text, entries: [] };
+  const entries: LogText[] = [];
+  for (const part of text.slice(k + 1).split(ENTRY)) { const nl = part.indexOf('\n'); entries.push(nl < 0 ? { id: part, text: '' } : { id: part.slice(0, nl), text: part.slice(nl + 1) }); }
+  return { note: text.slice(0, k), entries };
+}
+export const joinLog = (note: string, entries: readonly LogText[]) => note + entries.map(e => `${ENTRY}${e.id}\n${e.text}`).join('');
+export const isEntry = (m: { entry?: boolean } | undefined): boolean => !!m?.entry;
 
 // a note's body (the text below its properties, with marker lines) as its own text and sections
-export function parseBody(body: string): NoteBody {
+export function parseBody(full: string): NoteBody {
+  // (a working copy's log entries are never a note's sections: a text that still holds them is read without them)
+  const body = splitLog(full).note;
   const out: NoteBody = { text: '', sections: [] }; let at = 0, cur: Section | null = null;
   for (const m of body.matchAll(MARK_RE)) {
     const piece = body.slice(at, m.index); if (cur) cur.text = piece; else out.text = piece;
@@ -71,17 +91,26 @@ export function spaced(b: NoteBody): NoteBody {
   return { text: fix[0]!, sections: b.sections.map((s, i) => ({ ...s, text: fix[i + 1]! })) };
 }
 // a text with marker lines (from the properties on) as the file's text and the marks: each section's start in it
+// (round 5, phase 3: an entry marker becomes its separator line break; the entry's mark right after it)
 export function plainOf(text: string): { text: string; marks: Mark[] } {
-  const marks: Mark[] = []; let out = '', at = 0;
-  for (const m of text.matchAll(MARK_RE)) { out += text.slice(at, m.index); marks.push({ id: m[1]!, level: Number(m[2]), name: m[3]!, pos: out.length }); at = m.index + m[0].length; }
-  return { text: out + text.slice(at), marks };
+  const marks: Mark[] = [], { note, entries } = splitLog(text); let out = '', at = 0;
+  for (const m of note.matchAll(MARK_RE)) { out += note.slice(at, m.index); marks.push({ id: m[1]!, level: Number(m[2]), name: m[3]!, pos: out.length }); at = m.index + m[0].length; }
+  out += note.slice(at);
+  for (const e of entries) { out += '\n'; marks.push({ id: e.id, level: 0, name: '', pos: out.length, entry: true }); out += e.text; }
+  return { text: out, marks };
 }
 // a file's text and its marks as the text with marker lines; null when the marks cannot be the file's (out of order, past
 // its end, inside its properties, or the text holds MARK / SEP)
 export function markedOf(text: string, marks: readonly Mark[], bodyStart: number): string | null {
   if (hasMarkChars(text)) return null;
-  let out = '', at = 0;
-  for (const m of marks) { if (m.pos < at || m.pos < bodyStart || m.pos > text.length || !m.id) return null; out += text.slice(at, m.pos) + markLine(m); at = m.pos; }
+  let out = '', at = 0, inLog = false;
+  for (const m of marks) {
+    if (m.pos < at || m.pos < bodyStart || m.pos > text.length || !m.id) return null;
+    // (round 5, phase 3: an entry's separator, the line break right before it, becomes its marker; no section after an entry)
+    if (m.entry) { if (m.pos - 1 < at || text[m.pos - 1] !== '\n') return null; out += text.slice(at, m.pos - 1) + `${ENTRY}${m.id}\n`; inLog = true; }
+    else { if (inLog) return null; out += text.slice(at, m.pos) + markLine(m); }
+    at = m.pos;
+  }
   return out + text.slice(at);
 }
 

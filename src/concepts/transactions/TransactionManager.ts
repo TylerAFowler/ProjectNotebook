@@ -534,8 +534,10 @@ export class TransactionManager {
   // with those pieces; null when there is none. Worked out on the database as the steps would leave it (a dry run,
   // nothing kept). A note the steps remove (Undo of a create) is not asked: it goes with its file and the typing in it
   private typedOver(c: Changes): { what: string; pieces: string[] } | null {
-    const wc = this.plugin.workingCopies;
-    for (const id of this.touched(c.rows)) {
+    const wc = this.plugin.workingCopies, ids = this.touched(c.rows);
+    // round 5, phase 3: a log entry's text is also a piece of its task's open copy (typing in its region blocks too)
+    for (const id of [...ids]) { const t = wc.taskOfEntry(id); if (t) ids.add(t); }
+    for (const id of ids) {
       const e = wc.entryOf(id); if (!e || !wc.inDatabase(id)) continue;
       const removed = c.rows.some(s => s.a === null && s.k.id === id && !!this.layout.object(s.t));
       if (removed) continue;

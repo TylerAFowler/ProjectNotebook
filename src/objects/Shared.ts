@@ -28,12 +28,13 @@ type LinkKey = 'areas' | 'relatedAreas' | 'people' | 'homes' | 'related' | 'atte
 
 // what a new note's body holds (round 4, phase 1: there is no `# Title` line above it): typed sections as headings, the
 // drawn part as one pn-view block. Round 4, phase 2 (decision 9): the notebook's types (in the database) get sections,
-// not `##` lines; types outside the prototype keep their Markdown
+// not `##` lines; types outside the prototype keep their Markdown. Round 5, phase 1 (decision 2): the notebook's types
+// get no pn-view block (the plugin draws their parts at the top of the page); the note's own text first, then its sections
 export function bodyFor(name: string, about: string | undefined) {
   const intro = about ? about.trim() + '\n' : '';
   switch (name) {
-    case 'Project': return templateBody('', [['What it is', `${intro}\n\`\`\`pn-view\n\`\`\`\n`]]);
-    case 'Area': return templateBody('', [['What it covers', `${intro}\n\`\`\`pn-view\n\`\`\`\n`]]);
+    case 'Project': return templateBody('', [['What it is', intro]]);
+    case 'Area': return templateBody('', [['What it covers', intro]]);
     case 'Meeting': return '```pn-view\n```\n\n## Prep / questions to ask\n\n## Agenda\n\n## Notes\n\n## Decisions\n';
     case 'Person': return PERSON_BODY;
     case 'Note': return `\`\`\`pn-view\n\`\`\`\n\n${intro}`;
@@ -41,7 +42,7 @@ export function bodyFor(name: string, about: string | undefined) {
     case 'WriteUp': return `\`\`\`pn-view\n\`\`\`\n\n## Background / context\n\n${intro}\n## Gotchas\n\n## Change log\n`;
     case 'FilePath': case 'WebLink': return `\`\`\`pn-view\n\`\`\`\n\n## Notes\n${intro}`;
     // round 4, phase 4 (decision 13): a log entry's text is its own text (no sections), under the drawn part
-    case 'LogEntry': return `\`\`\`pn-view\n\`\`\`\n\n${intro}`;
+    case 'LogEntry': return intro;
   }
   return intro;
 }
@@ -100,7 +101,8 @@ export const SharedModel = {
     transaction.attach('LogEntryOf', id, task);
     const r = await this.runOrShow(transaction); if (!r?.ok) return null;
     this.note('log-entry-added', { id, task, date: v.date, kind: v.kind });
-    this.afterCreate(id);
+    // (round 5, phase 3: no notice when the task's page is open: its Log shows the new entry)
+    if (this.workingCopies.entryOf(task)) this.bump(); else this.afterCreate(id);
     return id;
   },
   async saveLogEntryEdit(id: string, v: LogValues, start: LogValues): Promise<boolean> {
@@ -117,12 +119,13 @@ export const SharedModel = {
     return this.store.sources('LogEntryOf', task).filter(x => this.exists(x)).sort((a, b) => key(b).localeCompare(key(a)));
   },
   // an entry's text as shown in its task's list: the last save of its open file while its text is modified there, else
-  // the database's; the drawn part (the pn-view block) and section markers left out
+  // the database's; section markers left out (round 5, phase 1: no drawn block in the text; a typed pn-view block is
+  // the entry's text, #321)
   logEntryText(id: string): string {
     const s = this.store; let body: string | null = null;
     if (s.textPending.has(id) || s.fileTruth.has(id)) { const t = this.transactions.readText(s.pathOf(id)); if (t !== null) body = t.slice(frontMatterText(t).length); }
     if (body === null) body = plainOf(s.fromDatabase(id)?.body ?? '').text;
-    return body.replace(/^(`{3,}|~{3,})pn-view[^\n]*\n[\s\S]*?^\1[^\n]*(\n|$)/m, '').trim();
+    return body.trim();
   },
   // round 4, phase 4: a type shown only under its whole (UNLISTED: log entries) is left out of the Navigator, search and lists
   listed(id: string | null | undefined): boolean { const n = this.nameOf(id); return !!n && !UNLISTED.includes(n); },

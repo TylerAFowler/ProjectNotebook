@@ -61,6 +61,14 @@
 // (the file written again from the database) or "Keep as the note's text" (its whole text becomes the note's own text,
 // its sections dropped). No diff mapping, nothing else.
 // =====================================================================================================
+// Round 5, phase 3 (decision 3; #322, #325): a task's log entries are edited in place on its page. The task's working copy
+// holds each entry's text after the task's sections (newest first, each after a separator line break; objects/Section.ts),
+// so its base, its pieces and the database's note it is compared with are the task with its entries (`dbText`,
+// `dbPieces`). A commit of the task writes the entries' changed texts into their own rows as other notes of the same
+// commit (one SQLite transaction, one history entry, `entryOthers`); the task's own rows never see the entries. After the
+// database changes an entry (its own tab's commit, the form, a delete, Undo), the task's open file follows like any piece
+// (`patch`): a region added, removed or rewritten in place, never over typing.
+// =====================================================================================================
 import { Notice, TFile, MarkdownView, getFrontMatterInfo, parseYaml, stringifyYaml } from 'obsidian';
 import type { OpenViewState, WorkspaceLeaf, PaneType } from 'obsidian';
 import { createHash } from 'crypto';
@@ -75,12 +83,13 @@ import { Transaction } from './transactions/Transaction';
 import type { Change } from './transactions/types';
 import { piecesOf, piecesOfRows, diff, compose, textOf, edits, applyEdits, emptyDiff, takeAll, takeNothing, emptyTake, pieceNames, stable, propsOfText, bodyOfText, sameSection } from './Pieces';
 import type { Pieces, PieceDiff, Take } from './Pieces';
-import { plainOf, markedOf, hasMarkChars } from '../objects/Section';
-import type { Mark } from '../objects/Section';
+import { plainOf, markedOf, hasMarkChars, splitLog, joinLog } from '../objects/Section';
+import type { Mark, LogText } from '../objects/Section';
+import { withLog } from './Pieces';
 import { setMarks, ownChange } from '../editor/sectionMarkers';
 import { frontMatterText } from '../objects/propertyValues';
 import type { FrontMatter } from '../objects/propertyValues';
-import type { Database, WorkingCopyRow, WorkingCopyProblem } from '../database/Database';
+import type { Database, Row, WorkingCopyRow, WorkingCopyProblem } from '../database/Database';
 import type { Layout } from '../database/Layout';
 import type { TypeOf, TableRow } from '../database/NoteRows';
 import type ProjectNotebook from '../ProjectNotebook';
@@ -105,6 +114,8 @@ const minus = (a: Take, b: Take): Take => ({ props: a.props.filter(k => !b.props
 const problemOfText = (s: string): WorkingCopyProblem => { const m = s.match(/^(C-[\w-]+):\s*(.*)$/); return m ? { rule: m[1]!, message: m[2]! } : { rule: 'C-property-type', message: s }; };
 // a text's hash, to know a file's text again (the marks kept for it)
 export const hashOf = (text: string) => createHash('sha1').update(text, 'utf8').digest('hex');
+// a text column's value ('' when it is not text)
+const str = (v: unknown) => typeof v === 'string' ? v : '';
 export const OUTSIDE: WorkingCopyProblem = { rule: 'C-outside', message: 'this file no longer matches what Project Notebook last saved (changed outside the plugin)' };
 // a file's text: as the file has it (`plain`), and with its sections' marker lines (`marked`, null: the plugin does not
 // know this text: changed outside the plugin)
@@ -225,18 +236,79 @@ export class WorkingCopies {
   }
   // ---------- pieces (round 3, phase 3; round 4, phase 2: the IDs are in the texts) ----------
   // the database's note as pieces (null: it does not hold it)
+  // (round 5, phase 3: a task with its log entries)
   dbPieces(id: string): Pieces | null {
     const d = this.store.fromDatabase(id), type = d ? this.database.typeOf(id) : null, t = type ? this.layout.objectOfType(type) : null;
-    return d ? piecesOfRows(id, d.fm, t ? this.database.ownText(t.name, id) ?? '' : '', this.database.sectionsOf(id)) : null;
+    return d ? withLog(piecesOfRows(id, d.fm, t ? this.database.ownText(t.name, id) ?? '' : '', this.database.sectionsOf(id)), this.logOf(id)) : null;
+  }
+  // ---------- round 5, phase 3 (decision 3): a task's log entries in its working copy ----------
+  // the database holds this note as a task (its working copy holds its log entries after its text)
+  hasLog(id: string) { const t = this.database.typeOf(id); return !!t && this.layout.objectOfType(t)?.name === 'Task'; }
+  // a task's log entries as the database holds them, newest first (date, then created, then ID: as logEntriesOf), each
+  // with its text. Read from the database itself, so also inside a dry run
+  logOf(id: string): LogText[] {
+    if (!this.hasLog(id)) return [];
+    const rows = this.database.rowsWhere('LogEntryOf', 'to_id', id).map(r => this.database.row('LogEntry', { id: str(r.from_id) })).filter((r): r is Row => !!r);
+    const key = (r: Row) => `${str(r.date)}|${str(r.created)}|${str(r.id)}`;
+    return rows.sort((a, b) => key(b).localeCompare(key(a))).map(r => ({ id: str(r.id), text: str(r.text) }));
+  }
+  // the task an entry belongs to (the database's)
+  taskOfEntry(id: string): string | null { const r = this.database.rowsWhere('LogEntryOf', 'from_id', id)[0]; return r ? str(r.to_id) || null : null; }
+  // the database's text of a note as its working copy holds it: a task's with its log entries
+  dbText(id: string): string | null { const t = this.store.databaseText(id); return t === null ? null : joinLog(t, this.logOf(id)); }
+  // the log entries whose text a commit of their task's working copy changes, as other notes of that commit (each its own
+  // row with the new text), so they go in the same SQLite transaction and history entry
+  private entryOthers(entries: readonly LogText[]): OtherNote[] {
+    const out: OtherNote[] = [];
+    for (const x of entries) {
+      const before = this.store.databaseText(x.id); if (before === null || this.database.ownText('LogEntry', x.id) === x.text) continue;
+      const after = frontMatterText(before) + x.text, path = this.store.pathOf(x.id), r = this.rowsFor(path, after);
+      if (r.rows) out.push({ id: x.id, path, before, after, rows: r.rows });
+    }
+    return out;
+  }
+  // round 5, phase 3: the other open copies a commit of this note changes besides the notes it names: a log entry's text is
+  // also a piece of its task's open copy, which then follows (the callers patch every open copy when this is not empty)
+  private linkedCopies(id: string, steps: readonly RowStep[]): string[] {
+    if (!steps.length || this.plugin.nameOf(id) !== 'LogEntry') return [];
+    const task = this.taskOfEntry(id); return task && this.entryOf(task) ? [task] : [];
+  }
+  // a log entry's text in its task's open copy differs from that copy's base (typed there and not committed: in an editor,
+  // saved or not, or in the file); false when the task's copy does not hold it. For the rule of one place editing an
+  // entry at a time (#326)
+  regionModified(task: string, entry: string): boolean {
+    const e = this.entryOf(task); if (!e || e.state === 'outside') return false;
+    const base = this.baseLog(e).get(entry); if (base === undefined) return false;
+    for (const cm of this.plugin.sectionMarkers.viewsOf(e.path)) { const t = this.plugin.sectionMarkers.regionText(cm, entry); if (t !== null) return t !== base; }
+    const f = this.markedText(e.path); if (f === null) return false;
+    const now = splitLog(f).entries.find(x => x.id === entry); return !!now && now.text !== base;
+  }
+  // an entry's own working copy (its own tab) has its text modified (in an editor not saved yet, or in its file)
+  ownTextModified(entry: string): boolean {
+    const e = this.entryOf(entry); if (!e || e.state === 'outside') return false;
+    const base = bodyOfText(e.base);
+    for (const cm of this.plugin.sectionMarkers.viewsOf(e.path)) return bodyOfText(cm.state.doc.toString()) !== base;
+    const f = this.tm.readText(e.path); return f !== null && bodyOfText(f) !== base;
+  }
+  private baseLogs = new WeakMap<WorkingCopyRow, { base: string; log: Map<string, string> }>();
+  private baseLog(e: WorkingCopyRow): Map<string, string> {
+    const c = this.baseLogs.get(e); if (c && c.base === e.base) return c.log;
+    const log = new Map(splitLog(e.base).entries.map(x => [x.id, x.text])); this.baseLogs.set(e, { base: e.base, log }); return log;
   }
   // a working copy's base as pieces
   basePieces(e: WorkingCopyRow): Pieces { return piecesOf(e.base, e.id); }
   // a text of this note (with marker lines) as pieces
   filePieces(e: WorkingCopyRow, text: string): Pieces { return piecesOf(text, e.id); }
   // the pieces of this text that differ from the working copy's base
-  modifiedOf(e: WorkingCopyRow, text: string): PieceDiff { return diff(this.basePieces(e), this.filePieces(e, text)); }
+  // (round 5, phase 3: a file that does not hold a log entry at all says nothing about it: entries are only removed
+  // through the database, never by editing a file; e.g. a task's file written before round 5 or kept as text)
+  modifiedOf(e: WorkingCopyRow, text: string): PieceDiff {
+    const base = this.basePieces(e), file = this.filePieces(e, text), d = diff(base, file);
+    if (base.sections.some(s => s.entry)) { const inFile = new Set(file.sections.filter(s => s.entry).map(s => s.id)); d.sections = d.sections.filter(id => inFile.has(id) || !base.sections.some(s => s.entry && s.id === id)); }
+    return d;
+  }
   // the database's text of a note: a base in step with the database
-  freshBase(id: string): { base: string } | null { const t = this.store.databaseText(id); return t === null ? null : { base: t }; }
+  freshBase(id: string): { base: string } | null { const t = this.dbText(id); return t === null ? null : { base: t }; }
   // the base after the database changed: the database's pieces, apart from `keep` (pieces not brought in step with the
   // file: they keep the old base, so the file's text of them is not taken for typing) and the properties a commit
   // derived (`derived`: the file's value, which the commit left in the file, so it is not taken for typing either)
@@ -288,12 +360,13 @@ export class WorkingCopies {
   // the names of the modified pieces of a working copy's file (for logs and the checks)
   modifiedNames(e: WorkingCopyRow, text: string): string[] { const b = this.basePieces(e), f = this.filePieces(e, text), d = diff(b, f); return pieceNames(takeAll(d), id => b.sections.find(s => s.id === id), f); }
   // the text the database had for a note before a commit (null: it holds no such note)
-  private committedBase(id: string, e: WorkingCopyRow | undefined) { const t = this.store.databaseText(id); return t === null ? null : e?.base || t; }
+  private committedBase(id: string, e: WorkingCopyRow | undefined) { const t = this.store.databaseText(id); return t === null ? null : e?.base ? splitLog(e.base).note : t; }
   private changed(ids: string[]) { this.store.reload(ids); this.plugin.bump(); this.plugin.refreshWorkingCopyBars(); }
   // ---------- checking and committing a working copy's text (inside the queue) ----------
   // the rows a note's text stands for, or the problems that keep it out of the database (before SQLite's own checks)
-  private rowsFor(path: string, text: string): { id: string; rows: TableRow[] | null; problems: WorkingCopyProblem[] } {
-    const id = idOfPath(path), problems: WorkingCopyProblem[] = [], store = this.store, schema = store.schema;
+  // (round 5, phase 3: a task's own rows: its log entries are not part of them)
+  private rowsFor(path: string, full: string): { id: string; rows: TableRow[] | null; problems: WorkingCopyProblem[] } {
+    const text = splitLog(full).note, id = idOfPath(path), problems: WorkingCopyProblem[] = [], store = this.store, schema = store.schema;
     const broken = brokenReason(text);
     if (broken) { problems.push({ rule: 'C-property-type', message: `the properties can't be read${broken.line ? ` (line ${broken.line})` : ''}: ${broken.message}` }); return { id, rows: null, problems }; }
     const fm = this.propertiesOf(text)!;
@@ -379,15 +452,17 @@ export class WorkingCopies {
     const opened = e.opened;
     if (!problems.length && r.rows) {
       let res: { n: number | null; steps: RowStep[] } | null = null;
-      const aff = this.affected(id, c.text);
+      // (round 5, phase 3: the task's own text, and its log entries' changed texts as other notes of the same commit)
+      const split = splitLog(c.text), aff = this.affected(id, c.text), logOthers = this.entryOthers(split.entries);
+      aff.others.push(...logOthers);
       try {
-        res = this.tm.commitText({ id, path, before: this.store.databaseText(id), after: c.text, rows: r.rows, title: `Edits to ${this.plugin.titleOf(id)}`, others: aff.others },
+        res = this.tm.commitText({ id, path, before: this.store.databaseText(id), after: split.note, rows: r.rows, title: `Edits to ${this.plugin.titleOf(id)}`, others: aff.others },
           register ? () => { const b = this.rebase(e, stale, derived); this.database.putWorkingCopy({ path, id, base: b.base, state: 'clean', problems: [], opened, marks: this.entries.get(path)?.marks }); } : () => this.database.removeWorkingCopy(path));
       } catch (err) { problems.push(this.refusal(err)); }
       if (res) {
         if (register) { const b = this.rebase(e, stale, derived); this.put({ path, id, base: b.base, state: 'clean', problems: [], opened }); } else this.remove(path);
         this.changed([id, ...this.tm.touchedIds(res.steps)]);
-        const others = aff.others.map(o => o.id).filter(x => res.steps.some(s => this.tm.touchedIds([s]).includes(x)));
+        const others = [...aff.others.map(o => o.id).filter(x => res.steps.some(s => this.tm.touchedIds([s]).includes(x))), ...this.linkedCopies(id, res.steps)];
         this.note('committed', path, { n: res.n, steps: res.steps.length, pieces: names, others, notes: others.length ? aff.notes : undefined });
         return { ok: true, problems: [], steps: res.steps.length, n: res.n, pieces: names, others };
       }
@@ -406,13 +481,13 @@ export class WorkingCopies {
       const opened = e?.opened ?? new Date().toISOString(); let res: { n: number | null; steps: RowStep[] } | null = null;
       const aff = this.affected(id, text);
       try {
-        res = this.tm.commitText({ id, path, before: this.committedBase(id, e), after: text, rows: r.rows, title: `Edits to ${this.plugin.titleOf(id)}`, others: aff.others },
+        res = this.tm.commitText({ id, path, before: this.committedBase(id, e), after: splitLog(text).note, rows: r.rows, title: `Edits to ${this.plugin.titleOf(id)}`, others: aff.others },
           register ? () => { const b = this.wholeBase(id, fd); this.database.putWorkingCopy({ path, id, base: b?.base ?? text, state: 'clean', problems: [], opened, marks: e?.marks }); } : () => this.database.removeWorkingCopy(path));
       } catch (err) { problems.push(this.refusal(err)); }
       if (res) {
         if (register) { const b = this.wholeBase(id, fd); this.put({ path, id, base: b?.base ?? text, state: 'clean', problems: [], opened }); } else this.remove(path);
         this.changed([id, ...this.tm.touchedIds(res.steps)]);
-        const others = aff.others.map(o => o.id).filter(x => res.steps.some(s => this.tm.touchedIds([s]).includes(x)));
+        const others = [...aff.others.map(o => o.id).filter(x => res.steps.some(s => this.tm.touchedIds([s]).includes(x))), ...this.linkedCopies(id, res.steps)];
         this.note('committed', path, { n: res.n, steps: res.steps.length, whole: true, others, notes: others.length ? aff.notes : undefined });
         return { ok: true, problems: [], steps: res.steps.length, n: res.n, others };
       }
@@ -443,6 +518,13 @@ export class WorkingCopies {
     let others = false;
     for (const c of changes) {
       if (c.kind === 'create') continue;
+      // round 5, phase 3: an action on a log entry (edited, deleted) changes its text in its task's open copy too: typing
+      // there goes in first, as for any piece the action changes
+      const task = this.plugin.nameOf(c.id) === 'LogEntry' ? this.taskOfEntry(c.id) : null, te = task ? this.entryOf(task) : null;
+      if (te && te.state !== 'outside' && this.inDatabase(te.id)) {
+        const text = this.markedText(te.path), m = text === null || brokenReason(text) ? null : this.modifiedOf(te, text);
+        if (m && m.sections.includes(c.id)) { const r = this.commitPieces(te.path, text!, { props: [], sections: [c.id], added: [], order: false }); if (r.others?.length) others = true; this.note('committed-before-action', te.path, { ok: r.ok, n: r.n ?? null, pieces: r.pieces ?? null, entry: c.id }); }
+      }
       const e = this.entries.get(c.path); if (!e || !this.inDatabase(e.id) || e.state === 'outside') continue;
       const text = this.markedText(c.path); if (text === null || brokenReason(text)) { this.note('commit-before-action-skipped', c.path, { unknown: text === null }); continue; }
       const m = this.modifiedOf(e, text); if (emptyDiff(m)) continue;
@@ -452,7 +534,8 @@ export class WorkingCopies {
         const db = this.dbPieces(e.id), dbText = this.store.databaseText(e.id); if (!db || dbText === null) continue;
         let t1: string | null; try { t1 = after(c, dbText); } catch { continue; }
         if (t1 === null) continue;
-        const a = piecesOf(t1, e.id), p = diff(db, a);
+        // (round 5, phase 3: an action on the task leaves its log entries as they are)
+        const a = piecesOf(joinLog(t1, this.logOf(e.id)), e.id), p = diff(db, a);
         take = intersect(m, p, this.filePieces(e, text), a);
       }
       if (emptyTake(take)) { this.note('kept-pending', c.path, { pending: this.modifiedNames(e, text) }); continue; }
@@ -583,7 +666,7 @@ export class WorkingCopies {
         return f;
       }
       if (!this.inDatabase(id)) return null;
-      const path = this.store.pathOf(id), text = this.store.databaseText(id);
+      const path = this.store.pathOf(id), text = this.dbText(id);
       if (text === null) return null;
       this.hold(path);
       this.put({ path, id, base: text, state: 'clean', problems: [], opened: new Date().toISOString() });
@@ -605,7 +688,7 @@ export class WorkingCopies {
     const asked = performance.now();
     try {
       return await this.tm.queue('fill for view', async () => {
-        const t0 = performance.now(), cur = this.tm.readText(path), text = this.store.databaseText(id);
+        const t0 = performance.now(), cur = this.tm.readText(path), text = this.dbText(id);
         // written meanwhile (an open, an action); an empty file that is already a working copy is the user's (blocked)
         if (cur || text === null || (cur === '' && this.entries.has(path))) return null;
         // an empty .pnote is filled in place; an empty .md (Obsidian's for an [[ID]] link) is left alone and the view
@@ -722,7 +805,7 @@ export class WorkingCopies {
         const id = idOfPath(path), cur = this.tm.readText(path);
         if (cur || (cur === '' && this.entries.has(path)) || !this.inDatabase(id)) continue;
         if (path !== (this.store.file(id)?.path ?? this.store.managedPath(id))) continue;
-        const text = this.store.databaseText(id); if (text === null) continue;
+        const text = this.dbText(id); if (text === null) continue;
         const w0 = performance.now();
         this.put({ path, id, base: text, state: 'clean', problems: [], opened: new Date().toISOString() });
         try { await this.writeMarked(path, text, id); } catch (err) { console.error('PN restored tab', path, err); continue; }
@@ -739,7 +822,7 @@ export class WorkingCopies {
   // the file written again from the database (its marks with it); a note not in the notebook: the file to the trash
   discard(path: string) {
     return this.tm.queue('discard', async () => {
-      const id = idOfPath(path), text = this.store.databaseText(id), f = this.plugin.app.vault.getAbstractFileByPath(path);
+      const id = idOfPath(path), text = this.dbText(id), f = this.plugin.app.vault.getAbstractFileByPath(path);
       if (text === null) { // not in the notebook: the file goes to the trash
         if (f instanceof TFile) await this.plugin.app.fileManager.trashFile(f);
         this.remove(path); this.note('discarded-new', path); this.changed([id]); return;
@@ -751,6 +834,8 @@ export class WorkingCopies {
       for (const cm of this.plugin.sectionMarkers.viewsOf(path)) if (cm.state.doc.toString() === p.text) cm.dispatch({ effects: setMarks.of({ marks: p.marks, ready: true }), annotations: ownChange.of(true) });
       this.tried.set(path, text);
       this.changed([id]);
+      // round 5, phase 2: a Reading view of the note may have drawn this text before its marks were known again
+      this.plugin.rerenderReading(path);
       this.note('discarded', path);
       this.reconcile(); // a kept file no tab shows is now in step: removed
     });
@@ -767,6 +852,16 @@ export class WorkingCopies {
       this.plugin.sectionMarkers.put(path, { marks: [], ready: true });
       const r = this.commit(path, text, { register: true });
       if (r.others?.length) await this.patchAll();
+      // round 5, phase 4: a task's log entries stay objects (#368), but the kept file holds no entry marks, so its page
+      // would draw none of them (nor after an Undo): the file is written again from the database, entries included
+      const full = r.ok && this.logOf(id).length ? this.dbText(id) : null;
+      if (full !== null) {
+        this.put({ path, id, base: full, state: 'clean', problems: [], opened: n.opened });
+        const p = await this.writeMarked(path, full, id);
+        for (const cm of this.plugin.sectionMarkers.viewsOf(path)) if (cm.state.doc.toString() === p.text) cm.dispatch({ effects: setMarks.of({ marks: p.marks, ready: true }), annotations: ownChange.of(true) });
+        this.tried.set(path, full);
+      }
+      this.plugin.rerenderReading(path);
       this.note('kept-as-text', path, { ok: r.ok, steps: r.steps, n: r.n ?? null });
       this.changed([id]);
       return r;

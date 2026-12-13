@@ -27,14 +27,20 @@ src/<folder>/                         the rest, one class per file, named after 
                  Database.search), and the one-time import of a vault's notes into an empty database (NoteImport)
   rules/         the rules engine, and one file per rule in constraints/ and expectations/
   schema/        the object definitions in code: the schema.json reader and its generated types
-  views/         the dashboards and index pages drawn in notes (pn-view blocks), task lists, drawing helpers
+  views/         the dashboards and index pages the plugin draws (round 5: an object's drawn block at the top of its
+                 page, outside its text; the views' pages; the Archive's pn-page block), task lists, drawing helpers;
+                 how sections look (sectionLook: nested frames, header rows with a fold arrow and a menu) and a note's
+                 sections in Reading view (ReadingSections: headers redrawn from the marks, folding; a task's Log too);
+                 how a task's Log looks (logLook: the Log header and each log entry's header, after the sections)
   components/    our replacements for Obsidian's views (the Navigator; the note view every note opens in)
   palettes/      search-and-pick lists (find a note, actions, pick one); the Navigation palette finds notes through
                  the database's search table (words and starts of words in title, aliases, type word and body; the
                  earlier fuzzy title match when that finds nothing); @@ keeps the fuzzy title match
   dialogs/       pop-ups: questions, choices, reports, the Undo history
   forms/         create and edit forms, progress notes, the first-run setup
-  editor/        additions inside Obsidian's editor (link titles in Live Preview, the @@ link list)
+  editor/        additions inside Obsidian's editor (link titles in Live Preview, the @@ link list, section markers with
+                 their headers, folding and the place for a note's own text; a task's log entries edited in place after
+                 its sections; the page's layout: the drawn block at the top of a notebook note's page)
   settings/      the settings and their tab
   shared/        constants, dates, small helpers
   obsidian/      what the plugin relies on from Obsidian beyond its public types (see below)

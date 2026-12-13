@@ -139,7 +139,7 @@ export class TitledView extends MarkdownView {
     // round 4, phase 2: Reading view draws the sections' headers from the marks; Obsidian re-renders only the blocks whose
     // text changed, so a section made or renamed since (its block's text the same) is drawn only by a full render
     const f = this.file;
-    if (f?.extension === PNOTE && this.getMode() === 'preview') { this.plugin.readingMarks?.delete(f.path); this.previewMode.rerender(true); }
+    if (f?.extension === PNOTE && this.getMode() === 'preview') { this.plugin.readingSections?.forget(f.path); this.previewMode.rerender(true); }
   }
 }
 

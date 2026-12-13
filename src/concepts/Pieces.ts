@@ -12,16 +12,22 @@
 //     the database's note), `compose`;
 //   - the changes that bring chosen pieces of an open file to the database's values without touching the others
 //     (`edits`: text edits in the file's own text, and where the section markers are afterwards).
+// Round 5, phase 3 (decision 3): a task's working copy also holds its log entries' texts after its sections; each entry
+// is a piece too (`entry`, level 0, known by the entry's ID), after the task's own pieces. The database's task with its
+// entries is the base and the target of a commit like any other pieces; a commit writes an entry's text into the entry's
+// own row (WorkingCopies). An entry's text starts after a line break of its own (the separator, objects/Section.ts),
+// which the edits here keep.
 // Plain code: no Obsidian calls apart from Obsidian's YAML reader / writer (parseYaml, stringifyYaml).
 // =====================================================================================================
 import { parseYaml, stringifyYaml, getFrontMatterInfo } from 'obsidian';
 import type { FrontMatter } from '../objects/propertyValues';
 import { frontMatterText } from '../objects/propertyValues';
-import { parseBody, bodyOf } from '../objects/Section';
-import type { Section, SectionRow, Mark } from '../objects/Section';
+import { parseBody, bodyOf, splitLog, joinLog } from '../objects/Section';
+import type { Section, SectionRow, Mark, LogText } from '../objects/Section';
 
-// one piece of a note's text: level 0 = the note's own text (id = the note's ID, name ''), else a section (id null: new)
-export type Piece = Section;
+// one piece of a note's text: level 0 = the note's own text (id = the note's ID, name ''), else a section (id null: new);
+// round 5, phase 3: or a log entry's text in its task's working copy (`entry`, level 0, id = the entry's ID)
+export type Piece = Section & { entry?: true };
 // a note as pieces: its properties (null: they cannot be read) and its text, the note's own text first. The title is props.title
 export interface Pieces { props: FrontMatter | null; sections: Piece[] }
 // the pieces that differ between two versions of a note: property keys, sections of the first (by ID) changed or gone
@@ -38,7 +44,7 @@ export const takeAll = (d: PieceDiff): Take => ({ props: d.props, sections: d.se
 export const takeNothing = (): Take => ({ props: [], sections: [], added: [], order: false });
 export const emptyTake = (t: Take) => !t.props.length && !t.sections.length && !t.added.length && !t.order;
 // a piece's name for logs and messages: the section's name, or "(note text)" for the note's own text
-export const pieceLabel = (s: Piece | undefined) => s ? (s.level === 0 ? '(note text)' : s.name) : '?';
+export const pieceLabel = (s: Piece | undefined) => s ? (s.entry ? `(log entry ${s.id})` : s.level === 0 ? '(note text)' : s.name) : '?';
 // the pieces a diff names, for logs and messages: `title`, `status`, `§Log`, `§+Risks` (new), `§order`
 export function pieceNames(d: Take, sectionsById: (id: string) => Piece | undefined, source?: Pieces): string[] {
   return [...d.props, ...d.sections.map(id => `§${pieceLabel(sectionsById(id))}`), ...d.added.map(i => `§+${pieceLabel(source?.sections[i])}`), ...(d.order ? ['§order'] : [])];
@@ -49,7 +55,7 @@ export function stable(v: unknown): string {
   if (v && typeof v === 'object') return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`;
   return JSON.stringify(v ?? null);
 }
-export const sameSection = (a: Section, b: Section) => a.level === b.level && a.name === b.name && a.text === b.text;
+export const sameSection = (a: Piece, b: Piece) => a.level === b.level && a.name === b.name && a.text === b.text && !!a.entry === !!b.entry;
 export const propsOfText = (text: string): FrontMatter | null => {
   const info = getFrontMatterInfo(text); if (!info.exists) return null;
   try { const v: unknown = parseYaml(info.frontmatter); return v && typeof v === 'object' && !Array.isArray(v) ? v as FrontMatter : null; } catch { return null; }
@@ -59,12 +65,20 @@ export const bodyOfText = (text: string) => text.slice(frontMatterText(text).len
 const asPieces = (note: string, own: string, sections: readonly Section[]): Piece[] => [{ id: note, level: 0, name: '', text: own }, ...sections.map(s => ({ ...s }))];
 // a stored note as pieces
 export const piecesOfRows = (note: string, props: FrontMatter | null, own: string, rows: readonly SectionRow[]): Pieces => ({ props, sections: asPieces(note, own, rows.map(r => ({ id: r.id, level: r.level, name: r.name, text: r.text }))) });
-// a note's text (with marker lines) as pieces
-export function piecesOf(text: string, note: string): Pieces { const b = parseBody(bodyOfText(text)); return { props: propsOfText(text), sections: asPieces(note, b.text, b.sections) }; }
-// the text a note's pieces stand for (as the database writes a note: properties as YAML, then the body with marker lines)
+// round 5, phase 3: log entries as pieces (after the note's own pieces)
+const entryPieces = (entries: readonly LogText[]): Piece[] => entries.map(e => ({ id: e.id, level: 0, name: '', text: e.text, entry: true }));
+export const withLog = (p: Pieces, entries: readonly LogText[]): Pieces => entries.length ? { props: p.props, sections: [...p.sections, ...entryPieces(entries)] } : p;
+export const logOfPieces = (p: Pieces): LogText[] => p.sections.filter(s => s.entry && s.id !== null).map(s => ({ id: s.id!, text: s.text }));
+// a note's text (with marker lines; a task's working copy also with its entry markers) as pieces
+export function piecesOf(text: string, note: string): Pieces {
+  const { entries } = splitLog(text), b = parseBody(bodyOfText(text));
+  return { props: propsOfText(text), sections: [...asPieces(note, b.text, b.sections), ...entryPieces(entries)] };
+}
+// the text a note's pieces stand for (as the database writes a note: properties as YAML, then the body with marker lines;
+// a task's log entries after it, with their markers)
 export function textOf(p: Pieces): string {
-  const own = p.sections[0]?.level === 0 ? p.sections[0].text : '', rest = p.sections.filter(s => s.level > 0);
-  return `---\n${stringifyYaml(p.props ?? {})}---\n${bodyOf({ text: own, sections: rest })}`;
+  const own = p.sections[0]?.level === 0 && !p.sections[0].entry ? p.sections[0].text : '', rest = p.sections.filter(s => s.level > 0 && !s.entry);
+  return joinLog(`---\n${stringifyYaml(p.props ?? {})}---\n${bodyOf({ text: own, sections: rest })}`, logOfPieces(p));
 }
 
 // ---------- which pieces differ ----------
@@ -125,9 +139,9 @@ export function compose(target: Pieces, source: Pieces, take: Take): Pieces {
       out.splice(at, 0, piece); placed.set(i, piece);
     }
   }
-  // the note's own text stays first
-  const own = out.findIndex(s => s.level === 0); if (own > 0) out.unshift(...out.splice(own, 1));
-  return { props, sections: out };
+  // the note's own text stays first (round 5, phase 3: log entries last, in their order)
+  const own = out.findIndex(s => s.level === 0 && !s.entry); if (own > 0) out.unshift(...out.splice(own, 1));
+  return { props, sections: [...out.filter(s => !s.entry), ...out.filter(s => s.entry)] };
 }
 
 // ---------- where pieces are in a file's text ----------
@@ -161,7 +175,8 @@ export function mapOf(text: string, marks: readonly Mark[]): TextMap {
     close();
     if (keys && [...keys.keys()].sort().join('\u0000') !== Object.keys(props).sort().join('\u0000')) keys = null;
   }
-  const starts = [bodyStart, ...marks.map(m => m.pos)], pieces: Place[] = starts.map((s, i) => ({ from: s, to: starts[i + 1] ?? text.length }));
+  // (round 5, phase 3: a piece followed by a log entry ends before the entry's separator line break)
+  const starts = [bodyStart, ...marks.map(m => m.pos)], pieces: Place[] = starts.map((s, i) => ({ from: s, to: starts[i + 1] === undefined ? text.length : marks[i]!.entry ? starts[i + 1]! - 1 : starts[i + 1]! }));
   return { keys, yamlEnd, bodyStart, pieces };
 }
 // one property as its YAML lines
@@ -190,30 +205,39 @@ export function edits(fileText: string, marks: readonly Mark[], file: Pieces, ba
   const baseIds = new Set(base.sections.map(s => s.id).filter((x): x is string => x !== null));
   const fileIds = new Set(file.sections.map(s => s.id).filter((x): x is string => x !== null));
   const inserts = new Map<number, Piece[]>(); // file piece index -> new sections after it
+  // (round 5, phase 3: a new log entry goes after the nearest entry before it that the file has, else after the file's
+  // last piece that is not an entry, so it never lands among sections the file has and the database has not yet)
+  const lastText = file.sections.reduce((n, x, i) => x.entry ? n : i, 0);
   db.sections.forEach((s, j) => {
     if (s.id !== null && (baseIds.has(s.id) || fileIds.has(s.id))) return;
-    let k = 0;
-    for (let i = j - 1; i >= 0; i--) { const p = db.sections[i]!; const fi = p.id !== null ? file.sections.findIndex(x => x.id === p.id) : -1; if (fi >= 0) { k = fi; break; } }
+    let k = s.entry ? lastText : 0;
+    for (let i = j - 1; i >= 0; i--) { const p = db.sections[i]!; if (s.entry && !p.entry) break; const fi = p.id !== null ? file.sections.findIndex(x => x.id === p.id) : -1; if (fi >= 0) { k = fi; break; } }
     const l = inserts.get(k) ?? []; l.push(s); inserts.set(k, l);
   });
   let body = '';
   const newMarks: Mark[] = [], bodyEdits: Edit[] = [];
+  // (round 5, phase 3: a log entry's text comes after its separator line break; a removed entry takes its separator
+  // with it; a new entry gets one)
   file.sections.forEach((s, k) => {
-    const at = map.pieces[k]!; let text = s.text, mark: Mark | null = k > 0 && s.id !== null ? { id: s.id, level: s.level, name: s.name, pos: 0 } : null;
+    const at = map.pieces[k]!; let text = s.text, removed = false, mark: Mark | null = k > 0 && s.id !== null ? { id: s.id, level: s.level, name: s.name, pos: 0, ...(s.entry ? { entry: true as const } : {}) } : null;
     if (s.id !== null && changedIds.has(s.id)) {
       if (skipSecs.has(s.id)) kept.sections.push(s.id);
       else {
         const now = dbById.get(s.id);
         if (now) { text = now.text; if (mark) { mark.level = now.level; mark.name = now.name; } }
-        else if (k > 0) { text = ''; mark = null; }
+        else if (k > 0) { text = ''; mark = null; removed = true; }
       }
     }
+    if (s.entry && !removed) body += '\n';
     if (mark) { mark.pos = body.length; newMarks.push(mark); }
     body += text;
-    if (text !== s.text) bodyEdits.push({ from: at.from, to: at.to, insert: text });
+    if (removed && s.entry) bodyEdits.push({ from: at.from - 1, to: at.to, insert: '' });
+    else if (text !== s.text) bodyEdits.push({ from: at.from, to: at.to, insert: text });
     for (const n of inserts.get(k) ?? []) {
-      if (n.id) newMarks.push({ id: n.id, level: n.level, name: n.name, pos: body.length });
-      body += n.text; bodyEdits.push({ from: at.to, to: at.to, insert: n.text });
+      const sep = n.entry ? '\n' : '';
+      body += sep;
+      if (n.id) newMarks.push({ id: n.id, level: n.level, name: n.name, pos: body.length, ...(n.entry ? { entry: true as const } : {}) });
+      body += n.text; bodyEdits.push({ from: at.to, to: at.to, insert: sep + n.text });
     }
   });
   out.push(...bodyEdits);
