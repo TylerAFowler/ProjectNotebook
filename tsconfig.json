@@ -12,7 +12,8 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "noEmit": true
+    "noEmit": true,
+	"jsx": "react-jsx"
   },
-  "include": ["src/**/*.ts"]
+  "include": ["old_src/**/*.tsx"]
 }
