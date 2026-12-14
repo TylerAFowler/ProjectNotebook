@@ -23,7 +23,7 @@
 // =====================================================================================================
 import { MarkdownRenderChild } from 'obsidian';
 import type { MarkdownPostProcessorContext } from 'obsidian';
-import type { Mark } from '../objects/Section';
+import type { Mark } from '../Concept/Section';
 import { sectionHeader, sectionEnd, framedClasses, shown } from './sectionLook';
 import { logHeader, entryHeader, LOG_ID } from './logLook';
 import type { EntryInfo } from './logLook';

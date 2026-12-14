@@ -3,7 +3,7 @@
 // Titles: one function for every way a title changes, and the repeated-titles groups.
 // Its methods are mixed into the plugin (ProjectNotebook).
 import { Notice } from 'obsidian';
-import { Transaction } from '../concepts/transactions/Transaction';
+import { Transaction } from '../old_concepts/transactions/Transaction';
 import type ProjectNotebook from '../ProjectNotebook';
 import { toArray, normalizeText } from '../shared/util';
 

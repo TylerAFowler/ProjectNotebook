@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { Modal, Notice } from 'obsidian';
-import { Refused } from '../concepts/transactions/errors';
-import type { TransactionError } from '../concepts/transactions/errors';
+import { Refused } from '../old_concepts/transactions/errors';
+import type { TransactionError } from '../old_concepts/transactions/errors';
 import type ProjectNotebook from '../ProjectNotebook';
 import { addButton } from '../views/draw';
 

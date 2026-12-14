@@ -2,8 +2,8 @@
 // Copyright 2026 Tyler Fowler
 import { Modal } from 'obsidian';
 import { ask } from '../dialogs/AskDialog';
-import { Refused } from '../concepts/transactions/errors';
-import type { TransactionError } from '../concepts/transactions/errors';
+import { Refused } from '../old_concepts/transactions/errors';
+import type { TransactionError } from '../old_concepts/transactions/errors';
 import type { PickItem } from '../palettes/PickPalette';
 import type ProjectNotebook from '../ProjectNotebook';
 import { TYPE_LABEL } from '../shared/constants';

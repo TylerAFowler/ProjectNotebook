@@ -15,8 +15,8 @@ import { MarkdownView } from 'obsidian';
 import type ProjectNotebook from '../ProjectNotebook';
 import { mentionsOfText } from '../database/LinkIndex';
 import type { Mention } from '../database/LinkIndex';
-import { parseBody, plainOf, sectionOfSubpath } from '../objects/Section';
-import { frontMatterText } from '../objects/propertyValues';
+import { parseBody, plainOf, sectionOfSubpath } from '../Concept/Section';
+import { frontMatterText } from '../Concept/propertyValues';
 import { redrawLivePreviewTitles } from '../editor/livePreview';
 
 export interface SectionNow { id: string; level: number; name: string }

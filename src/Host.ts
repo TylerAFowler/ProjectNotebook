@@ -4,7 +4,7 @@ import type { App } from 'obsidian';
 import type { Settings } from './settings/Settings';
 import type { Rules } from './rules/Rules';
 import type { Store } from './relationships/Store';
-import type { WorkingCopies } from './concepts/WorkingCopies';
+import type { WorkingCopies } from './old_concepts/WorkingCopies';
 
 // What the core (store, transactions, rules) uses of the plugin. The plugin class implements it (step 3).
 export interface Host {

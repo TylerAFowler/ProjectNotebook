@@ -2,19 +2,19 @@
 // Copyright 2026 Tyler Fowler
 // Tasks: subtasks, owners, waiting / blocked, list membership, done and status, create, edit, move, delete.
 // Its methods are mixed into the plugin (ProjectNotebook).
-import { templateBody } from './Section';
+import { templateBody } from '../Section';
 import { Notice } from 'obsidian';
-import { Transaction } from '../concepts/transactions/Transaction';
-import { ask } from '../dialogs/AskDialog';
-import type { AskButton } from '../dialogs/AskDialog';
-import type { PersonRef, FormValues } from '../forms/types';
-import { PickPalette } from '../palettes/PickPalette';
-import type { PickItem } from '../palettes/PickPalette';
-import type ProjectNotebook from '../ProjectNotebook';
-import type { RelName } from '../schema/schema-types';
-import { today } from '../shared/dates';
-import { plural } from '../shared/util';
-import type { FrontMatter } from './propertyValues';
+import { Transaction } from '../../old_concepts/transactions/Transaction';
+import { ask } from '../../dialogs/AskDialog';
+import type { AskButton } from '../../dialogs/AskDialog';
+import type { PersonRef, FormValues } from '../../forms/types';
+import { PickPalette } from '../../palettes/PickPalette';
+import type { PickItem } from '../../palettes/PickPalette';
+import type ProjectNotebook from '../../ProjectNotebook';
+import type { RelName } from '../../schema/schema-types';
+import { today } from '../../shared/dates';
+import { plural } from '../../shared/util';
+import type { FrontMatter } from '../propertyValues';
 
 // what createTask takes: IDs for links; new people as { name }, made in the same transaction
 export interface TaskInput {

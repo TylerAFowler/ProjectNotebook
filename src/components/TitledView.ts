@@ -14,12 +14,12 @@
 // =====================================================================================================
 import { MarkdownView, Scope } from 'obsidian';
 import type { View, TFile, WorkspaceLeaf, ViewStateResult } from 'obsidian';
-import { titleText } from '../objects/propertyValues';
+import { titleText } from '../Concept/propertyValues';
 import type ProjectNotebook from '../ProjectNotebook';
 import { VIEW, PNOTE } from '../shared/constants';
 import { outline } from '../editor/LinkPicker';
-import { sectionOfSubpath } from '../objects/Section';
-import type { Mark } from '../objects/Section';
+import { sectionOfSubpath } from '../Concept/Section';
+import type { Mark } from '../Concept/Section';
 
 // a view that may show a file (FileView and its kind; other views have none)
 export type MaybeFileView = View & { file?: TFile | null };

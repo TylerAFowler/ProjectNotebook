@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 import type { ObjectName } from './schema-types';
 import { keysOf } from '../shared/util';
-import { titleText } from '../objects/propertyValues';
+import { titleText } from '../Concept/propertyValues';
 import type { Store } from '../relationships/Store';
 import type { Schema } from './Schema';
 

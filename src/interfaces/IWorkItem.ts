@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // IWorkItem (tasks, meetings, series, issues, requirements): the projects and areas it belongs to, and Related to….
 // Its methods are mixed into the plugin (ProjectNotebook).
-import { Transaction } from '../concepts/transactions/Transaction';
+import { Transaction } from '../old_concepts/transactions/Transaction';
 import { MultiPickDialog } from '../dialogs/MultiPickDialog';
 import type ProjectNotebook from '../ProjectNotebook';
 import { Derived } from '../rules/Derived';

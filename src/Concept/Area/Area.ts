@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // Areas: the projects in an area and the projects related to it.
 // Its methods are mixed into the plugin (ProjectNotebook).
-import type ProjectNotebook from '../ProjectNotebook';
+import type ProjectNotebook from '../../ProjectNotebook';
 
 export const AreaModel = {
   // ---------- lists of objects ----------

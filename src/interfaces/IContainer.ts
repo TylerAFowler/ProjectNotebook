@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // IContainer (Project, Area, External project): Move contents to…, the delete dialog and what "Delete everything" deletes.
 // Its methods are mixed into the plugin (ProjectNotebook).
-import { Transaction } from '../concepts/transactions/Transaction';
+import { Transaction } from '../old_concepts/transactions/Transaction';
 import { ask } from '../dialogs/AskDialog';
 import { PickPalette } from '../palettes/PickPalette';
 import type ProjectNotebook from '../ProjectNotebook';

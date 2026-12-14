@@ -34,14 +34,14 @@ import type { RelName, ObjectName } from '../schema/schema-types';
 import { LAST, MANAGED, PNOTE, PNVIEW } from '../shared/constants';
 import { keysOf, idOfPath } from '../shared/util';
 import type { Host } from '../Host';
-import { typeFits, linkParts, textKey } from '../objects/propertyValues';
-import type { FrontMatter } from '../objects/propertyValues';
+import { typeFits, linkParts, textKey } from '../Concept/propertyValues';
+import type { FrontMatter } from '../Concept/propertyValues';
 import { Obj, buildAccessors } from '../schema/Obj';
 import type { Schema } from '../schema/Schema';
 import type { Edge, Resolved } from './types';
 import type { Database, Row } from '../database/Database';
 import type { Layout, ObjectTable, LinkTable, Column } from '../database/Layout';
-import { bodyOf } from '../objects/Section';
+import { bodyOf } from '../Concept/Section';
 
 // a note named by an ID whose properties cannot be read (broken YAML, or no property block): known by its ID, read
 // from and written to by nothing (step 4c). `line` is the line in the file (the opening --- is line 1)

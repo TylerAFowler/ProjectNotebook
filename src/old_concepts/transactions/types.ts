@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import type { RuleId, ObjectName } from '../../schema/schema-types';
-import type { FrontMatter } from '../../objects/propertyValues';
+import type { FrontMatter } from '../../Concept/propertyValues';
 
 export interface Problem { rule?: RuleId; id: string; message: string; missing?: string }
 

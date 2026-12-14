@@ -19,7 +19,7 @@ import { editorInfoField } from 'obsidian';
 import { StateField, StateEffect } from '@codemirror/state';
 import type { EditorState, Transaction } from '@codemirror/state';
 import { EditorView, Decoration, WidgetType, ViewPlugin } from '@codemirror/view';
-import { frontMatterText } from '../objects/propertyValues';
+import { frontMatterText } from '../Concept/propertyValues';
 
 // what the plugin draws a page for, and the drawn block itself (loaded; unloaded by the layout when its editor goes)
 export interface PageHost {

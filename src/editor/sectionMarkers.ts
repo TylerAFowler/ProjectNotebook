@@ -44,9 +44,9 @@ import { sectionHeader, sectionEnd, framedClasses, shown, endOf } from '../views
 import { logHeader, entryHeader, lockNote, LOG_ID } from '../views/logLook';
 import type { EntryInfo } from '../views/logLook';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
-import { frontMatterText } from '../objects/propertyValues';
-import { scanLines, linesOf, levelFits, cleanName, hasMarkChars } from '../objects/Section';
-import type { Mark } from '../objects/Section';
+import { frontMatterText } from '../Concept/propertyValues';
+import { scanLines, linesOf, levelFits, cleanName, hasMarkChars } from '../Concept/Section';
+import type { Mark } from '../Concept/Section';
 
 export interface MarkersHost {
   sectioned(path: string): boolean;                    // a notebook note with sections (a .pnote the database holds)

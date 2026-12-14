@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // Meetings: meetings of a project or area, by date; attendance; the locked record; delete.
 // Its methods are mixed into the plugin (ProjectNotebook).
-import { Transaction } from '../concepts/transactions/Transaction';
+import { Transaction } from '../old_concepts/transactions/Transaction';
 import { ask } from '../dialogs/AskDialog';
 import type { PersonRef } from '../forms/types';
 import type ProjectNotebook from '../ProjectNotebook';

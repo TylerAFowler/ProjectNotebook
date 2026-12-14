@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import type { RelName, ObjectName } from '../schema/schema-types';
-import type { FrontMatter } from '../objects/propertyValues';
+import type { FrontMatter } from '../Concept/propertyValues';
 import type { Schema } from '../schema/Schema';
 
 // one link between two objects, as stored: a pointer property on the From note (via null) or a link note (via its ID)

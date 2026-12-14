@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // Ordering: a task's place in a list, In order on / off, renumbering, Move up / down.
 // Its methods are mixed into the plugin (ProjectNotebook).
-import { textKey } from '../objects/propertyValues';
+import { textKey } from '../Concept/propertyValues';
 import type ProjectNotebook from '../ProjectNotebook';
 import { LAST } from '../shared/constants';
 import { today } from '../shared/dates';

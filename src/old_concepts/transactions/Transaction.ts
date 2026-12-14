@@ -15,8 +15,8 @@ import type { ObjectName, PropsOf, PropName, Props, RelName } from '../../schema
 import { moment, nowStamp } from '../../shared/dates';
 import { entriesOf } from '../../shared/util';
 import type { Host } from '../../Host';
-import { titleText } from '../../objects/propertyValues';
-import type { FrontMatter } from '../../objects/propertyValues';
+import { titleText } from '../../Concept/propertyValues';
+import type { FrontMatter } from '../../Concept/propertyValues';
 import type { Store } from '../../relationships/Store';
 import { TransactionView } from './TransactionView';
 import type { TransactionOptions, Change, FrontMatterOperation, BodyOperation } from './types';

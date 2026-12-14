@@ -13,7 +13,7 @@
 import type { Database, Row } from './Database';
 import type { Layout } from './Layout';
 import { MENTIONS, SECTIONS } from './Layout';
-import { linkRefsOf } from '../objects/Section';
+import { linkRefsOf } from '../Concept/Section';
 
 // a link in a note's text: the note and the piece it is in (section null: the note's own text), what it links to
 export interface Mention { note: string; section: string | null; object: string; objectSection: string | null }

@@ -4,7 +4,7 @@
 // Its methods are mixed into the plugin (ProjectNotebook).
 import { templateBody } from './Section';
 import { Notice } from 'obsidian';
-import { Transaction } from '../concepts/transactions/Transaction';
+import { Transaction } from '../old_concepts/transactions/Transaction';
 import { ask } from '../dialogs/AskDialog';
 import type { PersonRef } from '../forms/types';
 import type ProjectNotebook from '../ProjectNotebook';

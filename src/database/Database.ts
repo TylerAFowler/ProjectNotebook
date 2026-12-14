@@ -5,7 +5,7 @@ import type { DatabaseSync, StatementSync, SQLInputValue } from 'node:sqlite';
 import * as nodeFs from 'fs';
 import * as nodePath from 'path';
 import { LAYOUT_VERSION, SEARCH_LAYOUT, SECTIONS } from './Layout';
-import type { SectionRow, Mark } from '../objects/Section';
+import type { SectionRow, Mark } from '../Concept/Section';
 import type { Layout, ObjectTable, LinkTable } from './Layout';
 import { q } from './sql';
 

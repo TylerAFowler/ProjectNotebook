@@ -3,7 +3,7 @@
 // Property values: typed readers (a value of the wrong type cannot be read) and property errors with their fixes (Open at line, Copy for help, conversions).
 // Its methods are mixed into the plugin (ProjectNotebook).
 import { MarkdownView, Notice } from 'obsidian';
-import { Transaction } from '../concepts/transactions/Transaction';
+import { Transaction } from '../old_concepts/transactions/Transaction';
 import type ProjectNotebook from '../ProjectNotebook';
 import { escapeRegExp } from '../shared/util';
 import { shownValue, propErrorText, conversionFor, frontMatterText } from './propertyValues';

@@ -5,7 +5,7 @@ import { StateEffect, RangeSetBuilder } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, ViewPlugin } from '@codemirror/view';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import type ProjectNotebook from '../ProjectNotebook';
-import { sectionOfSubpath } from '../objects/Section';
+import { sectionOfSubpath } from '../Concept/Section';
 
 // ---------- Live Preview: bare [[ID]] (round 2: also [[ID.pnote]]) shown as the title while the cursor is elsewhere ----------
 // A rename writes only the renamed note, so open editors are told to redraw (redrawLivePreviewTitles).

@@ -3,7 +3,7 @@
 // What every object has (the shared rules): reading notes by ID, the fixed pages, parents and parts, lists of objects, create and save from the forms, progress notes, one Delete for every type.
 // Its methods are mixed into the plugin (ProjectNotebook).
 import { TFile, Notice } from 'obsidian';
-import { Transaction } from '../concepts/transactions/Transaction';
+import { Transaction } from '../old_concepts/transactions/Transaction';
 import type { FormValues, PersonRef } from '../forms/types';
 import type ProjectNotebook from '../ProjectNotebook';
 import type { Edge } from '../relationships/types';

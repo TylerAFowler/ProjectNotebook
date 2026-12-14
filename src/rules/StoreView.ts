@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import { titleText } from '../objects/propertyValues';
+import { titleText } from '../Concept/propertyValues';
 import type { Schema } from '../schema/Schema';
 import type { Store } from '../relationships/Store';
 import type { View, Edge } from '../relationships/types';

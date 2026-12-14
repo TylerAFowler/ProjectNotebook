@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import type { Transaction } from '../../concepts/transactions/Transaction';
-import type { TransactionView } from '../../concepts/transactions/TransactionView';
+import type { Transaction } from '../../old_concepts/transactions/Transaction';
+import type { TransactionView } from '../../old_concepts/transactions/TransactionView';
 import { BUILT, TYPE_LABEL } from '../../shared/constants';
 import { Constraint } from '../Rule';
 import type { RuleContext, Found } from '../Rule';

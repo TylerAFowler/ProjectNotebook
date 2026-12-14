@@ -2,14 +2,14 @@
 // Copyright 2026 Tyler Fowler
 import type { Store } from '../relationships/Store';
 import type { Edge } from '../relationships/types';
-import { frontMatterText, isBlank, typeFits } from '../objects/propertyValues';
-import type { FrontMatter } from '../objects/propertyValues';
+import { frontMatterText, isBlank, typeFits } from '../Concept/propertyValues';
+import type { FrontMatter } from '../Concept/propertyValues';
 import type { Row } from './Database';
 import type { Layout, ObjectTable, LinkTable, Column } from './Layout';
 import { stored } from './DatabaseBuild';
 import { SECTIONS } from './Layout';
-import { parseBody, parentsOf, newSectionId } from '../objects/Section';
-import type { NoteBody } from '../objects/Section';
+import { parseBody, parentsOf, newSectionId } from '../Concept/Section';
+import type { NoteBody } from '../Concept/Section';
 
 // =====================================================================================================
 // A note as database rows (SQLite prototype, phase 3): its object row and the links it holds (its pointers), or a link

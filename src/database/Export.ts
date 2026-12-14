@@ -10,8 +10,8 @@ import { Database, DATABASE_FILE } from './Database';
 import { Layout } from './Layout';
 import { IN_DATABASE, MANAGED, PNOTE, STATE_DIR } from '../shared/constants';
 import { moment } from '../shared/dates';
-import { frontMatterText } from '../objects/propertyValues';
-import { parseBody, markdownOf } from '../objects/Section';
+import { frontMatterText } from '../Concept/propertyValues';
+import { parseBody, markdownOf } from '../Concept/Section';
 
 export interface ExportReport { folder: string; written: number; fromFiles: number; ms: number }
 // Round 2, decision 10 ("Export to files"): every note the database holds written as a Markdown file `<ID>.md` into a new

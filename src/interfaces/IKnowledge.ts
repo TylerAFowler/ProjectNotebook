@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // IKnowledge (Note, Runbook, Write-up, File path, Web link): knowledge of a project or area, Related to…, delete (the note only).
 // Its methods are mixed into the plugin (ProjectNotebook).
-import { Transaction } from '../concepts/transactions/Transaction';
+import { Transaction } from '../old_concepts/transactions/Transaction';
 import { MultiPickDialog } from '../dialogs/MultiPickDialog';
 import type ProjectNotebook from '../ProjectNotebook';
 import { KNOWLEDGE, TYPE_LABEL } from '../shared/constants';

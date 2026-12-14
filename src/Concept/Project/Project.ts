@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 // Projects: the next action, "left off", the project edit form, related people.
 // Its methods are mixed into the plugin (ProjectNotebook).
-import { Transaction } from '../concepts/transactions/Transaction';
+import { Transaction } from '../old_concepts/transactions/Transaction';
 import type { FormValues } from '../forms/types';
 import { PickPalette } from '../palettes/PickPalette';
 import type ProjectNotebook from '../ProjectNotebook';

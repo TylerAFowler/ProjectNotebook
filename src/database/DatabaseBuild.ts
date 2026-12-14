@@ -5,13 +5,13 @@ import { PNOTE } from '../shared/constants';
 import type { Store } from '../relationships/Store';
 import { brokenReason } from '../relationships/Store';
 import type { Edge } from '../relationships/types';
-import { frontMatterText, isBlank, typeFits } from '../objects/propertyValues';
-import type { FrontMatter } from '../objects/propertyValues';
+import { frontMatterText, isBlank, typeFits } from '../Concept/propertyValues';
+import type { FrontMatter } from '../Concept/propertyValues';
 import type { Database, Row } from './Database';
 import type { Layout, ObjectTable, LinkTable, Column } from './Layout';
 import type { NoteRows, TableRow } from './NoteRows';
 import type { LinkIndex } from './LinkIndex';
-import { parseBody } from '../objects/Section';
+import { parseBody } from '../Concept/Section';
 
 // =====================================================================================================
 // Building the database (round 3, decision 1; was round 1's one-time import of the vault's Markdown notes): a start with

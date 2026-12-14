@@ -4,9 +4,9 @@ import type { RuleId } from '../schema/schema-types';
 import type { Host } from '../Host';
 import type { RuleDefinition } from '../schema/SchemaJson';
 import type { Edge, View } from '../relationships/types';
-import type { Transaction } from '../concepts/transactions/Transaction';
-import type { TransactionView } from '../concepts/transactions/TransactionView';
-import type { Problem } from '../concepts/transactions/types';
+import type { Transaction } from '../old_concepts/transactions/Transaction';
+import type { TransactionView } from '../old_concepts/transactions/TransactionView';
+import type { Problem } from '../old_concepts/transactions/types';
 
 class Rule {
   id: RuleId; type: RuleDefinition['type']; definition: RuleDefinition; plugin!: Host;

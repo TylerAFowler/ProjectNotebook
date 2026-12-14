@@ -20,10 +20,10 @@
 // Plain code: no Obsidian calls apart from Obsidian's YAML reader / writer (parseYaml, stringifyYaml).
 // =====================================================================================================
 import { parseYaml, stringifyYaml, getFrontMatterInfo } from 'obsidian';
-import type { FrontMatter } from '../objects/propertyValues';
-import { frontMatterText } from '../objects/propertyValues';
-import { parseBody, bodyOf, splitLog, joinLog } from '../objects/Section';
-import type { Section, SectionRow, Mark, LogText } from '../objects/Section';
+import type { FrontMatter } from '../Concept/propertyValues';
+import { frontMatterText } from '../Concept/propertyValues';
+import { parseBody, bodyOf, splitLog, joinLog } from '../Concept/Section';
+import type { Section, SectionRow, Mark, LogText } from '../Concept/Section';
 
 // one piece of a note's text: level 0 = the note's own text (id = the note's ID, name ''), else a section (id null: new);
 // round 5, phase 3: or a log entry's text in its task's working copy (`entry`, level 0, id = the entry's ID)
