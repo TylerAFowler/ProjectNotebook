@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// =====================================================================================================
-// Step 5: rules. A Rule has an id (the schema's), a type and a check. Constraints are checked in every transaction
-// before any write and block it (never muted). Expectations never block: an action started from a form that would
-// newly break one asks first ("about to break": Continue = this object becomes an exception · Don't ask again = mute
-// the expectation · Back); objects failing one are listed in Warnings. Exceptions live in
-// .project-notebook/exceptions.json (one list for the vault) and clear by themselves when the check passes again.
-// Generic code never names a type except through the schema's relationship ends and interfaces.
-// =====================================================================================================
 import { ask } from '../dialogs/AskDialog';
 import type { RuleId } from '../schema/schema-types';
 import { HANGING, STATE_DIR } from '../shared/constants';
@@ -25,9 +17,24 @@ import { Expectation } from './Rule';
 import type { Constraint, RuleContext } from './Rule';
 import { StoreView } from './StoreView';
 
+// ==== GROUP: Types ====
+// What: any rule
+// Kind: Definition (type)
+// Why grouped: one local type
 type AnyRule = Constraint | Expectation;
+// ==== END GROUP: Types ====
 
 export class Rules {
+  // a Rule has an ID (the schema's), a type and a check. Constraints are checked in every transaction before any write
+  // and block it (never muted). Expectations never block: an action from a form that would newly break one asks first
+  // (Continue = this object becomes an exception · Don't ask again = mute the expectation · Back); objects failing one
+  // are listed in Warnings. Exceptions live in .project-notebook/exceptions.json (one list for the vault) and clear by
+  // themselves when the check passes again. Generic code never names a type except through the schema's relationship
+  // ends and interfaces
+  // ==== GROUP: Rule list ====
+  // What: the rules made from the schema, by kind and by ID; muting
+  // Kind: Rules engine
+  // Why grouped: how rules are found
   plugin: Host; list: AnyRule[] = [];
   exceptions: Record<string, string[]> = {}; // rule ID -> object IDs
   constructor(plugin: Host, schema: Schema) {
@@ -42,14 +49,18 @@ export class Rules {
   get expectationsList() { return this.list.filter((r): r is Expectation => r.type === 'Expectation'); }
   byId(id: string) { return this.list.find(r => r.id === id); }
   muted(id: string) { if (HANGING[id] && this.plugin.settings.hangingOff) return true; return (this.plugin.settings.muted || []).includes(id); }
-  // ---------- exceptions (.project-notebook/exceptions.json) ----------
+  // ==== END GROUP: Rule list ====
+  // ==== GROUP: Exceptions ====
+  // What: exceptions.json loaded and saved; exceptions added, cleared and swept
+  // Kind: Rules engine (state)
+  // Why grouped: everything about exceptions
   async loadExceptions() { try { this.exceptions = JSON.parse(await this.plugin.app.vault.adapter.read(`${STATE_DIR}/exceptions.json`)) as Record<string, string[]>; } catch { this.exceptions = {}; } }
   saveExceptions() { return this.plugin.writeState('exceptions.json', this.exceptions); }
   isException(rule: string, id: string) { return (this.exceptions[rule] || []).includes(id); }
   addException(rule: string, id: string) { const l = this.exceptions[rule] || (this.exceptions[rule] = []); if (!l.includes(id)) { l.push(id); this.saveExceptions(); } }
   clearException(rule: string, id: string) { const l = this.exceptions[rule]; if (!l) return; const i = l.indexOf(id); if (i >= 0) { l.splice(i, 1); if (!l.length) delete this.exceptions[rule]; this.saveExceptions(); } }
-  // satisfied again: the exception clears by itself when the check passes (run after changes, debounced)
   sweep() {
+    // satisfied again: the exception clears by itself when the check passes (run after changes, debounced)
     const v = new StoreView(this.plugin.store); let changed = false;
     for (const [rule, ids] of Object.entries(this.exceptions)) {
       const r = this.byId(rule); if (!r || !(r instanceof Expectation)) continue;
@@ -59,13 +70,19 @@ export class Rules {
     }
     if (changed) this.saveExceptions();
   }
-  // ---------- inside a transaction ----------
-  // relationship hooks that add steps to the same transaction (NextAction: cleared when its task is finished, moved
-  // out or deleted; "no prompt and no change to the order")
-  beforeCommit(transaction: Transaction): Promise<void> { this.relationshipHooks(transaction); return Promise.resolve(); }
-  // the same hooks, synchronous (round 3, phase 4, decision 7: a commit of an open note's pieces runs them too, so
-  // every note the commit affects is written in its one SQLite transaction)
+  // ==== END GROUP: Exceptions ====
+  // ==== GROUP: Inside a transaction ====
+  // What: relationship hooks, the rule context, constraints, expectations about to break
+  // Kind: Rules engine (transaction step)
+  // Why grouped: what a transaction asks the rules before it commits
+  beforeCommit(transaction: Transaction): Promise<void> {
+    // relationship hooks that add steps to the same transaction (NextAction: cleared when its task is finished, moved
+    // out or deleted; no prompt and no change to the order)
+    this.relationshipHooks(transaction); return Promise.resolve();
+  }
   relationshipHooks(transaction: Transaction) {
+    // the same hooks, synchronous: a commit of an open note's pieces runs them too, so every note the commit affects is
+    // written in its one SQLite transaction
     const v = transaction.view();
     for (const e of transaction.store.allEdges('NextAction')) {
       if (!v.exists(e.from) || !e.to || v.target('NextAction', e.from) !== e.to) continue;
@@ -90,8 +107,8 @@ export class Rules {
     for (const r of this.constraintsList) { try { for (const p of r.check(v, transaction, ctx)) out.push({ rule: r.id, ...p }); } catch (e) { console.error('PN rule', r.id, e); } }
     const seen = new Set(); return out.filter(p => { const k = p.rule + p.message; if (seen.has(k)) return false; seen.add(k); return true; });
   }
-  // expectations about to break: asked only when the transaction says so (forms); merged by count per expectation
   async expectations(v: TransactionView, transaction: Transaction) {
+    // expectations about to break: asked only when the transaction says so (forms); merged by count per expectation
     if (!transaction.options.ask) return true;
     const ctx = this.context(v, transaction), base = new StoreView(transaction.store);
     for (const r of this.expectationsList) {
@@ -111,8 +128,13 @@ export class Rules {
     }
     return true;
   }
-  // ---------- Warnings: rows failing each expectation, not exceptions, not muted, never archived ----------
+  // ==== END GROUP: Inside a transaction ====
+  // ==== GROUP: Warnings and property errors ====
+  // What: rows failing each expectation (not exceptions, not muted, never archived); property errors shown live, never dismissed
+  // Kind: Rules engine (queries for Warnings)
+  // Why grouped: what the Warnings page lists
   warnings() {
+    // rows failing each expectation: not exceptions, not muted, never archived
     return this.plugin.store.memo('warnings', '', () => {
       const v = new StoreView(this.plugin.store), out: { rule: RuleId; label: string; ids: string[] }[] = [];
       for (const r of this.expectationsList) {
@@ -126,8 +148,9 @@ export class Rules {
     });
   }
   warningsCount() { return this.warnings().reduce((a, s) => a + s.ids.length, 0) + this.propertyErrors().length + this.plugin.workingCopies.blocked().filter(e => !this.plugin.store.hasError(e.id)).length; } // a blocked working copy with a property error is counted once
-  // ---------- Errors: Constraints found broken in the vault, shown live, never dismissed (step 4c: property errors) ----------
   propertyErrors(): string[] {
+    // constraints found broken in the vault (property errors), shown live, never dismissed
     return this.plugin.store.memo('propertyErrors', '', () => { const out: string[] = []; for (const id of this.plugin.store.ids()) if (this.plugin.store.hasError(id)) out.push(id); return out; });
   }
+  // ==== END GROUP: Warnings and property errors ====
 }

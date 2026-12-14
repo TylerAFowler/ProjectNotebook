@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 
+// ==== GROUP: Form types ====
+// What: a person picked, a new note's context, the forms' values
+// Kind: Definition (types)
+// Why grouped: the shapes forms share
 // a person picked in a form: an existing one by ID, or { name } for "+ New person" (made on save; madeId then)
 export interface PersonRef { id?: string; name?: string; madeId?: string }
 // what a new note takes from where it is made (a page, a list, a form)
@@ -14,3 +18,4 @@ export interface FormValues {
   owners?: PersonRef[]; notify?: PersonRef[]; people?: PersonRef[]; attendees?: PersonRef[];
   meeting?: string | null;
 }
+// ==== END GROUP: Form types ====

@@ -1,26 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// =====================================================================================================
-// The whole page (SQLite prototype round 5, phase 1; decisions 1, 2; #319-321): the plugin builds a notebook note's page
-// in one standard layout, as if onto a blank page every time. The note's file holds only its editable text (its
-// properties, its own text, its sections' texts); what the plugin draws has a fixed place in that layout, outside the
-// text, so no edit to the text can remove it:
-//   - top: the drawn block (the facts line, the property error bar, Subtasks, Projects, Routine work, …; views/Dashboard)
-//     where the note's text starts, right below its properties, the same for every type (#319);
-//   - then the note's own text and its sections, with the section markers (sectionMarkers.ts) drawn between them.
-// (Round 5's later phases put more into this layout: phase 3 a task's log entries after its sections, phase 2 the
-// sections' header controls. A region is a place in the editor's text the plugin keeps, drawn as a block widget.)
-// In the editor (Live Preview and Source mode, #320) the drawn block is a block widget of our own editor extension
-// (registerEditorExtension; CodeMirror's public Decoration.widget), so it is not in the text; in Reading view the plugin
-// draws the same block through its Markdown post-processor (ProjectNotebook.drawPageTop). A `pn-view` block typed by the
-// user is ordinary text (#321). Public CodeMirror and Obsidian APIs only.
-// =====================================================================================================
+// The whole page: the plugin builds a notebook note's page in one standard layout, outside the note's text.
 import { editorInfoField } from 'obsidian';
 import { StateField, StateEffect } from '@codemirror/state';
 import type { EditorState, Transaction } from '@codemirror/state';
 import { EditorView, Decoration, WidgetType, ViewPlugin } from '@codemirror/view';
 import { frontMatterText } from '../Concept/propertyValues';
 
+// ==== GROUP: Host and page state ====
+// What: what the layout asks the plugin; the page an editor shows; the recheck effect
+// Kind: Definition (types)
+// Why grouped: the shapes PageLayout uses
 // what the plugin draws a page for, and the drawn block itself (loaded; unloaded by the layout when its editor goes)
 export interface PageHost {
   pageOf(path: string): string | null;                                     // the note's ID when the plugin draws its page
@@ -32,8 +22,19 @@ export interface PageState { id: string | null; path: string | null; top: number
 // the page looked at again (the note became known to the plugin, or another file was loaded into the editor)
 export const recheckPage = StateEffect.define<null>();
 const NONE: PageState = { id: null, path: null, top: 0 };
+// ==== END GROUP: Host and page state ====
 
+// ==== GROUP: Page layout ====
+// What: the drawn block at the top of a notebook note's editor, kept per editor
+// Kind: Editor extension (page layout)
+// Why grouped: one class
 export class PageLayout {
+  // the note's file holds only its editable text; what the plugin draws has a fixed place outside it, so no edit to the
+  // text can remove it: at the top the drawn block (views/Dashboard: facts line, property error bar, Subtasks, …) where
+  // the text starts, right below the properties; then the note's own text and its sections with their markers
+  // (sectionMarkers.ts); a task's Log after them. In the editor the drawn block is a block widget of our own extension
+  // (CodeMirror's public Decoration.widget); in Reading view the same block is drawn by the post-processor
+  // (ProjectNotebook.drawPageTop). A `pn-view` block typed by the user is ordinary text
   host: PageHost;
   field: StateField<PageState>;
   views = new Set<EditorView>();
@@ -55,10 +56,12 @@ export class PageLayout {
     });
   }
   static pathOf(state: EditorState) { return state.field(editorInfoField, false)?.file?.path ?? null; }
-  // where the note's text starts: after its properties (the start of the file when it has none)
-  static topOf(state: EditorState) { const d = state.doc; return frontMatterText(d.sliceString(0, Math.min(d.length, 20000))).length; }
-  // a change after the properties leaves the top where it is; one in or next to them reads it again
+  static topOf(state: EditorState) {
+    // where the note's text starts: after its properties (the start of the file when it has none)
+    const d = state.doc; return frontMatterText(d.sliceString(0, Math.min(d.length, 20000))).length;
+  }
   static topMoved(top: number, tr: Transaction) {
+    // a change after the properties leaves the top where it is; one in or next to them reads it again
     let near = false; tr.changes.iterChangedRanges(fromA => { if (fromA <= top) near = true; });
     return near ? PageLayout.topOf(tr.state) : top;
   }
@@ -66,15 +69,15 @@ export class PageLayout {
     const path = PageLayout.pathOf(state), id = path ? this.host.pageOf(path) : null;
     return id ? { id, path, top: PageLayout.topOf(state) } : { ...NONE, path };
   }
-  // an editor whose page is not what it shows now (the note became known after the editor was made): looked at again
   recheck(view: EditorView) {
+    // an editor whose page is not what it shows now (the note became known after the editor was made): looked at again
     const st = view.state.field(this.field, false); if (!st) return;
     const path = PageLayout.pathOf(view.state), id = path ? this.host.pageOf(path) : null;
     if (st.path !== path || st.id !== id) view.dispatch({ effects: recheckPage.of(null) });
   }
   recheckAll() { for (const v of this.views) this.recheck(v); }
-  // the drawn block for this editor and note (the one kept, or a new one)
   topFor(view: EditorView, id: string, path: string): HTMLElement {
+    // the drawn block for this editor and note (the one kept, or a new one)
     const d = this.drawn.get(view);
     if (d && d.id === id) return d.el;
     d?.unload();
@@ -107,3 +110,4 @@ export class PageLayout {
     return [field, regions, track];
   }
 }
+// ==== END GROUP: Page layout ====

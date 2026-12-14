@@ -7,10 +7,14 @@ import type { PropertyType } from '../../Concept/propertyValues';
 import { Constraint } from '../Rule';
 import type { Found } from '../Rule';
 
-// a property holds its schema type (step 4c). Our own actions are checked on what they write; a note whose
-// properties cannot be read is never changed, and a value that cannot be read is never written over, except by a
-// conversion button (opts.convert). Notes edited outside the plugin are shown live (Rules.propertyErrors)
+// ==== GROUP: C-property-type ====
+// What: a property holds its schema type
+// Kind: Rules (constraint)
+// Why grouped: one rule per file
 export class PropertyHoldsType extends Constraint {
+  // our own actions are checked on what they write; a note whose properties cannot be read is never changed, and a
+  // value that cannot be read is never written over, except by a conversion button (opts.convert). Notes edited outside
+  // the plugin are shown live (Rules.propertyErrors)
   check(v: TransactionView, transaction: Transaction) {
     const out: Found[] = [], store = transaction.store, said = (k: string, val: unknown, t: string) => `\`${k}\` would be written as ${readAs(val)}, but it must be ${EXPECTED[t as PropertyType] || t}.`;
     for (const c of transaction.changes.values()) {
@@ -27,3 +31,4 @@ export class PropertyHoldsType extends Constraint {
     return out;
   }
 }
+// ==== END GROUP: C-property-type ====

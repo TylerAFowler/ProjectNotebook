@@ -2,12 +2,12 @@
 // Copyright 2026 Tyler Fowler
 import type { RelName, ObjectName, InterfaceName, RuleId, SingletonName, PropName } from './schema-types';
 
-// =====================================================================================================
-// The schema in code (step 1): research/objects/schema.json, written by generate.py and copied into the plugin
-// folder. The plugin refuses to start on a schema it cannot read.
-// =====================================================================================================
-// The shape of schema.json (generate.py writes it; Schema.check refuses one that does not fit)
-// round 4, phase 4 (#239): `values` = the property's drop-down list (LogEntry.kind, Task.status…), when the design gives one
+// ==== GROUP: schema.json's shape ====
+// What: the types of every part of schema.json
+// Kind: Definition (types)
+// Why grouped: the file's shape in one place
+// the shape of schema.json (generate.py writes it; Schema.check refuses one that does not fit). `values` = a property's
+// drop-down list, when the design gives one
 export interface AttributeDefinition { name: string; type: string; values?: string[] }
 export interface ObjectDefinition {
   type: string; prefix: string; folder: string; implements: string[]; attributes: AttributeDefinition[]; sections: string[]; states: string[];
@@ -33,3 +33,4 @@ export interface SchemaJson {
   link_notes: LinkNotesDefinition;
   properties: Record<PropName, string>;
 }
+// ==== END GROUP: schema.json's shape ====

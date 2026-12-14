@@ -5,7 +5,10 @@ import type { App } from 'obsidian';
 import type { PickItem } from '../palettes/PickPalette';
 import { normalizeText } from '../shared/util';
 
-// ---------- pickers inside forms ----------
+// ==== GROUP: List suggest ====
+// What: the pickers inside forms
+// Kind: Views (form part)
+// Why grouped: one class
 export class ListSuggest extends AbstractInputSuggest<PickItem> {
   items: () => PickItem[]; onPick: (it: PickItem) => void; options: { allowNew?: boolean }; isOpen: boolean;
   constructor(app: App, input: HTMLInputElement, items: () => PickItem[], onPick: (it: PickItem) => void, opts: { allowNew?: boolean } = {}) { super(app, input); this.items = items; this.onPick = onPick; this.options = opts; this.isOpen = false; }
@@ -23,3 +26,4 @@ export class ListSuggest extends AbstractInputSuggest<PickItem> {
   open() { super.open(); this.isOpen = true; }
   close() { super.close(); this.isOpen = false; }
 }
+// ==== END GROUP: List suggest ====

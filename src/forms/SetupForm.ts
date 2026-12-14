@@ -7,7 +7,10 @@ import type ProjectNotebook from '../ProjectNotebook';
 import { addButton } from '../views/draw';
 
 
-// ---------- step 10: the first-run setup (Welcome) ----------
+// ==== GROUP: Setup form ====
+// What: the first-run setup (Welcome)
+// Kind: Views (form)
+// Why grouped: one class
 export class SetupForm extends Modal {
   plugin: ProjectNotebook; declare errorElement: HTMLElement;
   constructor(plugin: ProjectNotebook) { super(plugin.app); this.plugin = plugin; }
@@ -37,3 +40,4 @@ export class SetupForm extends Modal {
   }
   onClose() { this.contentEl.empty(); }
 }
+// ==== END GROUP: Setup form ====

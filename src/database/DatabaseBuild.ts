@@ -13,17 +13,11 @@ import type { NoteRows, TableRow } from './NoteRows';
 import type { LinkIndex } from './LinkIndex';
 import { parseBody } from '../Concept/Section';
 
-// =====================================================================================================
-// Building the database (round 3, decision 1; was round 1's one-time import of the vault's Markdown notes): a start with
-// no database fills it from the `.pnote` files in the vault. Markdown files are user files and are never read here. The
-// notes are read the way the plugin reads them (the Store: a .pnote's properties from its text, its links resolved); a
-// note the database refuses is left out and reported with the reason (its file stays, and the start-up shows it as a
-// file that can't be saved), the rest goes in. The schema's singletons (Archive) get their rows from the schema, not
-// from a file. No history rows: the build is not an action, nothing to undo. One SQLite transaction: all of it is
-// recorded, or nothing (then it runs again at the next start). Meta: `built` (when), `build_report` (this report).
-// Round 3, phase 2 (decision 3): each object's sections and their links go in with its row (the same NoteRows code a
-// commit uses, so a built note and a committed one give the same rows).
-// =====================================================================================================
+// Building the database at a start with none: filled from the vault's `.pnote` files.
+// ==== GROUP: Build report ====
+// What: what the build found, made and refused
+// Kind: Definition (types)
+// Why grouped: the report's shape
 export interface Failure { id: string; reason: string }
 export interface BuildReport {
   at: string; ms: number;
@@ -35,17 +29,33 @@ export interface BuildReport {
   // relationship, and files with no type of ours. Files that are not .pnote are not counted (never read)
   skipped: { types: Record<string, number>; linkNotes: Record<string, number>; notOurs: number };
 }
+// ==== END GROUP: Build report ====
 
-// a property value as stored: checkbox 1 / 0, list as JSON, anything not set as null (values were checked by typeFits)
+// ==== GROUP: Stored values ====
+// What: a property value as stored; a counter
+// Kind: Helpers (database)
+// Why grouped: used by the build and by NoteRows' callers
 export function stored(type: string, v: unknown): Row[string] {
+  // checkbox 1 / 0, list as JSON, anything not set as null (values were checked by typeFits)
   if (isBlank(v)) return null;
   if (type === 'checkbox') return v ? 1 : 0;
   if (type === 'list' || type === 'aliases') return JSON.stringify(v);
   return v as string | number;
 }
 const bump = (m: Record<string, number>, k: string) => { m[k] = (m[k] || 0) + 1; };
+// ==== END GROUP: Stored values ====
 
+// ==== GROUP: Database build ====
+// What: reads every .pnote the way the plugin reads it and writes the rows, the links and the link index in one SQLite transaction
+// Kind: Database (start-up build)
+// Why grouped: one class, one run
 export class DatabaseBuild {
+  // Markdown files are user files and are never read here. A note the database refuses is left out and reported with
+  // the reason (its file stays; the start-up shows it as a file that can't be saved). Singletons (Archive) get their
+  // rows from the schema. No history rows: the build is not an action. One SQLite transaction: all of it or nothing
+  // (then it runs again at the next start). Meta: `built` (when), `build_report` (this report). Each object's sections
+  // go in with its row through the same NoteRows code a commit uses, so a built note and a committed one give the same
+  // rows
   app: App; store: Store; layout: Layout; database: Database; rows: NoteRows; links: LinkIndex;
   constructor(app: App, store: Store, layout: Layout, database: Database, rows: NoteRows, links: LinkIndex) { this.app = app; this.store = store; this.layout = layout; this.database = database; this.rows = rows; this.links = links; }
   async run(): Promise<BuildReport> {
@@ -87,16 +97,16 @@ export class DatabaseBuild {
         // already written by a transaction that ran before the build: the database has it
         if (this.database.exists(o.id)) { r.built++; built.add(o.id); continue; }
         const row = o.file ? this.objectRow(o.table, o.id, texts.get(o.id) ?? '') : { id: o.id, title: o.id };
-        // round 4, phase 2: the note's own text in the row, its sections from the marker lines of the file the build reads
+        // the note's own text in the row, its sections from the marker lines of the file the build reads
         // (the conversion's output); a .pnote with no marker lines is all the note's own text
         const body = typeof row === 'string' || typeof row.body !== 'string' ? null : parseBody(row.body);
         const sections: TableRow[] = body ? this.rows.sectionRows(o.id, body) : [];
-        // round 3, phase 3: the row's `body` is SQLite's (kept from the sections by triggers), not written here
+        // the row's `body` is SQLite's (kept from the sections by triggers), not written here
         if (typeof row !== 'string') { delete row.body; row.text = body?.text ?? ''; }
         const err = typeof row === 'string' ? row : this.database.attempt(() => { this.database.insertObject(o.table, row); for (const s of sections) this.database.put(s.table, s.key, s.row); });
         if (err) r.failed.push({ id: o.id, reason: err }); else { r.built++; built.add(o.id); }
       }
-      // round 4, phase 3 (decision 11): the link index, read from the texts just written
+      // the link index, read from the texts just written
       this.links.rebuild(built);
       for (const l of this.layout.links) {
         const r = report.links[l.name]!;
@@ -129,8 +139,8 @@ export class DatabaseBuild {
     });
     return report;
   }
-  // a note as a row, or the reason it cannot be one
   objectRow(table: ObjectTable, id: string, text: string): Row | string {
+    // a note as a row, or the reason it cannot be one
     const fm = this.store.frontMatter(id);
     if (!fm) return `C-property-type: its properties cannot be read (${brokenReason(text)?.message ?? 'not indexed'})`;
     const bad = this.store.badProps(id);
@@ -148,8 +158,8 @@ export class DatabaseBuild {
     row.extra = JSON.stringify(Object.fromEntries(Object.entries(fm).filter(([k]) => !known.has(k))));
     return row;
   }
-  // an edge as a row; null when an end's type is not in the database; a reason when it cannot be built
   linkRow(l: LinkTable, e: Edge, built: Set<string>): Row | string | null {
+    // an edge as a row; null when an end's type is not in the database; a reason when it cannot be built
     if (e.bad) return `C-property-type: the link is not text (${e.text})`;
     if (!e.to) return `C-link-ends-exist: "${e.text}" is not found`;
     const fromType = this.typeOf(e.from), toType = this.typeOf(e.to);
@@ -166,11 +176,12 @@ export class DatabaseBuild {
     }
     return row;
   }
-  // a note's `type:` value (the singleton's for Archive), or null when it is not found
   typeOf(id: string): string | null {
+    // a note's `type:` value (the singleton's for Archive), or null when it is not found
     const schema = this.store.schema;
     if (schema.isSingleton(id)) return schema.singletons[id].type; // its row is made from the schema
     const n = this.store.nameOf(id) ?? this.store.outsideName(id);
     return n ? schema.objects[n].type : null;
   }
 }
+// ==== END GROUP: Database build ====

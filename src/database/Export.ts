@@ -13,13 +13,17 @@ import { moment } from '../shared/dates';
 import { frontMatterText } from '../Concept/propertyValues';
 import { parseBody, markdownOf } from '../Concept/Section';
 
+// ==== GROUP: Export to files ====
+// What: every note the database holds written as a Markdown file into a new folder
+// Kind: Database (export)
+// Why grouped: one report type and one function
 export interface ExportReport { folder: string; written: number; fromFiles: number; ms: number }
-// Round 2, decision 10 ("Export to files"): every note the database holds written as a Markdown file `<ID>.md` into a new
-// folder at the vault root, readable without the plugin. The database is opened read only and closed again: nothing in it
-// changes. A note with its file in the managed folder (open, or left over) is exported from that file (the file wins while
-// open, decision 2). Links written for the plugin (`[[ID.pnote]]`, `[[ID.pnote#…]]`) become `[[ID]]` / `[[ID#…]]`, so they
-// resolve to the exported files. Singletons (Archive) are left out: they are the vault's own Markdown pages already
 export async function exportToFiles(host: Host, schema: Schema): Promise<ExportReport> {
+  // readable without the plugin: `<ID>.md` files in a new folder at the vault root. The database is opened read only
+  // and closed again. A note with its file in the managed folder (open, or left over) is exported from that file (the
+  // file wins while open). Links written for the plugin (`[[ID.pnote]]`, `[[ID.pnote#…]]`) become `[[ID]]` /
+  // `[[ID#…]]`, so they resolve to the exported files. Singletons (Archive) are left out: they are the vault's own
+  // Markdown pages already
   const t0 = performance.now(), app = host.app, ad = app.vault.adapter;
   if (!(ad instanceof FileSystemAdapter)) throw new Error('the vault is not a folder on this computer');
   const engine = Database.loadEngine(); if (!engine) throw new Error('this Obsidian has no SQLite (node:sqlite)');
@@ -38,12 +42,12 @@ export async function exportToFiles(host: Host, schema: Schema): Promise<ExportR
     let written = 0, fromFiles = 0;
     for (const id of ids) {
       const own = normalizePath(`${MANAGED}/${id}.${PNOTE}`);
-      // round 4, phase 2: an open note's file with its sections' marks (a file changed outside the plugin as it is);
+      // an open note's file with its sections' marks (a file changed outside the plugin as it is);
       // the sections written as headings of their level
       const fileText = await ad.exists(own) ? (fromFiles++, host.workingCopies?.markedText(own) ?? await ad.read(own)) : null;
       let text = fileText ?? store.databaseText(id);
       if (text === null) continue;
-      // (round 5, phase 3: parseBody leaves out a task's log entries held in its open file; each entry is written as its own note)
+      // parseBody leaves out a task's log entries held in its open file; each entry is written as its own note
       const fm = frontMatterText(text); text = fm + markdownOf(parseBody(text.slice(fm.length)));
       text = text.replace(/\[\[([^\]|#^\n]+?)\.pnote(?=[\]|#^])/g, '[[$1');
       await app.vault.create(`${folder}/${id}.md`, text); written++;
@@ -51,3 +55,4 @@ export async function exportToFiles(host: Host, schema: Schema): Promise<ExportR
     return { folder, written, fromFiles, ms: Math.round(performance.now() - t0) };
   } finally { database.close(); }
 }
+// ==== END GROUP: Export to files ====

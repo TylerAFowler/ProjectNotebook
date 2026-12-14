@@ -6,6 +6,10 @@ import { entriesOf } from '../../shared/util';
 import { Constraint } from '../Rule';
 import type { RuleContext, Found } from '../Rule';
 
+// ==== GROUP: C-no-cycles ====
+// What: no circular Composition / Aggregation chains
+// Kind: Rules (constraint)
+// Why grouped: one rule per file
 export class NoCycles extends Constraint {
   check(v: TransactionView, transaction: Transaction, ctx: RuleContext) {
     const out: Found[] = [];
@@ -17,3 +21,4 @@ export class NoCycles extends Constraint {
     return out;
   }
 }
+// ==== END GROUP: C-no-cycles ====

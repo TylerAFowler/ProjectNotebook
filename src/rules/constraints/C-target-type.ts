@@ -6,6 +6,10 @@ import { BUILT, TYPE_LABEL } from '../../shared/constants';
 import { Constraint } from '../Rule';
 import type { RuleContext, Found } from '../Rule';
 
+// ==== GROUP: C-target-type ====
+// What: a link's target is of a type its relationship allows
+// Kind: Rules (constraint)
+// Why grouped: one rule per file
 export class TargetType extends Constraint {
   check(v: TransactionView, transaction: Transaction, ctx: RuleContext) {
     const out: Found[] = [];
@@ -19,3 +23,4 @@ export class TargetType extends Constraint {
     return out;
   }
 }
+// ==== END GROUP: C-target-type ====

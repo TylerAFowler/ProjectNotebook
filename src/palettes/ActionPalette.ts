@@ -6,10 +6,14 @@ import type ProjectNotebook from '../ProjectNotebook';
 import type { PageAction, GlobalCommand } from '../ProjectNotebook';
 
 
-// The Action palette: the open page's actions (the same list as its ⋯ menu) first, then the global commands.
-// Obsidian's own palette stays separate; our commands are registered there too, for hotkeys.
+// ==== GROUP: Action palette ====
+// What: the open page's actions (its ⋯ menu) first, then the global commands
+// Kind: Views (palette)
+// Why grouped: one SuggestModal with its row type
 type ActionRow = (PageAction | GlobalCommand) & { where?: string; matches?: SearchMatches | null };
 export class ActionPalette extends SuggestModal<ActionRow> {
+  // the open page's actions (the same list as its ⋯ menu) first, then the global commands. Obsidian's own palette stays
+  // separate; our commands are registered there too, for hotkeys
   plugin: ProjectNotebook; page: ActionRow[]; cmds: ActionRow[];
   constructor(plugin: ProjectNotebook) {
     super(plugin.app); this.plugin = plugin;
@@ -27,3 +31,4 @@ export class ActionPalette extends SuggestModal<ActionRow> {
   renderSuggestion(a: ActionRow, el: HTMLElement) { el.addClass('pn-jb-row'); renderMatches(el.createDiv({ cls: 'pn-jb-title' }), a.title, a.matches || null); el.createDiv({ cls: 'pn-jb-sub', text: a.where ? `This page: ${a.where}` : 'Command' }); }
   onChooseSuggestion(a: ActionRow) { this.plugin.note('do', { title: a.title, page: !!a.where }); setTimeout(() => a.action(), 0); }
 }
+// ==== END GROUP: Action palette ====

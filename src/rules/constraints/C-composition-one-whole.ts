@@ -6,6 +6,10 @@ import { entriesOf } from '../../shared/util';
 import { Constraint } from '../Rule';
 import type { RuleContext, Found } from '../Rule';
 
+// ==== GROUP: C-composition-one-whole ====
+// What: a part's parents come from one Composition relationship at a time
+// Kind: Rules (constraint)
+// Why grouped: one rule per file
 export class CompositionOneWhole extends Constraint {
   // a part's parents come from one Composition relationship at a time (several parents through it are fine)
   check(v: TransactionView, transaction: Transaction, ctx: RuleContext) {
@@ -18,3 +22,4 @@ export class CompositionOneWhole extends Constraint {
     return out;
   }
 }
+// ==== END GROUP: C-composition-one-whole ====

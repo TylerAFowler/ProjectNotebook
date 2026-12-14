@@ -22,6 +22,10 @@ import { AreaTopLevel } from './constraints/C-area-top-level';
 import { ProjectNotInProject } from './constraints/C-project-not-in-project';
 import { OneTypePerProperty } from './constraints/C-one-type-per-property';
 
+// ==== GROUP: Constraint registry ====
+// What: every constraint class by its rule ID
+// Kind: Wiring (registry)
+// Why grouped: the one list the rules engine reads
 export const CONSTRAINTS: Partial<Record<RuleId, new (id: RuleId, def: RuleDefinition) => Constraint>> = {
   'C-has-title': HasTitle,
   'C-unique-id': UniqueId,
@@ -41,3 +45,4 @@ export const CONSTRAINTS: Partial<Record<RuleId, new (id: RuleId, def: RuleDefin
   'C-project-not-in-project': ProjectNotInProject,
   'C-one-type-per-property': OneTypePerProperty,
 } satisfies Partial<Record<ConstraintId, unknown>>;
+// ==== END GROUP: Constraint registry ====

@@ -10,7 +10,10 @@ import { ListSuggest } from './ListSuggest';
 import type { NewContext, FormValues } from './types';
 
 
-// ---------- the task form ----------
+// ==== GROUP: Task form ====
+// What: the task form (create and edit)
+// Kind: Views (form; Task)
+// Why grouped: one class; candidate for Concept/Task/Views/
 export class TaskForm extends FormBase {
   context: NewContext; existing: string | null; declare parent: string | null; declare checkDue: () => boolean;
   constructor(plugin: ProjectNotebook, ctx: NewContext = {}, existing: string | null = null) { super(plugin); this.context = ctx; this.existing = existing; }
@@ -91,3 +94,4 @@ export class TaskForm extends FormBase {
     finally { this.busy = false; }
   }
 }
+// ==== END GROUP: Task form ====

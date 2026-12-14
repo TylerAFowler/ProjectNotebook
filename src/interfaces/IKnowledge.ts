@@ -8,20 +8,32 @@ import type ProjectNotebook from '../ProjectNotebook';
 import { KNOWLEDGE, TYPE_LABEL } from '../shared/constants';
 
 export const IKnowledgeModel = {
-  // ---------- lists of objects ----------
-  // knowledge of a project or area: the items it is a parent of, and the items related to it (KnowledgeFor)
-  knowledgeOf(host: string) { return { items: this.byTitle(this.store.sources('KnowledgeIn', host)), related: this.byTitle(this.store.sources('KnowledgeFor', host)) }; },
+  // ==== GROUP: Knowledge lists ====
+  // What: knowledge of a project or area; every knowledge item
+  // Kind: Queries (interface)
+  // Why grouped: both list knowledge
+  knowledgeOf(host: string) {
+    // the items it is a parent of, and the items related to it (KnowledgeFor)
+    return { items: this.byTitle(this.store.sources('KnowledgeIn', host)), related: this.byTitle(this.store.sources('KnowledgeFor', host)) };
+  },
   knowledgeAll(includeArchived = false) { return this.byTitle(KNOWLEDGE.flatMap(n => this.ofName(n, includeArchived))); },
-  // ---------- containers and the archive (IContainer) ----------
-  // a knowledge item: the note only, never a file or page it points at
+  // ==== END GROUP: Knowledge lists ====
+  // ==== GROUP: Delete ====
+  // What: delete a knowledge item (the note only)
+  // Kind: Operations (interface)
+  // Why grouped: its delete path
   async deleteSimple(id: string) {
+    // the note only, never a file or page it points at
     const name = this.titleOf(id), transaction = new Transaction(this, `Delete ${TYPE_LABEL[this.nameOf(id)!] || 'note'}: ${name}`);
     transaction.detachAllLinkNotes(id); transaction.trash(id);
     const r = await this.runOrShow(transaction); if (!r?.ok) return;
     await this.refreshTrash(); this.choiceNotice(`Deleted ${name}.`, [['Undo', () => this.undoLast()]], 10000);
   },
-  // ---------- knowledge (step 8) ----------
-  // RelatedTo (step 9): pickRelated is in IWorkItemModel; knowledge "Related to…" (KnowledgeFor)
+  // ==== END GROUP: Delete ====
+  // ==== GROUP: Related to… ====
+  // What: the knowledge "Related to…" picker (KnowledgeFor)
+  // Kind: Views (UI action, interface)
+  // Why grouped: one picker; the work items' pickRelated is in IWorkItem
   pickKnowledgeFor(id: string) {
     const cur = new Set(this.store.targets('KnowledgeFor', id)), homes = this.ownParentsOf(id);
     new MultiPickDialog(this, `${this.titleOf(id)} is related to…`, this.containers(['Project', 'Area']).filter(h => !homes.includes(h)), cur, async picked => {
@@ -31,4 +43,5 @@ export const IKnowledgeModel = {
       await this.runOrShow(transaction);
     }).open();
   },
+  // ==== END GROUP: Related to… ====
 } satisfies ThisType<ProjectNotebook>;

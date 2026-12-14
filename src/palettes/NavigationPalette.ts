@@ -7,6 +7,10 @@ import { normalizeText } from '../shared/util';
 import { pageIsArchived, homesOfAny, recentItems, findNotes, renderRow } from './rank';
 import type { JumpRow } from './rank';
 
+// ==== GROUP: Navigation palette ====
+// What: find a note; Enter on no match makes a task
+// Kind: Views (palette)
+// Why grouped: one SuggestModal
 export class NavigationPalette extends SuggestModal<JumpRow> {
   plugin: ProjectNotebook; current: string | null; includeArchive: boolean; curProject: string | null; declare newTab: boolean;
   constructor(plugin: ProjectNotebook) {
@@ -32,3 +36,4 @@ export class NavigationPalette extends SuggestModal<JumpRow> {
   createNow() { const q = this.inputEl.value.trim(); if (!q) return; const ex = this.exactTask(q); if (ex) { new Notice(`A task called “${this.plugin.titleOf(ex)}” already exists, so no new one was started.`); return; } this.close(); new TaskForm(this.plugin, { homes: this.curProject ? [this.curProject] : [], title: q }).open(); }
   async onChooseSuggestion(it: JumpRow, evt: MouseEvent | KeyboardEvent) { if (it.create) { new TaskForm(this.plugin, { homes: it.proj ? [it.proj] : [], title: it.create }).open(); return; } await this.plugin.openId(it.id!, this.newTab || evt?.ctrlKey || evt?.metaKey); }
 }
+// ==== END GROUP: Navigation palette ====

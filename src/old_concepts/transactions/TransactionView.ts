@@ -6,8 +6,12 @@ import type { Store } from '../../relationships/Store';
 import type { View, Edge } from '../../relationships/types';
 import type { Transaction } from './Transaction';
 
-// The vault as the transaction will leave it: what constraints and expectations are checked against
+// ==== GROUP: Transaction view ====
+// What: the vault as the transaction will leave it
+// Kind: Rules engine (view)
+// Why grouped: one class
 export class TransactionView implements View {
+  // the vault as the transaction will leave it: what constraints and expectations are checked against
   transaction: Transaction; store: Store; schema: Schema;
   added = new Map<RelName, Edge[]>(); // rel -> edges contributed by changed notes
   constructor(transaction: Transaction) {
@@ -28,3 +32,4 @@ export class TransactionView implements View {
   incoming(rel: RelName, id: string) { return [...(this.store.incoming.get(rel)?.get(id) || []).filter(e => this.live(e)), ...(this.added.get(rel) || []).filter(e => e.to === id)].filter(e => this.edgeExists(rel, e)); }
   target(rel: RelName, id: string) { const e = this.outgoing(rel, id)[0]; return e && this.exists(e.to) ? e.to : null; }
 }
+// ==== END GROUP: Transaction view ====

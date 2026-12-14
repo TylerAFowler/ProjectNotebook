@@ -5,6 +5,10 @@ import type { Rules } from '../rules/Rules';
 import type ProjectNotebook from '../ProjectNotebook';
 import { HANGING, HANGING_LABEL } from '../shared/constants';
 
+// ==== GROUP: Settings tab ====
+// What: the plugin's settings tab
+// Kind: Views (settings)
+// Why grouped: one class with its rule type
 type Rule = NonNullable<ReturnType<Rules['byId']>>;
 
 export class SettingsTab extends PluginSettingTab {
@@ -30,3 +34,4 @@ export class SettingsTab extends PluginSettingTab {
     c.createDiv({ cls: 'setting-item-description', text: plugin.database ? `The history table of ${plugin.database.path}` : '' });
   }
 }
+// ==== END GROUP: Settings tab ====

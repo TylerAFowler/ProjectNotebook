@@ -6,6 +6,10 @@ import { pageIsArchived, recentItems, rank, renderRow } from '../palettes/rank';
 import type { FoundRow } from '../palettes/rank';
 import type ProjectNotebook from '../ProjectNotebook';
 
+// ==== GROUP: @@ link suggest ====
+// What: the @@ list of notes by title
+// Kind: Editor extension (suggest)
+// Why grouped: one EditorSuggest
 export class TitleLinkSuggest extends EditorSuggest<FoundRow> {
   plugin: ProjectNotebook; includeArchive: boolean | null; declare file: TFile | null;
   constructor(plugin: ProjectNotebook) {
@@ -30,3 +34,4 @@ export class TitleLinkSuggest extends EditorSuggest<FoundRow> {
     editor.replaceRange(this.plugin.linkText(it.id), start, { line: end.line, ch: end.ch + close });
   }
 }
+// ==== END GROUP: @@ link suggest ====

@@ -6,32 +6,22 @@ import type { RelationshipDefinition } from '../schema/SchemaJson';
 import { ruleTriggers } from './ruleTriggers';
 import { q, lit } from './sql';
 
-// =====================================================================================================
-// The database's tables, generated from the schema at start-up (SQLite prototype, PLAN decision 9): one table per
-// object type in the database, one per relationship among them, `object` (every ID with its type, so a link can point
-// at "an area or a project"), `search` (FTS5, `searchSql`), `history` (Undo) and `meta`. The design's constraints are written as
-// SQLite constraints and triggers, so invalid data never enters the database.
-// Round 3, phase 2 (decision 3): `sections` (each object's body as its sections, objects/Section.ts) and `section_objects`
-// (which IDs each section's text links to). Layout version 2: a version-1 database is refused at open (prepareLayout).
-// Round 3, phase 3 (decisions 5, 6): an object row's `body` (the search cache) is kept by SQLite from the note's sections
-// and title (triggers, `bodySql`); the plugin never writes it and it is in no history step, so a commit, an action or an
-// Undo that changes one section writes that section's row only. Layout version 3.
-// Round 4, phase 2 (decisions 5, 6): a section is an object (`sections`: id, note, parent, level, ord, name, text; its
-// name is not in the note's text), and the note's own text (above its first section) is the object row's `text`
-// column. Layout version 5.
-// Round 4, phase 3 (decisions 11, 12): `section_objects` replaced by the link index `mentions` (the design's Mentions
-// relationship: a note's text mentioning another note, read-only): every link in a notebook note's text (its own text
-// and each section's), rebuilt from that text whenever a write changes it (database/LinkIndex.ts), never part of a history
-// step: it is read from the text, not stored as the truth. Layout version 6.
-// Round 4, phase 4 (decision 13): log entries are objects (the schema's LogEntry, its table and LogEntryOf's, made from the
-// schema like every other type's). Layout version 7: a layout-6 database (no LogEntry table) is refused; vaults are rebuilt.
-// =====================================================================================================
+// The database's tables, made from the schema at start-up.
+// ==== GROUP: Layout constants ====
+// What: the layout version, the tables the database keeps for itself, the search layout
+// Kind: Definition (constants)
+// Why grouped: what the layout is checked against
 export const LAYOUT_VERSION = 7;
 export const SECTIONS = 'sections';
 export const MENTIONS = 'mentions';
-// the search table's layout (phase 6): a database with another one gets its search table made again (Database.prepareSearch)
+// the search table's layout: a database with another one gets its search table made again (Database.prepareSearch)
 export const SEARCH_LAYOUT = 'fts5(title, aliases, type, body) contentless detail=full';
+// ==== END GROUP: Layout constants ====
 
+// ==== GROUP: Table types ====
+// What: a column, an object table, a relationship table
+// Kind: Definition (types)
+// Why grouped: what the layout is made of
 // a column of an object or relationship table: its name and its schema property type
 export interface Column { name: string; type: string }
 export interface ObjectTable {
@@ -49,13 +39,18 @@ export interface LinkTable {
   linkNote: boolean;     // stored as link notes (keeps the link note's ID and created) or as a pointer
   attributes: Column[];  // link attributes
 }
+// ==== END GROUP: Table types ====
 
+// ==== GROUP: Column helpers ====
+// What: reserved names, the ID pattern, the JSON list check, the column SQL per property type
+// Kind: Helpers (SQL)
+// Why grouped: used by the table statements below
 const RESERVED = new Set(['id', 'type', 'body', 'text', 'extra', 'from_id', 'from_type', 'to_id', 'to_type', 'link_note', 'created']);
 const globOfId = (prefix: string) => `${prefix}${'[0-9]'.repeat(8)}-${'[0-9]'.repeat(6)}-${'[a-z0-9]'.repeat(3)}`;
 const jsonList = (c: string) => `${c} IS NULL OR (json_valid(${c}) AND json_type(${c}) = 'array')`;
 
-// C-property-type as SQL: the column type and check for each schema property type (dates are text, as the rule says)
 function columnSql(c: Column): string {
+  // C-property-type as SQL: the column type and check for each schema property type (dates are text, as the rule says)
   const n = q(c.name);
   switch (c.type) {
     case 'text': case 'date': case 'datetime': return `${n} TEXT`;
@@ -65,8 +60,18 @@ function columnSql(c: Column): string {
     default: throw new Error(`the database has no column type for the property type "${c.type}" (${c.name})`);
   }
 }
+// ==== END GROUP: Column helpers ====
 
 export class Layout {
+  // one table per object type in the database, one per relationship among them, `object` (every ID with its type, so a
+  // link can point at "an area or a project"), `search` (FTS5), `history` (Undo), `meta`, `sections` (a note's
+  // sections) and `mentions` (the link index: every link in a notebook note's text, rebuilt from the text, never in a
+  // history step). The design's constraints are written as SQLite constraints and triggers, so invalid data never
+  // enters the database. A database of another LAYOUT_VERSION is refused at open
+  // ==== GROUP: Tables from the schema ====
+  // What: the object and relationship tables worked out from the schema; their write order; lookups
+  // Kind: Database (layout)
+  // Why grouped: the layout as data
   schema: Schema;
   objects: ObjectTable[] = [];
   links: LinkTable[] = [];
@@ -107,19 +112,26 @@ export class Layout {
     const rank = { Composition: 0, Aggregation: 1, Association: 2 };
     this.links.sort((a, b) => rank[a.relationship.kind] - rank[b.relationship.kind]);
   }
-  // the order rows are written in: object rows (-1), the relationship tables in the layout's order, then a note's sections
-  // (written after the object they belong to, removed before it)
-  rankOf(table: string) { const i = this.links.findIndex(l => l.name === table); return i >= 0 ? i : table === SECTIONS ? this.links.length : -1; }
+  rankOf(table: string) {
+    // the order rows are written in: object rows (-1), the relationship tables in the layout's order, then a note's
+    // sections (written after the object they belong to, removed before it)
+    const i = this.links.findIndex(l => l.name === table); return i >= 0 ? i : table === SECTIONS ? this.links.length : -1;
+  }
   object(name: string) { return this.objects.find(o => o.name === name) || null; }
   link(name: string) { return this.links.find(l => l.name === name) || null; }
   objectOfType(type: string) { return this.objects.find(o => o.type === type) || null; }
-  // every statement that makes an empty database, in order
+  // ==== END GROUP: Tables from the schema ====
+  // ==== GROUP: Statements ====
+  // What: every CREATE statement: base tables, sections and mentions, the body cache, object tables, search, relationship tables, composition triggers
+  // Kind: Database (layout SQL)
+  // Why grouped: the SQL that makes an empty database, in order
   sql(): string[] {
+    // every statement that makes an empty database, in order
     const out: string[] = [
       `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT`,
       // every object's ID once (C-unique-id across types), with its type; `n` is its row in `search`
       `CREATE TABLE object (n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL CHECK (type IN (${this.objects.map(o => lit(o.type)).join(', ')})), UNIQUE (id, type)) STRICT`,
-      // Undo (phase 3 fills it): one row per finished action
+      // Undo: one row per finished action
       `CREATE TABLE history (n INTEGER PRIMARY KEY, at TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, undo_of INTEGER REFERENCES history (n), undone_by INTEGER REFERENCES history (n), changes BLOB NOT NULL) STRICT`,
     ];
     for (const o of this.objects) out.push(...this.objectSql(o));
@@ -127,16 +139,14 @@ export class Layout {
     out.push(...this.sectionSql(), ...this.compositionTriggers(), ...ruleTriggers(this));
     return out;
   }
-  // a note's sections, in order (`ord`: the order in the note, from 0), for every object the database holds (link notes
-  // have none: their text below the properties is not stored). Round 4, phase 2: a section is an object of its own:
-  // its name and level are not in the text; `parent` is the section it sits under (one level up), NULL for the note
-  // itself (level 1). The nesting rule (level n under a section of level n - 1) is kept by the plugin's editor and
-  // forms; the reference is checked at the end of each transaction (deferred), so rows may be written in any order. No
-  // UNIQUE (note, ord): sections swapping places are updated one row at a time. Round 4, phase 3: `mentions`, the link
-  // index: one row per link in a note's text (`section` NULL: the note's own text) to an ID (`object`, whether or not the
-  // database holds it: no reference to `object`), and to one of its sections (`object_section`, NULL: the note itself);
-  // written only by LinkIndex, from the text
   sectionSql(): string[] {
+    // a note's sections, in order (`ord`: from 0), for every object the database holds (link notes have none). A
+    // section is an object of its own: its name and level are not in the text; `parent` is the section it sits under,
+    // NULL for the note itself (level 1). The nesting rule is kept by the plugin's editor and forms; the reference is
+    // checked at the end of each transaction (deferred), so rows may be written in any order. No UNIQUE (note, ord):
+    // sections swapping places are updated one row at a time. `mentions`, the link index: one row per link in a note's
+    // text (`section` NULL: the note's own text) to an ID (`object`, whether or not the database holds it) and to one
+    // of its sections (`object_section`, NULL: the note itself); written only by LinkIndex, from the text
     return [
       `CREATE TABLE ${SECTIONS} (\n  id TEXT PRIMARY KEY,\n  note TEXT NOT NULL REFERENCES object (id),\n  parent TEXT REFERENCES ${SECTIONS} (id),\n  ord INTEGER NOT NULL,\n  level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 6),\n  name TEXT NOT NULL,\n  text TEXT NOT NULL\n) STRICT`,
       `CREATE INDEX ${q(SECTIONS + '_note')} ON ${SECTIONS} (note, ord)`,
@@ -146,10 +156,9 @@ export class Layout {
       ...this.bodySql(),
     ];
   }
-  // round 3, phase 3: each object row's `body` (the search cache, never written by the plugin) kept by triggers. Round 4,
-  // phase 2: the note as Markdown: its own text (`text`), then each section as a heading of its level and its text (the
-  // names are found by search, as Export writes them)
   bodySql(): string[] {
+    // each object row's `body` (the search cache, never written by the plugin) kept by triggers: the note as Markdown,
+    // its own text then each section as a heading of its level and its text
     const body = (t: string) => `${t}.text || coalesce((SELECT group_concat(substr('######', 1, s.level) || ' ' || s.name || char(10) || s.text, '' ORDER BY s.ord) FROM ${SECTIONS} s WHERE s.note = ${t}.id), '')`;
     const set = (ids: string) => this.objects.map(o => `UPDATE ${q(o.name)} SET body = ${body(q(o.name))} WHERE id IN (${ids});`).join(' ');
     return [
@@ -169,7 +178,7 @@ export class Layout {
       `type TEXT NOT NULL DEFAULT ${type} CHECK (type = ${type})`,
       ...o.columns.map(c => c.name === 'title' && !o.singleton ? `title TEXT NOT NULL CHECK (trim(title) <> '')` : columnSql(c)), // C-has-title
       ...(o.singleton ? [] : ['created TEXT']),
-      // round 4, phase 2: the note's own text (above its first section); `body` is the search cache (bodySql)
+      // the note's own text (above its first section); `body` is the search cache (bodySql)
       `text TEXT NOT NULL DEFAULT ''`,
       `body TEXT NOT NULL DEFAULT ''`,
       // properties the schema does not define for this type, kept as they were (a JSON object)
@@ -185,12 +194,12 @@ export class Layout {
     ];
     return out;
   }
-  // the search table (FTS5) and the triggers that keep it in step with the object tables, made again from the rows when
-  // the database has another search layout (it holds nothing of its own: every word in it comes from a row). Contentless
-  // (the text is not stored twice: phase 1's standalone table tripled the file), detail=full (bm25 counts how often a
-  // word occurs; a typed piece like "cut-over" is matched as a phrase); rowid = object.n. Columns: title, aliases, the
-  // type word (task, project…: typing it finds that type, as the old palette did) and body. Singletons are not indexed
   searchSql(): string[] {
+    // the search table (FTS5) and the triggers that keep it in step with the object tables, made again from the rows
+    // when the database has another search layout (it holds nothing of its own). Contentless (the text is not stored
+    // twice), detail=full (bm25 counts how often a word occurs; a typed piece like "cut-over" is matched as a phrase);
+    // rowid = object.n. Columns: title, aliases, the type word (typing it finds that type) and body. Singletons are not
+    // indexed
     const tables = this.objects.filter(o => !o.singleton);
     const out = [
       `DROP TRIGGER IF EXISTS object_search_delete`,
@@ -237,9 +246,9 @@ export class Layout {
     }
     return out;
   }
-  // C-composition-one-whole: an object is the part of at most one Composition relationship at a time (named by the rule
-  // that lists the pair as exclusive, C-subtask-no-home, when there is one)
   compositionTriggers(): string[] {
+    // C-composition-one-whole: an object is the part of at most one Composition relationship at a time (named by the
+    // rule that lists the pair as exclusive, C-subtask-no-home, when there is one)
     const out: string[] = [];
     const comps = this.links.filter(l => l.relationship.kind === 'Composition');
     for (const a of comps) for (const b of comps) {
@@ -254,4 +263,5 @@ export class Layout {
     }
     return out;
   }
+  // ==== END GROUP: Statements ====
 }

@@ -5,14 +5,22 @@ import { LAST } from '../shared/constants';
 import { moment, today } from '../shared/dates';
 import type { Block } from './Block';
 
-// on screen or within 400px of it (a hidden copy measures 0 high)
+// ==== GROUP: Near view ====
+// What: whether an element is on screen or close to it
+// Kind: Helpers (views)
+// Why grouped: used to skip drawing what is far away
 export function nearView(el: HTMLElement) {
+  // on screen or within 400px of it (a hidden copy measures 0 high)
   if (!el.isConnected) return false;
   const r = el.getBoundingClientRect(), h = el.ownerDocument.defaultView?.innerHeight || 0;
   return r.height > 0 && r.bottom > -400 && r.top < h + 400;
 }
+// ==== END GROUP: Near view ====
 
-// ---------- small drawing helpers ----------
+// ==== GROUP: Links and values ====
+// What: links to notes, the page's draw state, dates, values that cannot be read, buttons
+// Kind: Helpers (views)
+// Why grouped: the small drawing helpers
 export function linkTo(plugin: ProjectNotebook, parent: HTMLElement, id: string | null | undefined, text?: string | null, cls = '') {
   if (!id || !plugin.exists(id)) {
     const inT = id && plugin.trash.has(id), s = parent.createSpan({ cls: 'pn-plain ' + cls, text: `${text || plugin.trashTitle(id!) || id || '?'}${inT ? ' (deleted)' : ''}` });
@@ -20,7 +28,7 @@ export function linkTo(plugin: ProjectNotebook, parent: HTMLElement, id: string 
     return s;
   }
   const err = plugin.hasError(id);
-  // pn-held: a note the database holds is a note even with no file (phase 5), so Obsidian's unresolved style is not applied
+  // pn-held: a note the database holds is a note even with no file, so Obsidian's unresolved style is not applied
   const a = parent.createEl('a', { cls: 'internal-link ' + cls + (err ? ' pn-bad' : '') + (plugin.workingCopies.inDatabase(id) ? ' pn-held' : ''), text: text ?? plugin.label(id), attr: { 'data-href': id } });
   a.onclick = e => { e.preventDefault(); plugin.openId(id, e.ctrlKey || e.metaKey); };
   if (err) parent.createSpan({ cls: 'pn-badval', text: ' ⚠ (property error)' });
@@ -34,14 +42,21 @@ export const DRAW = { arch: null as boolean | null };
 export function linksTo(plugin: ProjectNotebook, parent: HTMLElement, ids: string[], empty = '—') { if (!ids.length) { parent.appendText(empty); return; } ids.forEach((id, i) => { if (i) parent.appendText(', '); linkTo(plugin, parent, id); }); }
 export const formatDate = (d: string | null | undefined) => d ? moment(d).format('ddd D MMM YYYY') : '';
 export const shortDate = (d: string | null | undefined) => d ? moment(d).format('D MMM') : '';
-// a value that cannot be read, shown as typed, in red with ⚠ (step 4c)
-function drawBadValue(parent: HTMLElement, shown: string) { return parent.createSpan({ cls: 'pn-badval', text: `⚠ ${shown}` }); }
+function drawBadValue(parent: HTMLElement, shown: string) {
+  // a value that cannot be read, shown as typed, in red with ⚠
+  return parent.createSpan({ cls: 'pn-badval', text: `⚠ ${shown}` });
+}
 // a value for a table cell or a facts bit: its text, or [shown, true] when it cannot be read
 export type DrawnValue = string | [string, true];
 export const readValue = (plugin: ProjectNotebook, id: string, k: string, fmt: (s: string) => string = s => s): DrawnValue => plugin.bad(id, k) ? [plugin.shown(id, k), true] : fmt(plugin.text(id, k) || '');
 export function drawValue(parent: HTMLElement, v: DrawnValue) { if (Array.isArray(v)) drawBadValue(parent, v[0]); else parent.appendText(v); }
 export function addButton(parent: HTMLElement, text: string, fn: (e: MouseEvent) => unknown, cls = '') { const b = parent.createEl('button', { text, cls }); b.onclick = e => { e.preventDefault(); e.stopPropagation(); fn(e); }; return b; }
+// ==== END GROUP: Links and values ====
 
+// ==== GROUP: Tables, archive splits and rows ====
+// What: the notes table, "Show archived", empty hints, meeting groups, project rows
+// Kind: Helpers (views; Meeting and Project rows)
+// Why grouped: table drawing and its row builders
 // a table of notes: cols = header labels; rows = [{ id, cells: [ {id,text} | string ] }]
 type LinkCell = { id: string; text?: string };
 type Cell = string | undefined | LinkCell | { button: string; action: () => unknown } | [string, true];
@@ -83,7 +98,11 @@ export function projectRow(plugin: ProjectNotebook, p: string, area: string | nu
   if (area) cells.splice(1, 0, related ? 'related' : 'in this area');
   return { id: p, cells, cls: plugin.archived(p) ? 'is-archived' : '' };
 }
-// ---------- property errors: the bar on the note (step 4c; never dismissed, no pop-up) ----------
+// ==== END GROUP: Tables, archive splits and rows ====
+// ==== GROUP: Property error bar ====
+// What: the bar on a note and its buttons
+// Kind: Views (page part)
+// Why grouped: never dismissed, no pop-up
 type PropertyError = ReturnType<ProjectNotebook['propErrors']>[number];
 export function drawPropErrors(plugin: ProjectNotebook, id: string, es: PropertyError[], el: HTMLElement) {
   for (const e of es) {
@@ -96,3 +115,4 @@ export function propErrorButtons(plugin: ProjectNotebook, id: string, e: Propert
   addButton(el, 'Copy for help', () => plugin.copyForHelp(id), 'pn-tbtn');
   if (e.conv && e.prop) { const c = e.conv, k = e.prop; addButton(el, c.label, () => plugin.convertProp(id, k, c.value), 'pn-tbtn mod-cta'); }
 }
+// ==== END GROUP: Property error bar ====

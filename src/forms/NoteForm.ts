@@ -11,13 +11,21 @@ import type { TextKey } from './FormBase';
 import type { NewContext, FormValues } from './types';
 
 
-// ---------- the form for every other type (create and edit) ----------
+// ==== GROUP: Fields per type ====
+// What: which fields each type's form shows
+// Kind: Definition (per-concept table)
+// Why grouped: one row per type: candidates for each concept
 const FORM_FIELDS = {
   Project: ['title', 'areas', 'relatedAreas', 'scope', 'started', 'people', 'about'], Area: ['title', 'about'], Meeting: ['title', 'date', 'time', 'homes', 'related', 'attendees'],
   Person: ['title', 'role', 'org', 'email', 'phone'],
   Note: ['title', 'homes', 'related', 'about'], Runbook: ['title', 'homes', 'related', 'frequency', 'about'], WriteUp: ['title', 'homes', 'related', 'about'], FilePath: ['title', 'path', 'homes', 'related', 'about'], WebLink: ['title', 'url', 'homes', 'related', 'about'],
 };
 export type FormName = keyof typeof FORM_FIELDS;
+// ==== END GROUP: Fields per type ====
+// ==== GROUP: Note form ====
+// What: the form for every type but Task and LogEntry (create and edit)
+// Kind: Views (form; per-concept fields)
+// Why grouped: one class
 export class NoteForm extends FormBase {
   name: FormName; context: NewContext; existing: string | null; declare drawWhen: () => MomentInstance | null;
   constructor(plugin: ProjectNotebook, name: FormName, ctx: NewContext = {}, existing: string | null = null) { super(plugin); this.name = name; this.context = ctx; this.existing = existing; }
@@ -102,3 +110,4 @@ export class NoteForm extends FormBase {
     finally { this.busy = false; }
   }
 }
+// ==== END GROUP: Note form ====

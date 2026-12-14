@@ -6,7 +6,10 @@ import { TYPE_LABEL } from '../shared/constants';
 import { normalizeText } from '../shared/util';
 import { addButton } from '../views/draw';
 
-// tick several (Related to…, Involved people); with `newLabel`, a name nobody has can be added as new
+// ==== GROUP: Multi-pick dialog ====
+// What: tick several (Related to…, Involved people); with `newLabel`, a new name can be added
+// Kind: Views (dialog)
+// Why grouped: one class
 export class MultiPickDialog extends Modal {
   plugin: ProjectNotebook; title: string; ids: string[]; selected: Set<string>; onSave: (picked: Set<string>, news: string[]) => unknown; newLabel: string | undefined; news: string[];
   constructor(plugin: ProjectNotebook, title: string, ids: string[], current: Iterable<string>, onSave: (picked: Set<string>, news: string[]) => unknown, newLabel?: string) { super(plugin.app); this.plugin = plugin; this.title = title; this.ids = ids; this.selected = new Set(current); this.onSave = onSave; this.newLabel = newLabel; this.news = []; }
@@ -33,3 +36,4 @@ export class MultiPickDialog extends Modal {
   }
   onClose() { this.contentEl.empty(); }
 }
+// ==== END GROUP: Multi-pick dialog ====

@@ -9,11 +9,21 @@ import { inPrototype, notInPrototype } from './Dashboard';
 import { emptyHint, readValue, shortDate, drawTable, formatDate, linkTo, propErrorButtons, addButton, projectRow, meetingGroups } from './draw';
 import type { Row } from './draw';
 
+// ==== GROUP: Types ====
+// What: the expectation type
+// Kind: Definition (type)
+// Why grouped: one local type
 type Expectation = Rules['expectationsList'][number];
+// ==== END GROUP: Types ====
 
-// ---------- the fixed pages (views: never archived) ----------
-// a filter bar with "Include archive" (the archive check box of a view)
-function includeArchive(block: Block, bar: HTMLElement) { const lab = bar.createEl('label', { cls: 'pn-donesw' }), cb = lab.createEl('input', { type: 'checkbox' }); lab.appendText(' Include archive'); cb.onchange = () => { block.state.includeArchive = cb.checked; block.update(true); }; }
+// ==== GROUP: Fixed pages ====
+// What: the views: Home, Warnings, Projects, Meetings, People, Knowledge, Archive
+// Kind: Views (combined pages)
+// Why grouped: one function dispatching on the page key; each branch is a page
+function includeArchive(block: Block, bar: HTMLElement) {
+  // a filter bar with "Include archive" (the archive check box of a view)
+  const lab = bar.createEl('label', { cls: 'pn-donesw' }), cb = lab.createEl('input', { type: 'checkbox' }); lab.appendText(' Include archive'); cb.onchange = () => { block.state.includeArchive = cb.checked; block.update(true); };
+}
 export function Index(block: Block) {
   const plugin = block.plugin, key = plugin.pageKeyOf(block.id);
   if (key === 'home') {
@@ -28,7 +38,7 @@ export function Index(block: Block) {
   }
   if (key === 'warnings') {
     block.part(null, () => ({ n: plugin.rules.warningsCount(), muted: (plugin.settings.muted || []).length, hanging: !!plugin.settings.hangingOff }), (s, el) => { if (!s.n) el.createDiv({ cls: 'pn-empty', text: 'No warnings.' }); if (s.hanging) el.createDiv({ cls: 'pn-sub', text: 'Hanging items are switched off in the settings.' }); if (s.muted) el.createDiv({ cls: 'pn-sub', text: `${plural(s.muted, 'check')} switched off in the settings.` }); });
-    // Errors first: Constraints found broken in the vault, never dismissed (step 4c: property errors)
+    // Errors first: Constraints found broken in the vault, never dismissed (property errors)
     block.part('Property errors', () => { const ids = plugin.rules.propertyErrors(); return ids.length ? { rows: plugin.byTitle(ids).map(x => ({ id: x, type: plugin.isLinkNote(x) ? 'link' : capitalize(TYPE_LABEL[plugin.nameOf(x)!] || 'note'), errs: plugin.propErrors(x) })) } : null; }, (s, el, part) => {
       el.createDiv({ cls: 'pn-sub', text: 'A value typed in the properties (YAML) was read as a different type than the notebook needs, or the properties could not be read at all. Editing a value in the Properties box saves it correctly. These stay listed until fixed.' });
       const tb = el.createEl('table', { cls: 'pn-ntable' }), hr = tb.createEl('thead').createEl('tr'); for (const c of ['Item', 'Type', 'Problem', 'Action']) hr.createEl('th', { text: c });
@@ -41,7 +51,7 @@ export function Index(block: Block) {
         propErrorButtons(plugin, r.id, e, tr.createEl('td'));
       }
     });
-    // phase 5: working copies whose changes the database refused (the file waits; the app reads the note from it)
+    // working copies whose changes the database refused (the file waits; the app reads the note from it)
     block.part('Not saved to the notebook', () => { const ws = plugin.workingCopies.blocked(); return ws.length ? { rows: ws.map(w => ({ id: w.id, path: w.path, problems: w.problems.map(p => p.message).join('; '), inDb: plugin.workingCopies.inDatabase(w.id) })) } : null; }, (s, el, part) => {
       el.createDiv({ cls: 'pn-sub', text: 'These notes have changes the notebook could not take. The notebook keeps the last saved version; until a note is fixed or its changes are discarded, its file is kept and Project Notebook shows what the file says.' });
       const tb = el.createEl('table', { cls: 'pn-ntable pn-wc-table' }), hr = tb.createEl('thead').createEl('tr'); for (const c of ['Item', 'Problem', 'Action']) hr.createEl('th', { text: c });
@@ -105,3 +115,4 @@ export function Index(block: Block) {
   }
   block.root.createDiv({ cls: 'pn-err', text: `Unknown page "${key}".` });
 }
+// ==== END GROUP: Fixed pages ====

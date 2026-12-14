@@ -1,32 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// =====================================================================================================
-// A note's pieces (SQLite prototype round 3, decisions 5 and 6): its properties (one piece per key; the title is the
-// `title` property, round 4: only there, no `# Title` line) and its text. Round 4, phase 2 (decisions 5, 6): the text is
-// the note's own text (one piece, known by the note's ID, level 0) and its sections (objects/Section.ts), each known by
-// its ID, which the note's text carries in its marker lines: nothing is matched or guessed. Change tracking works on
-// pieces, never on whole texts:
-//   - which pieces of an open note's file are modified: each piece against its base (what the database held when the
-//     file was written or last brought in step), `diff`;
-//   - a text made of chosen pieces of one note and the rest of another (a commit of some or all modified pieces over
-//     the database's note), `compose`;
-//   - the changes that bring chosen pieces of an open file to the database's values without touching the others
-//     (`edits`: text edits in the file's own text, and where the section markers are afterwards).
-// Round 5, phase 3 (decision 3): a task's working copy also holds its log entries' texts after its sections; each entry
-// is a piece too (`entry`, level 0, known by the entry's ID), after the task's own pieces. The database's task with its
-// entries is the base and the target of a commit like any other pieces; a commit writes an entry's text into the entry's
-// own row (WorkingCopies). An entry's text starts after a line break of its own (the separator, objects/Section.ts),
-// which the edits here keep.
-// Plain code: no Obsidian calls apart from Obsidian's YAML reader / writer (parseYaml, stringifyYaml).
-// =====================================================================================================
+// A note's pieces: change tracking per property and per text piece, never on whole texts. Plain code: no Obsidian calls
+// apart from its YAML reader / writer (parseYaml, stringifyYaml).
 import { parseYaml, stringifyYaml, getFrontMatterInfo } from 'obsidian';
 import type { FrontMatter } from '../Concept/propertyValues';
 import { frontMatterText } from '../Concept/propertyValues';
 import { parseBody, bodyOf, splitLog, joinLog } from '../Concept/Section';
 import type { Section, SectionRow, Mark, LogText } from '../Concept/Section';
 
-// one piece of a note's text: level 0 = the note's own text (id = the note's ID, name ''), else a section (id null: new);
-// round 5, phase 3: or a log entry's text in its task's working copy (`entry`, level 0, id = the entry's ID)
+// ==== GROUP: Piece types ====
+// What: a piece, a note as pieces, a diff, what to take, an edit
+// Kind: Definition (types)
+// Why grouped: the shapes everything below works on
+// a note's pieces: its properties (one piece per key; the title is the `title` property) and its text: the note's own
+// text (one piece, known by the note's ID, level 0), its sections (each known by its ID, carried in the text's marker
+// lines: nothing is matched or guessed) and, in a task's working copy, its log entries' texts (`entry`, level 0, known
+// by the entry's ID, after the task's own pieces)
 export type Piece = Section & { entry?: true };
 // a note as pieces: its properties (null: they cannot be read) and its text, the note's own text first. The title is props.title
 export interface Pieces { props: FrontMatter | null; sections: Piece[] }
@@ -38,19 +27,24 @@ export interface PieceDiff { props: string[]; sections: string[]; added: number[
 // source), and the source's order of sections
 export interface Take { props: string[]; sections: string[]; added: number[]; order: boolean }
 export interface Edit { from: number; to: number; insert: string }
+// ==== END GROUP: Piece types ====
 
+// ==== GROUP: Pieces of a text ====
+// What: diff and take helpers, labels, stable values, pieces from a text or rows and back, log entries as pieces
+// Kind: Queries (pure)
+// Why grouped: converting between texts and pieces
 export const emptyDiff = (d: PieceDiff) => !d.props.length && !d.sections.length && !d.added.length && !d.order && !d.broken;
 export const takeAll = (d: PieceDiff): Take => ({ props: d.props, sections: d.sections, added: d.added, order: d.order });
 export const takeNothing = (): Take => ({ props: [], sections: [], added: [], order: false });
 export const emptyTake = (t: Take) => !t.props.length && !t.sections.length && !t.added.length && !t.order;
 // a piece's name for logs and messages: the section's name, or "(note text)" for the note's own text
 export const pieceLabel = (s: Piece | undefined) => s ? (s.entry ? `(log entry ${s.id})` : s.level === 0 ? '(note text)' : s.name) : '?';
-// the pieces a diff names, for logs and messages: `title`, `status`, `§Log`, `§+Risks` (new), `§order`
 export function pieceNames(d: Take, sectionsById: (id: string) => Piece | undefined, source?: Pieces): string[] {
+  // the pieces a diff names, for logs and messages: `title`, `status`, `§Log`, `§+Risks` (new), `§order`
   return [...d.props, ...d.sections.map(id => `§${pieceLabel(sectionsById(id))}`), ...d.added.map(i => `§+${pieceLabel(source?.sections[i])}`), ...(d.order ? ['§order'] : [])];
 }
-// a value as stable text (object keys sorted), to compare property values
 export function stable(v: unknown): string {
+  // a value as stable text (object keys sorted), to compare property values
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
   if (v && typeof v === 'object') return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`;
   return JSON.stringify(v ?? null);
@@ -65,23 +59,27 @@ export const bodyOfText = (text: string) => text.slice(frontMatterText(text).len
 const asPieces = (note: string, own: string, sections: readonly Section[]): Piece[] => [{ id: note, level: 0, name: '', text: own }, ...sections.map(s => ({ ...s }))];
 // a stored note as pieces
 export const piecesOfRows = (note: string, props: FrontMatter | null, own: string, rows: readonly SectionRow[]): Pieces => ({ props, sections: asPieces(note, own, rows.map(r => ({ id: r.id, level: r.level, name: r.name, text: r.text }))) });
-// round 5, phase 3: log entries as pieces (after the note's own pieces)
+// log entries as pieces (after the note's own pieces)
 const entryPieces = (entries: readonly LogText[]): Piece[] => entries.map(e => ({ id: e.id, level: 0, name: '', text: e.text, entry: true }));
 export const withLog = (p: Pieces, entries: readonly LogText[]): Pieces => entries.length ? { props: p.props, sections: [...p.sections, ...entryPieces(entries)] } : p;
 export const logOfPieces = (p: Pieces): LogText[] => p.sections.filter(s => s.entry && s.id !== null).map(s => ({ id: s.id!, text: s.text }));
-// a note's text (with marker lines; a task's working copy also with its entry markers) as pieces
 export function piecesOf(text: string, note: string): Pieces {
+  // a note's text (with marker lines; a task's working copy also with its entry markers) as pieces
   const { entries } = splitLog(text), b = parseBody(bodyOfText(text));
   return { props: propsOfText(text), sections: [...asPieces(note, b.text, b.sections), ...entryPieces(entries)] };
 }
-// the text a note's pieces stand for (as the database writes a note: properties as YAML, then the body with marker lines;
-// a task's log entries after it, with their markers)
 export function textOf(p: Pieces): string {
+  // the text a note's pieces stand for (as the database writes a note: properties as YAML, then the body with marker
+  // lines; a task's log entries after it, with their markers)
   const own = p.sections[0]?.level === 0 && !p.sections[0].entry ? p.sections[0].text : '', rest = p.sections.filter(s => s.level > 0 && !s.entry);
   return joinLog(`---\n${stringifyYaml(p.props ?? {})}---\n${bodyOf({ text: own, sections: rest })}`, logOfPieces(p));
 }
+// ==== END GROUP: Pieces of a text ====
 
-// ---------- which pieces differ ----------
+// ==== GROUP: Which pieces differ ====
+// What: the pieces that differ between two versions of a note
+// Kind: Queries (pure)
+// Why grouped: the one diff
 export function diff(a: Pieces, b: Pieces): PieceDiff {
   const out: PieceDiff = { props: [], sections: [], added: [], order: false, broken: b.props === null };
   if (a.props && b.props) for (const k of new Set([...Object.keys(a.props), ...Object.keys(b.props)])) if (stable(a.props[k]) !== stable(b.props[k])) out.props.push(k);
@@ -93,14 +91,18 @@ export function diff(a: Pieces, b: Pieces): PieceDiff {
   out.order = seqA.join('\u0000') !== seqB.join('\u0000');
   return out;
 }
+// ==== END GROUP: Which pieces differ ====
 
-// ---------- a note made of chosen pieces ----------
-// `target` (the database's note) with the pieces `take` names taken from `source` (the file). Properties: target's,
-// with the taken keys set (or removed) as source has them. Sections: target's in their order with taken ones replaced,
-// deleted or inserted (after the nearest section before them in the source that the result has); with `take.order` the
-// source's order instead, target's sections the source does not name kept after their neighbour. The note's own text
-// (level 0) is always first
+// ==== GROUP: A note made of chosen pieces ====
+// What: the target note with the taken pieces from the source
+// Kind: Queries (pure)
+// Why grouped: the one compose
 export function compose(target: Pieces, source: Pieces, take: Take): Pieces {
+  // `target` (the database's note) with the pieces `take` names taken from `source` (the file). Properties: target's,
+  // with the taken keys set (or removed) as source has them. Sections: target's in their order with taken ones
+  // replaced, deleted or inserted (after the nearest section before them in the source that the result has); with
+  // `take.order` the source's order instead, target's sections the source does not name kept after their neighbour. The
+  // note's own text (level 0) is always first, log entries last
   const props: FrontMatter = JSON.parse(JSON.stringify(target.props ?? {})) as FrontMatter;
   if (source.props) for (const k of take.props) { if (k in source.props) props[k] = JSON.parse(JSON.stringify(source.props[k] ?? null)) as unknown; else delete props[k]; }
   const taken = new Set(take.sections), added = new Set(take.added);
@@ -139,12 +141,16 @@ export function compose(target: Pieces, source: Pieces, take: Take): Pieces {
       out.splice(at, 0, piece); placed.set(i, piece);
     }
   }
-  // the note's own text stays first (round 5, phase 3: log entries last, in their order)
+  // the note's own text stays first; log entries last, in their order
   const own = out.findIndex(s => s.level === 0 && !s.entry); if (own > 0) out.unshift(...out.splice(own, 1));
   return { props, sections: [...out.filter(s => !s.entry), ...out.filter(s => s.entry)] };
 }
+// ==== END GROUP: A note made of chosen pieces ====
 
-// ---------- where pieces are in a file's text ----------
+// ==== GROUP: Where pieces are in a file's text ====
+// What: each property's lines and each text piece's range in a file
+// Kind: Queries (pure)
+// Why grouped: the map the edits below are made against
 export interface Place { from: number; to: number }
 // `keys`: each top-level property's lines (null: the properties cannot be split into keys: then no property can be
 // replaced in place); `yamlEnd`: where a new key goes (the start of the closing ---); `bodyStart`; each text piece's range
@@ -175,19 +181,23 @@ export function mapOf(text: string, marks: readonly Mark[]): TextMap {
     close();
     if (keys && [...keys.keys()].sort().join('\u0000') !== Object.keys(props).sort().join('\u0000')) keys = null;
   }
-  // (round 5, phase 3: a piece followed by a log entry ends before the entry's separator line break)
+  // a piece followed by a log entry ends before the entry's separator line break
   const starts = [bodyStart, ...marks.map(m => m.pos)], pieces: Place[] = starts.map((s, i) => ({ from: s, to: starts[i + 1] === undefined ? text.length : marks[i]!.entry ? starts[i + 1]! - 1 : starts[i + 1]! }));
   return { keys, yamlEnd, bodyStart, pieces };
 }
 // one property as its YAML lines
 const yamlOf = (k: string, v: unknown) => stringifyYaml({ [k]: v });
+// ==== END GROUP: Where pieces are in a file's text ====
 
-// The edits that bring the pieces of an open file (its text, its marks, its pieces) that `db` changed since `base` to
-// the database's values, leaving every piece `skip` names (modified in the file) as it is. Returns the edits (against
-// the file's text, in order, not overlapping), the file's marks afterwards (a section the database renamed, added or
-// removed), and the changed pieces that were not written (`kept`: modified in the file, or not placeable: properties
-// that cannot be split into keys, a new order of sections, which is never written into an open file)
+// ==== GROUP: Edits that bring a file in step ====
+// What: the edits that bring an open file's changed pieces to the database's values; applying edits
+// Kind: Queries (pure; produces edits)
+// Why grouped: what patch writes into open files
 export function edits(fileText: string, marks: readonly Mark[], file: Pieces, base: Pieces, db: Pieces, skip: PieceDiff): { edits: Edit[]; marks: Mark[]; kept: Take; changed: PieceDiff } {
+  // the edits that bring the pieces of an open file that `db` changed since `base` to the database's values, leaving
+  // every piece `skip` names (modified in the file) as it is. Returns the edits (against the file's text, in order, not
+  // overlapping), the file's marks afterwards, and the changed pieces not written (`kept`: modified in the file, or not
+  // placeable: properties that cannot be split into keys, a new order of sections)
   const changed = diff(base, db), map = mapOf(fileText, marks), out: Edit[] = [], kept: Take = takeNothing();
   // properties: each key's lines replaced, removed or added (at the end of the properties)
   const skipProps = new Set(skip.props), dbProps = db.props ?? {};
@@ -205,8 +215,8 @@ export function edits(fileText: string, marks: readonly Mark[], file: Pieces, ba
   const baseIds = new Set(base.sections.map(s => s.id).filter((x): x is string => x !== null));
   const fileIds = new Set(file.sections.map(s => s.id).filter((x): x is string => x !== null));
   const inserts = new Map<number, Piece[]>(); // file piece index -> new sections after it
-  // (round 5, phase 3: a new log entry goes after the nearest entry before it that the file has, else after the file's
-  // last piece that is not an entry, so it never lands among sections the file has and the database has not yet)
+  // a new log entry goes after the nearest entry before it that the file has, else after the file's
+  // last piece that is not an entry, so it never lands among sections the file has and the database has not yet
   const lastText = file.sections.reduce((n, x, i) => x.entry ? n : i, 0);
   db.sections.forEach((s, j) => {
     if (s.id !== null && (baseIds.has(s.id) || fileIds.has(s.id))) return;
@@ -216,8 +226,8 @@ export function edits(fileText: string, marks: readonly Mark[], file: Pieces, ba
   });
   let body = '';
   const newMarks: Mark[] = [], bodyEdits: Edit[] = [];
-  // (round 5, phase 3: a log entry's text comes after its separator line break; a removed entry takes its separator
-  // with it; a new entry gets one)
+  // a log entry's text comes after its separator line break; a removed entry takes its separator
+  // with it; a new entry gets one
   file.sections.forEach((s, k) => {
     const at = map.pieces[k]!; let text = s.text, removed = false, mark: Mark | null = k > 0 && s.id !== null ? { id: s.id, level: s.level, name: s.name, pos: 0, ...(s.entry ? { entry: true as const } : {}) } : null;
     if (s.id !== null && changedIds.has(s.id)) {
@@ -266,3 +276,4 @@ export function applyEdits(text: string, es: readonly Edit[]): string {
   for (const e of [...es].sort((x, y) => y.from - x.from || y.to - x.to)) out = out.slice(0, e.from) + e.insert + out.slice(e.to);
   return out;
 }
+// ==== END GROUP: Edits that bring a file in step ====

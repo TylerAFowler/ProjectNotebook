@@ -1,37 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// =====================================================================================================
-// A notebook note's sections in Reading view (SQLite prototype round 5, phase 2; decisions 5-7; #329-331). A note's
-// section headers are not in its text, so Obsidian does not draw them: the plugin draws them through its Markdown
-// post-processor, the only public way into Reading view. Obsidian calls it for each block it renders and re-renders
-// only the blocks whose text changed, so round 4 drew a block's headers once, when it was rendered, and an unchanged
-// block kept headers that no longer belonged to it (item 53: headers twice, or missing; TODO.md 139 (a), (g)).
-// Now every rendering of a note (ctx.docId) keeps the blocks Obsidian handed the post-processor, and after each call
-// (and after the marks change) the plugin draws the headers of every one of them again from the marks of the text shown
-// now: each block's place in the text comes from ctx.getSectionInfo(el), which Obsidian keeps up to date for blocks it
-// did not re-render (measured in 1.15.1: p2/probe/explore2). A text change can also just drop blocks, with no block
-// post-processed (Discard changes back to a shorter text: r5p2 H6b): each kept block carries a MarkdownRenderChild
-// (ctx.addChild), which Obsidian unloads when the block leaves the page, and that redraws the rest. Only the elements
-// Obsidian handed the plugin are changed
-// (our headers inside them, our classes on them); Obsidian's page structure is not read.
-// The same look as the editor (views/sectionLook.ts: nested frames, header rows shaded per level). Folding (#329): a
-// header's fold arrow hides the blocks of its section (their content; its subsections' headers too) in this rendering
-// only; not kept when the view is closed.
-// Round 5, phase 3 (decision 3; #322): a task's log entries are part of its text in its working copy, after its sections;
-// their headers (the Log's, with "+ Add progress note", and each entry's) are drawn the same way, from the page's outline
-// (sections, then the Log at level 1 and its entries at level 2, as in the editor); an entry's header opens the entry.
-// =====================================================================================================
-import { MarkdownRenderChild } from 'obsidian';
-import type { MarkdownPostProcessorContext } from 'obsidian';
-import type { Mark } from '../Concept/Section';
-import { sectionHeader, sectionEnd, framedClasses, shown } from './sectionLook';
-import { logHeader, entryHeader, LOG_ID } from './logLook';
-import type { EntryInfo } from './logLook';
+// Section: a notebook note's sections (and a task's Log) in Reading view. Moved from views/ReadingSections.ts.
 
+// ==== GROUP: Host contract and types ====
+// What: what ReadingSections needs from the plugin; a rendering, an outline line, a text's marks
+// Kind: Definition (types)
+// Why grouped: everything the class below is built on
 export interface ReadingHost {
   marksOf(path: string, text: string): Mark[];  // the marks of this text of the note ([]: none known, e.g. changed outside)
   note(event: string, extra: unknown): void;     // the plugin's log
-  // round 5, phase 3: a task's Log
+  // a task's Log
   hasLog(path: string): boolean;
   entry(id: string): EntryInfo;
   canAdd(path: string): boolean;
@@ -43,16 +21,29 @@ interface Rendering { path: string; blocks: Map<HTMLElement, MarkdownPostProcess
 interface Line { id: string; level: number; name: string; kind: 'section' | 'log' | 'entry'; line: number }
 interface TextInfo { text: string; lines: string[]; marks: Line[]; count: number }
 const OURS = ':scope > .pn-sec-rv, :scope > .pn-sec-end-rv, :scope > .pn-logh-rv, :scope > .pn-entry-rv';
+// ==== END GROUP: Host contract and types ====
 
+// ==== GROUP: Reading view sections ====
+// What: draws section headers, the Log and entries, frames and folding in Reading view
+// Kind: Views (Reading view)
+// Why grouped: one class: the post-processor entry, the redraw passes and the drawing
 export class ReadingSections {
+  // a note's section headers are not in its text, so the plugin draws them through its Markdown post-processor (the
+  // only public way into Reading view). Obsidian re-renders only blocks whose text changed, so every rendering
+  // (ctx.docId) keeps the blocks it was handed and, after each call and after the marks change, draws the headers of
+  // all of them again from the marks of the text shown now; each block's place comes from ctx.getSectionInfo(el). A
+  // block leaving the page (its MarkdownRenderChild unloads) redraws the rest. Only the elements Obsidian handed the
+  // plugin are changed; Obsidian's page structure is not read.
+  // Folding hides a section's blocks in this rendering only. A task's Log and entries are drawn the same way, from the
+  // page's outline (sections, then the Log at level 1, entries at level 2).
   host: ReadingHost;
   docs = new Map<string, Rendering>();
   texts = new Map<string, TextInfo>();     // per note: the last text shown and its marks with their lines
   drawn = new WeakMap<HTMLElement, string>(); // what a block holds now (skipped when the same)
   constructor(host: ReadingHost) { this.host = host; }
 
-  // the post-processor: this block is kept for its rendering; its headers drawn now, every block's again right after
   add(el: HTMLElement, ctx: MarkdownPostProcessorContext) {
+    // the post-processor: this block is kept for its rendering; its headers drawn now, every block's again right after
     let d = this.docs.get(ctx.docId);
     if (!d || d.path !== ctx.sourcePath) { d = { path: ctx.sourcePath, blocks: new Map(), folded: new Set(), timer: null, tries: 0 }; this.docs.set(ctx.docId, d); }
     if (!d.blocks.has(el)) {
@@ -64,22 +55,26 @@ export class ReadingSections {
     this.redrawDoc(ctx.docId, el);
     this.schedule(ctx.docId);
   }
-  // the marks of a note changed with no change to its text (our UI), or its file changed: every rendering of it drawn
-  // again, now and (Obsidian may not have the new text in its renderings yet) until they settle
-  redraw(path: string) { this.texts.delete(path); for (const [id, d] of this.docs) if (d.path === path) { this.redrawDoc(id); this.schedule(id); } }
+  redraw(path: string) {
+    // the marks of a note changed with no change to its text (our UI), or its file changed: every rendering of it drawn
+    // again, now and (Obsidian may not have the new text in its renderings yet) until they settle
+    this.texts.delete(path); for (const [id, d] of this.docs) if (d.path === path) { this.redrawDoc(id); this.schedule(id); }
+  }
   forget(path: string) { this.texts.delete(path); }
-  // round 5, phase 3: every rendering of a note with a Log drawn again (an entry's date, type or title changed; blocks
-  // whose headers are the same are skipped)
-  redrawLogs() { for (const [id, d] of this.docs) if (this.host.hasLog(d.path)) this.redrawDoc(id); }
+  redrawLogs() {
+    // every rendering of a note with a Log drawn again (an entry's date, type or title changed); blocks whose headers
+    // are the same are skipped
+    for (const [id, d] of this.docs) if (this.host.hasLog(d.path)) this.redrawDoc(id);
+  }
   toggle(docId: string, sid: string) {
     const d = this.docs.get(docId); if (!d) return;
     if (d.folded.has(sid)) d.folded.delete(sid); else d.folded.add(sid);
     this.host.note('reading-fold', { path: d.path, id: sid, folded: d.folded.has(sid) });
     this.redrawDoc(docId);
   }
-  // a pass over the whole rendering right after; while a block still has no place in the text shown (Obsidian not done
-  // rendering or loading the text), again every 100 ms, for at most a second
   private schedule(docId: string, retry = false) {
+    // a pass over the whole rendering right after; while a block still has no place in the text shown (Obsidian not
+    // done rendering or loading the text), again every 100 ms, for at most a second
     const d = this.docs.get(docId); if (!d) return;
     if (!retry) d.tries = 0;
     if (d.timer !== null) return;
@@ -100,9 +95,9 @@ export class ReadingSections {
     if (marks.length) this.texts.set(path, n); else this.texts.delete(path);
     return n;
   }
-  // every kept block of a rendering (or only `only`) drawn from the marks of the text shown now. Returns true when a block
-  // still in the page had no place in the text yet (Obsidian not done rendering): tried again shortly
   private redrawDoc(docId: string, only?: HTMLElement): boolean {
+    // every kept block of a rendering (or only `only`) drawn from the marks of the text shown now. Returns true when a
+    // block still in the page had no place in the text yet (Obsidian not done rendering): tried again shortly
     const d = this.docs.get(docId); if (!d) return false;
     const live: { el: HTMLElement; s: { lineStart: number; lineEnd: number; text: string } }[] = []; let pending = false;
     for (const [el, ctx] of d.blocks) {
@@ -156,3 +151,4 @@ export class ReadingSections {
     return pending;
   }
 }
+// ==== END GROUP: Reading view sections ====

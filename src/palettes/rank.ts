@@ -7,8 +7,10 @@ import { KNOWLEDGE, TYPE_LABEL } from '../shared/constants';
 import { toArray } from '../shared/util';
 
 
-// ---------- search: title, aliases and the type word; never the ID; archived only when asked ----------
-// (`rank`: fuzzy over titles, aliases and the type word, kept for @@; the Navigation palette uses `findNotes` below)
+// ==== GROUP: Rows and fuzzy rank ====
+// What: found rows, snippets, the homes of a note, the fuzzy rank over titles, aliases and type words
+// Kind: Queries (search)
+// Why grouped: the older fuzzy search, kept for @@ and as the fallback
 // a found note (rank, recent and open-task rows); `create` rows offer a new task
 export interface FoundRow { id: string; proj: string | null; matches?: SearchMatches | null; archived?: boolean; recent?: boolean; score?: number; snippet?: Snippet; create?: undefined }
 // a few words of a note's body around what was found (body-text hits), with the found words to highlight
@@ -17,6 +19,8 @@ export type JumpRow = FoundRow | { create: string; proj: string | null; id?: und
 // the projects and areas a note belongs to (itself for a project or area), for search
 export function homesOfAny(plugin: ProjectNotebook, id: string) { const n = plugin.nameOf(id); if (n === 'Project' || n === 'Area') return [id]; if (n === 'Task' || n === 'Meeting' || KNOWLEDGE.includes(n as typeof KNOWLEDGE[number])) return plugin.containersOf(id); return []; }
 export function rank(plugin: ProjectNotebook, q: string, curProject: string | null, includeArchived: boolean) {
+  // fuzzy over titles, aliases and the type word, never the ID; archived only when asked. Kept for @@; the Navigation
+  // palette uses `findNotes` below
   q = q.trim(); if (!q) return [];
   const fz = prepareFuzzySearch(q), out: FoundRow[] = [];
   for (const id of plugin.store.ids()) {
@@ -33,22 +37,24 @@ export function rank(plugin: ProjectNotebook, q: string, curProject: string | nu
   }
   return out.sort((a, b) => b.score! - a.score!);
 }
-// ---------- the Navigation palette's search (SQLite prototype, phase 6): the database's search table (FTS5) ----------
-// Every piece of the typed text (split at spaces) must be in the note's title, aliases, type word or body, as a word or
-// the start of one. A blocked working copy, or a note of ours with no row yet, is matched against its file instead (the
-// app shows it from its file; the search table keeps its last good text), by the same rule in code. Order: found in
-// the title, aliases or type word before found only in the body; then the current project's or area's; then not done
-// and not archived; then bm25 (the file-matched notes last within their group). Archived ones only when asked. When
-// nothing is found that way (letters from the middle of a word, an abbreviation like "dshbrd", punctuation), the
-// palette's earlier fuzzy match over titles, aliases and type words (`rank`) answers instead
+// ==== END GROUP: Rows and fuzzy rank ====
+// ==== GROUP: Database search ====
+// What: the Navigation palette's search over the database's search table, with word helpers and snippets
+// Kind: Queries (search)
+// Why grouped: findNotes and its helpers
 export function findNotes(plugin: ProjectNotebook, q: string, curProject: string | null, includeArchived: boolean, limit = 15): FoundRow[] {
+  // every piece of the typed text (split at spaces) must be in the note's title, aliases, type word or body, as a word
+  // or the start of one. A blocked working copy, or a note of ours with no row yet, is matched against its file
+  // instead, by the same rule in code. Order: found in the title, aliases or type word before found only in the body;
+  // then the current project's or area's; then not done and not archived; then bm25. Archived ones only when asked.
+  // When nothing is found that way, the fuzzy `rank` answers instead
   q = q.trim(); const db = plugin.database; if (!q || !db) return [];
   const store = plugin.store, pieces = q.split(/\s+/).map(wordsOf).filter(p => p.length);
   const hits: { id: string; named: boolean; score: number; body?: string }[] = [];
-  // round 3, phase 3: an open note whose file has modified sections is matched against its file too (the search table
+  // an open note whose file has modified sections is matched against its file too (the search table
   // has its committed text)
   const fromFile = (id: string) => store.fileTruth.has(id) || store.textPending.has(id);
-  // round 4, phase 4: log entries are not in search (UNLISTED)
+  // log entries are not in search (UNLISTED)
   for (const h of db.search(q)) if (!fromFile(h.id) && plugin.listed(h.id)) hits.push(h);
   if (pieces.length) for (const id of store.ids()) {
     if (store.held.has(id) && !fromFile(id)) continue;
@@ -100,6 +106,11 @@ function snippetOf(body: string, tokens: string[]): Snippet | null {
   const pre = a > 0 ? '…' : '', text = pre + plain.slice(a, b) + (b < plain.length ? '…' : '');
   return { text, matches: wordMatches(plain.slice(a, b), tokens).map(([x, y]) => [x + pre.length, y + pre.length]) };
 }
+// ==== END GROUP: Database search ====
+// ==== GROUP: Rows drawn and recent items ====
+// What: a found row drawn, recent items, the archive check box state
+// Kind: Views (palette rows)
+// Why grouped: shared by both palettes and @@
 export function renderRow(plugin: ProjectNotebook, it: JumpRow, el: HTMLElement) {
   if (it.create) { el.createDiv({ cls: 'pn-jb-title', text: `＋ New task “${it.create}”` }); el.createDiv({ cls: 'pn-jb-sub', text: (it.proj ? `in ${plugin.titleOf(it.proj)}` : 'no project or area (Warnings)') + ' · opens the form' }); return; }
   const fm = plugin.frontMatter(it.id!);
@@ -112,3 +123,4 @@ export function renderRow(plugin: ProjectNotebook, it: JumpRow, el: HTMLElement)
 export function recentItems(plugin: ProjectNotebook, exclude: string | null | undefined, arch: boolean): FoundRow[] { return plugin.nav.recent.map(r => r.id).filter(id => id !== exclude && plugin.exists(id) && plugin.listed(id) && (arch || !plugin.archived(id))).slice(0, 7).map(id => ({ id, proj: homesOfAny(plugin, id)[0] || null, recent: true, arch: plugin.archived(id) })); }
 // the archive check box of the Navigation palette and @@ (tools follow the open page; Alt+A switches it)
 export const pageIsArchived = (plugin: ProjectNotebook, id: string | null | undefined) => !!id && !!plugin.nameOf(id) && plugin.archived(id);
+// ==== END GROUP: Rows drawn and recent items ====

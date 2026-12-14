@@ -6,11 +6,15 @@ import type { Rules } from './rules/Rules';
 import type { Store } from './relationships/Store';
 import type { WorkingCopies } from './old_concepts/WorkingCopies';
 
-// What the core (store, transactions, rules) uses of the plugin. The plugin class implements it (step 3).
+// ==== GROUP: Host contract ====
+// What: what the core (store, transactions, rules) uses of the plugin
+// Kind: Definition (interface)
+// Why grouped: the plugin class implements it; the core sees nothing else
 export interface Host {
+  // what the core (store, transactions, rules) uses of the plugin. The plugin class implements it
   app: App;
   store: Store;
-  workingCopies: WorkingCopies;        // phase 5: which notes have a file
+  workingCopies: WorkingCopies;        // which notes have a file
   rules: Rules;
   settings: Settings;
   busy: number;
@@ -26,5 +30,6 @@ export interface Host {
   titleOf(id: string): string;
   titleGroups(): Map<string, string[]>;
   pageKeyOf(id: string): string | null;
-  redrawSectionLinks(): void;         // round 4, phase 3: links to sections drawn again (a section renamed, removed or back)
+  redrawSectionLinks(): void;         // links to sections drawn again (a section renamed, removed or back)
 }
+// ==== END GROUP: Host contract ====

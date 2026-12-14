@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// =====================================================================================================
-// The Navigator (NavigatorPanel): Home, pins, Current (one up from where you are), Recent
-// (one entry per hierarchy), areas, then the views. Containment only; arrow = expand, name = open; titles, never
-// IDs. Current, Recent and the parent you came through are kept per device (plugin.nav, nav-<device>.json).
-// =====================================================================================================
+// The Navigator panel: Home, pins, Current, Recent, areas, then the views.
 import { ItemView, setIcon, Menu } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import type ProjectNotebook from '../ProjectNotebook';
@@ -13,6 +9,10 @@ import { today } from '../shared/dates';
 import { iconOr, capitalize } from '../shared/util';
 import { shortDate, addButton } from '../views/draw';
 
+// ==== GROUP: Types and constants ====
+// What: a tree row, what one render knows, the fixed sections and groups
+// Kind: Definition (types, constants)
+// Why grouped: what the panel draws from
 // a row of the tree: a note (id), a fixed top entry (top), or a group of rows (group)
 interface NavigatorNode {
   key: string; id?: string | null; label: string; done?: boolean; hasError?: boolean; subtitle?: string; group?: string; host?: string; count?: number | null; ids?: string[];
@@ -26,7 +26,14 @@ const TOP_SECTIONS: [string, string, [string, ...string[]]][] = [['projects', 'P
 const MEETINGS_IN_PANEL = 10;
 // Current's fixed groups: an area's and a project's, in order
 const CURRENT_GROUPS: Record<string, [string, string][]> = { Area: [['projects', 'Projects'], ['routine', 'Routine work'], ['meetings', 'Meetings'], ['knowledge', 'Knowledge']], Project: [['tasks', 'Tasks'], ['meetings', 'Meetings'], ['knowledge', 'Knowledge'], ['people', 'People']] };
+// ==== END GROUP: Types and constants ====
+// ==== GROUP: Navigator panel ====
+// What: the panel view: rows of the tree, Current's groups, Recent, rendering, expanding
+// Kind: Views (combined: per-concept rows)
+// Why grouped: one ItemView
 export class NavigatorPanel extends ItemView {
+  // containment only; arrow = expand, name = open; titles, never IDs. Current (one up from where you are), Recent (one
+  // entry per hierarchy) and the parent you came through are kept per device (plugin.nav, nav-<device>.json)
   declare plugin: ProjectNotebook; declare lastActive: string | null | undefined; declare context: NavigatorContext;
   constructor(leaf: WorkspaceLeaf, plugin: ProjectNotebook) { super(leaf); this.plugin = plugin; this.lastActive = undefined; this.context = {} as NavigatorContext; }
   getViewType() { return PANEL; }
@@ -36,8 +43,10 @@ export class NavigatorPanel extends ItemView {
   async onClose() { this.plugin.panels.delete(this); }
   node(id: string): NavigatorNode { const plugin = this.plugin, n = plugin.nameOf(id); return { key: id, id, label: plugin.isYou(id) ? `${plugin.titleOf(id)} (You)` : plugin.titleOf(id), done: n === 'Task' && plugin.isDone(id), hasError: plugin.hasError(id), subtitle: n === 'Meeting' && plugin.text(id, 'date') ? shortDate(plugin.text(id, 'date')) : (KNOWLEDGE as readonly unknown[]).includes(n) ? KNOWLEDGE_LABEL[n!] : '' }; }
   group(kind: string, host: string, label: string, n: number): NavigatorNode { return { key: `g:${kind}:${host}`, group: kind, host, label, count: n }; }
-  // things in the same state as `arch` (archived or not): the tree never mixes the two
-  same(ids: string[], arch = false) { return ids.filter(x => this.plugin.archived(x) === arch); }
+  same(ids: string[], arch = false) {
+    // things in the same state as `arch` (archived or not): the tree never mixes the two
+    return ids.filter(x => this.plugin.archived(x) === arch);
+  }
   topTasks(list: string, host: string, force: Force, arch = false) {
     const plugin = this.plugin;
     if (list === 'home') return this.same(plugin.topTasksOf(host), arch).filter(t => !plugin.isDone(t) || force?.has(t));
@@ -69,9 +78,9 @@ export class NavigatorPanel extends ItemView {
     if (n === 'Person') return this.topTasks('personOwns', id, force).map(fn);
     return [];
   }
-  // Current's content: an area's or a project's four groups (empty ones greyed with 0); a task's subtasks; anything
-  // else, its own children. Related items are not shown
   currentKids(id: string, force: Force): NavigatorNode[] {
+    // Current's content: an area's or a project's four groups (empty ones greyed with 0); a task's subtasks; anything
+    // else, its own children. Related items are not shown
     const plugin = this.plugin, n = plugin.nameOf(id), arch = plugin.archived(id), groups = CURRENT_GROUPS[n as string];
     if (!groups) return this.kids({ id }, force);
     const ids = (kind: string) => {
@@ -101,9 +110,9 @@ export class NavigatorPanel extends ItemView {
     }
     return [];
   }
-  // Recent: newest first, title and type; nothing shown in Current, nothing from the hierarchy you are in. The
-  // archive box: by default things in the open page's state (tools follow the open page)
   recentNodes(): NavigatorNode[] {
+    // Recent: newest first, title and type; nothing shown in Current, nothing from the hierarchy you are in. The
+    // archive box: by default things in the open page's state
     const plugin = this.plugin, ctx = this.context, arch = !!ctx.active && !!plugin.nameOf(ctx.active) && plugin.archived(ctx.active), here = ctx.active && plugin.nameOf(ctx.active) ? plugin.hierOf(ctx.active) : null;
     return plugin.nav.recent.filter(r => plugin.exists(r.id) && plugin.nameOf(r.id) && r.id !== ctx.active && r.h !== here && !ctx.inCurrent.has(r.id) && (plugin.nav.recentArch || plugin.archived(r.id) === arch))
       .slice(0, 8).map(r => ({ ...this.node(r.id), subtitle: plugin.typeLabelOf(r.id) + (plugin.archived(r.id) && !arch ? ' · archived' : '') }));
@@ -153,8 +162,10 @@ export class NavigatorPanel extends ItemView {
     if (changed) c.querySelector('.pn-nav-row.is-active')?.scrollIntoView({ block: 'nearest' });
     plugin.stats.panelRenders = (plugin.stats.panelRenders || 0) + 1;
   }
-  // the key of Current's group a top-level item is shown in
-  groupKeyFor(cur: string, id: string) { const plugin = this.plugin, n = plugin.nameOf(cur), k = plugin.nameOf(id); if (n === 'Area') return `g:cur:${k === 'Project' ? 'projects' : k === 'Task' ? 'routine' : k === 'Meeting' ? 'meetings' : 'knowledge'}`; if (n === 'Project') return `g:cur:${k === 'Task' ? 'tasks' : k === 'Meeting' ? 'meetings' : k === 'Person' ? 'people' : 'knowledge'}`; return ''; }
+  groupKeyFor(cur: string, id: string) {
+    // the key of Current's group a top-level item is shown in
+    const plugin = this.plugin, n = plugin.nameOf(cur), k = plugin.nameOf(id); if (n === 'Area') return `g:cur:${k === 'Project' ? 'projects' : k === 'Task' ? 'routine' : k === 'Meeting' ? 'meetings' : 'knowledge'}`; if (n === 'Project') return `g:cur:${k === 'Task' ? 'tasks' : k === 'Meeting' ? 'meetings' : k === 'Person' ? 'people' : 'knowledge'}`; return '';
+  }
   row(parentEl: HTMLElement, node: NavigatorNode, sec: string, chain: string[], depth: number) {
     const plugin = this.plugin, ctx = this.context, inSec = sec === ctx.section;
     const keyChain = [...chain, node.key], key = `${sec}|${keyChain.join('>')}`;
@@ -194,3 +205,4 @@ export class NavigatorPanel extends ItemView {
   }
   toggle(key: string, on: boolean) { this.plugin.autoOpen.delete(key); if (on) this.plugin.expanded.set(key, true); else this.plugin.expanded.delete(key); this.plugin.saveExpanded(); this.plugin.note('panel-toggle', { key, on }); this.render(); }
 }
+// ==== END GROUP: Navigator panel ====

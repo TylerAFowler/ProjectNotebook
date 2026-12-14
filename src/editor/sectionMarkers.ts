@@ -1,41 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// =====================================================================================================
-// Section markers in our note view (SQLite prototype round 4, phase 2; decisions 6-8; the model of section probe 2,
-// research/section-probe.md). A notebook note's file holds only text; where each section starts is a mark the editor
-// keeps (`{ id, level, name, pos }`), mapped through every change, and drawn as a read-only zero-width block widget (the
-// section's name), in Live Preview and Source mode. Public CodeMirror APIs only, through the plugin's own editor
-// extension (registerEditorExtension):
-//   - a state field holds the marks; text typed exactly where a section starts goes into that section (#235);
-//   - a transaction filter keeps the line break before each marker (two sections' texts are never joined: the part of
-//     an edit that would delete it is trimmed, the rest goes through), refuses "move line" across a marker (#236), and
-//     refuses typed or pasted text holding the marker characters (they never reach a file). Only for edits a user makes
-//     (transactions with an editing user event: typing, deleting, pasting, moving, undo / redo, Obsidian's editing commands);
-//     a change made by code (Obsidian loading or reloading the file, the plugin's own) is not trimmed, so the editor
-//     always says what the file says;
-//   - the `#` shortcut (decision 7): a heading typed in the text, once the cursor has left its line, becomes a section
-//     there (the typed line removed); a heading with no section above at the level before it stays text and is flagged;
-//     the change is kept out of the editor's undo history, so Ctrl+Z right after it leaves the section (#234);
-//   - a click on a marker puts the cursor at the start of its section's text;
-//   - our UI (decision 8): add a section (or subsection) at the cursor's line, rename, delete (its text joins the
-//     section above; not while it has subsections). Promote / demote / move are not in this round.
-// Round 5, phase 2 (decisions 4-6; #328-330): each marker is drawn as a section header (views/sectionLook.ts) with a fold
-// arrow and a ⋯ menu (Rename, Add subsection, Delete: the plugin's, through MarkersHost.menu); the sections look like
-// nested frames (the text lines get the frames' rails in their margins: line decorations; the frames' bottoms are drawn
-// by the next header or by a widget at the end); a section folds (its text and subsections hidden by a block replace
-// decoration and skipped by the cursor: CodeMirror's public Decoration.replace and EditorView.atomicRanges; the fold
-// state lives in this editor only: never in the file, the database or Obsidian's fold memory); and a note whose own text
-// is empty gets a drawn place above its first section that opens a line there (#349).
-// The plugin (MarkersHost) says which editors show a notebook note and which marks belong to a text it knows (the text
-// it wrote, or a save of this editor); a text it does not know (changed outside the plugin) gets no marks (decision 10).
-// Round 5, phase 3 (decision 3; #322-327): a task's log entries are regions of the same editor, after its sections: their
-// marks are in the same list (`entry`), each entry's text after a separator line break, which is kept like the line
-// break before a section. The page's outline (`items`) is the sections, then the drawn "Log" header (level 1) and each
-// entry (level 2), so the frames, folding and the headers' order work as for sections (views/logLook.ts draws the Log's
-// headers). A heading typed in an entry stays text and is not flagged (#327: entries have no sections; the `#` shortcut
-// and our section UI stop where the Log starts). While an entry's text has changes not saved in its own tab, its region
-// here is read-only (#326); an entry's own editor is read-only while its region on its task's page has such changes.
-// =====================================================================================================
+// Section markers in our note view: sections (and a task's Log) drawn and edited in the editor. Public CodeMirror APIs
+// only, through the plugin's own editor extension (registerEditorExtension).
 import { editorInfoField } from 'obsidian';
 import { StateField, StateEffect, EditorState, Transaction, Annotation, ChangeSet, EditorSelection } from '@codemirror/state';
 import type { Text, SelectionRange } from '@codemirror/state';
@@ -48,14 +14,18 @@ import { frontMatterText } from '../Concept/propertyValues';
 import { scanLines, linesOf, levelFits, cleanName, hasMarkChars } from '../Concept/Section';
 import type { Mark } from '../Concept/Section';
 
+// ==== GROUP: Host contract, state and effects ====
+// What: what the markers ask the plugin; outline items; the mark state; effects and annotations; user events
+// Kind: Definition (types, effects)
+// Why grouped: what the class below is built on (Section and LogEntry parts)
 export interface MarkersHost {
   sectioned(path: string): boolean;                    // a notebook note with sections (a .pnote the database holds)
   known(path: string, text: string): Mark[] | null;    // the marks the plugin knows for this text of the file, or null
   changed(view: EditorView): void;                     // the marks changed with no change to the text (our UI)
   menu(view: EditorView, mark: Mark, e: MouseEvent): void; // a header's ⋯ button: the plugin's menu (Rename, Add subsection, Delete)
-  // round 5, phase 3: a task's Log
+  // a task's Log
   hasLog(path: string): boolean;                       // the note is a task: its page has a Log after its sections
-  entry(id: string): EntryInfo;                        // an entry's header (date, type, title) and whether its region is read-only here (#326)
+  entry(id: string): EntryInfo;                        // an entry's header (date, type, title) and whether its region is read-only here
   lockedBy(path: string): string | null;               // an entry's own editor that is read-only (its text edited on its task's page): the task's title
   entryMenu(view: EditorView, id: string, e: MouseEvent): void; // an entry header's ⋯ (Open, Edit details, Delete)
   openEntry(id: string, e: MouseEvent): void;          // an entry header's open button
@@ -76,12 +46,33 @@ const isUser = (tr: Transaction) => USER.some(u => tr.isUserEvent(u));
 // the user events that edit text (CodeMirror's names: typing, pasting, dropping, deleting, cutting, moving lines, undo /
 // redo); other user events (Obsidian's own `set` when it loads a file, for one) are not edits a user typed
 const EDITS = ['input', 'delete', 'move', 'undo', 'redo'];
-// round 5, phase 2: fold or unfold a section in one editor (#329)
+// fold or unfold a section in one editor
 export const foldSection = StateEffect.define<{ id: string; fold: boolean }>();
-// round 5, phase 3: the Log's headers drawn again (an entry's date, type, title or read-only state changed)
+// the Log's headers drawn again (an entry's date, type, title or read-only state changed)
 export const refreshLog = StateEffect.define<null>();
+// ==== END GROUP: Host contract, state and effects ====
 
 export class SectionMarkers {
+  // a notebook note's file holds only text; where each section starts is a mark the editor keeps (`{ id, level, name,
+  // pos }`), mapped through every change and drawn as a read-only block widget: the section's header (fold arrow, name,
+  // ⋯ menu), in Live Preview and Source mode. The plugin (MarkersHost) says which editors show a notebook note and
+  // which marks belong to a text it knows; a text it does not know (changed outside the plugin) gets no marks.
+  // Text typed exactly where a section starts goes into that section. A transaction filter keeps the line break before
+  // each marker (two sections' texts are never joined), refuses "move line" across a marker, and refuses typed or
+  // pasted marker characters; only for edits a user makes, so the editor always says what the file says. The `#`
+  // shortcut: a heading typed in the text, once the cursor has left its line, becomes a section there (kept out of the
+  // undo history); a heading with no section above at the level before it stays text and is flagged. Sections look like
+  // nested frames (line decorations for the rails); a section folds (Decoration.replace and atomicRanges; the fold
+  // state lives in this editor only). A note whose own text is empty gets a drawn place above its first section that
+  // opens a line there.
+  // A task's log entries are regions of the same editor after its sections (`entry` marks, each after a separator line
+  // break kept like the one before a section). The outline (`items`) is the sections, then the Log header (level 1) and
+  // each entry (level 2). A heading typed in an entry stays text. While an entry's text has changes not saved in its
+  // own tab, its region here is read-only, and the other way round
+  // ==== GROUP: State and constructor ====
+  // What: tracked editors, the host, the marks, folds and Log version fields
+  // Kind: Editor extension (state)
+  // Why grouped: the fields every part below reads
   views = new Set<EditorView>();
   log: { at: number; event: string; extra?: unknown }[] = []; // for the checks: the shortcut's conversions and skips
   host: MarkersHost;
@@ -152,9 +143,14 @@ export class SectionMarkers {
     });
     this.logVer = StateField.define<number>({ create: () => 0, update: (v, tr) => tr.effects.some(e => e.is(refreshLog)) ? v + 1 : v });
   }
+  // ==== END GROUP: State and constructor ====
   pathOf(v: EditorView) { return v.state.field(editorInfoField, false)?.file?.path ?? null; }
-  // ---------- round 5, phase 3: the page's outline (sections, then the Log and its entries) ----------
+  // ==== GROUP: Outline, Log regions and marks in other editors ====
+  // What: the page's outline; where the Log starts; an entry's region and text; Logs redrawn; marks shared between editors of a note
+  // Kind: Queries (editor; Section and LogEntry)
+  // Why grouped: how marks are read and kept in step
   static items(marks: readonly Mark[], log: boolean, len: number): Item[] {
+    // the page's outline: sections, then the Log and its entries
     const out: Item[] = marks.filter(m => !m.entry).map(m => ({ id: m.id, level: m.level, pos: m.pos, kind: 'section' as const, mark: m }));
     if (!log) return out;
     const ents = marks.filter(m => m.entry);
@@ -163,46 +159,52 @@ export class SectionMarkers {
     return out;
   }
   itemsOf(state: EditorState, marks: readonly Mark[]): Item[] { const p = state.field(editorInfoField, false)?.file?.path; return SectionMarkers.items(marks, !!p && this.host.hasLog(p), state.doc.length); }
-  // where the Log starts in the text (the first entry's separator; the end when it has none): sections and their UI stop there
-  static logStart(marks: readonly Mark[], len: number) { const e = marks.find(m => m.entry); return e ? e.pos - 1 : len; }
-  // an entry's region: from its mark to the separator of the next entry (or the end)
+  static logStart(marks: readonly Mark[], len: number) {
+    // where the Log starts in the text (the first entry's separator; the end when it has none): sections and their UI
+    // stop there
+    const e = marks.find(m => m.entry); return e ? e.pos - 1 : len;
+  }
   static regionOf(marks: readonly Mark[], id: string, len: number): { from: number; to: number } | null {
+    // an entry's region: from its mark to the separator of the next entry (or the end)
     const k = marks.findIndex(m => m.entry && m.id === id); if (k < 0) return null;
     const next = marks[k + 1]; return { from: marks[k]!.pos, to: next ? next.pos - 1 : len };
   }
-  // an entry's text in this editor (null: it has no such region)
   regionText(v: EditorView, id: string): string | null {
+    // an entry's text in this editor (null: it has no such region)
     const st = v.state.field(this.field, false); if (!st?.ready) return null;
     const r = SectionMarkers.regionOf(st.marks, id, v.state.doc.length); return r ? v.state.doc.sliceString(r.from, r.to) : null;
   }
-  // the Log's headers drawn again in every editor whose page has a Log or is an entry's (after the database or another tab changed)
-  // (the editors of tasks' pages and of entries' own pages; the effect only counts, and the headers are drawn again only
-  // where they differ)
-  refreshLogs() { for (const v of this.views) { const p = this.pathOf(v); if (p && this.host.logRelated(p)) v.dispatch({ effects: refreshLog.of(null) }); } }
+  refreshLogs() {
+    // the Log's headers drawn again in every editor of a task's page or an entry's own page (the effect only counts;
+    // the headers are drawn again only where they differ)
+    for (const v of this.views) { const p = this.pathOf(v); if (p && this.host.logRelated(p)) v.dispatch({ effects: refreshLog.of(null) }); }
+  }
   state(v: EditorView): MarkState | null { return v.state.field(this.field, false) ?? null; }
-  // another editor of this note showing exactly this text, with marks
   twinOf(path: string, doc: Text): MarkState | null {
+    // another editor of this note showing exactly this text, with marks
     for (const o of this.views) { const s = o.state.field(this.field, false); if (s?.ready && this.pathOf(o) === path && o.state.doc.eq(doc)) return { marks: s.marks.map(x => ({ ...x })), ready: true }; }
     return null;
   }
-  // an editor with no marks: the marks the plugin knows for its text, if any
   adopt(view: EditorView) {
+    // an editor with no marks: the marks the plugin knows for its text, if any
     const st = view.state.field(this.field, false), path = this.pathOf(view);
     if (!st || st.ready || !path || !this.host.sectioned(path)) return;
     const k = this.host.known(path, view.state.doc.toString());
     if (k) view.dispatch({ effects: setMarks.of({ marks: k, ready: true }), annotations: ownChange.of(true) });
   }
-  // the marks of an editor of this note whose text is exactly this one
   marksOfText(path: string, text: string): Mark[] | null {
+    // the marks of an editor of this note whose text is exactly this one
     for (const v of this.viewsOf(path)) { const st = v.state.field(this.field, false); if (st?.ready && v.state.doc.length === text.length && v.state.doc.toString() === text) return st.marks.map(m => ({ ...m })); }
     return null;
   }
   viewsOf(path: string) { return [...this.views].filter(v => this.pathOf(v) === path); }
-  // the marks set from outside (a patch, the outside-edit response), in every editor of the note
-  put(path: string, st: MarkState) { for (const v of this.viewsOf(path)) v.dispatch({ effects: setMarks.of(st), annotations: ownChange.of(true) }); }
-  // after the plugin changed the marks in one editor: the note's other editors (other tabs, which Obsidian keeps in step
-  // with this one's text, not with our marks) get the same marks once they have the same text
+  put(path: string, st: MarkState) {
+    // the marks set from outside (a patch, the outside-edit response), in every editor of the note
+    for (const v of this.viewsOf(path)) v.dispatch({ effects: setMarks.of(st), annotations: ownChange.of(true) });
+  }
   syncTwins(from: EditorView) {
+    // after the plugin changed the marks in one editor: the note's other editors (which Obsidian keeps in step with
+    // this one's text, not with our marks) get the same marks once they have the same text
     const path = this.pathOf(from); if (!path) return;
     const go = () => {
       const st = from.state.field(this.field, false); if (!st?.ready) return;
@@ -214,39 +216,50 @@ export class SectionMarkers {
     };
     go(); window.setTimeout(go, 0); window.setTimeout(go, 120);
   }
+  // ==== END GROUP: Outline, Log regions and marks in other editors ====
 
-  // ---------- reading a note's text ----------
+  // ==== GROUP: Reading a note's text ====
+  // What: where the body starts, the section at a position, a fold's range, headings typed in the text
+  // Kind: Queries (editor, pure)
+  // Why grouped: static readers used by the extension
   static bodyStart(doc: Text) { return frontMatterText(doc.sliceString(0, Math.min(doc.length, 20000))).length; }
-  // the index of the section a position is in (-1: the note's own text)
-  static sectionAt(marks: readonly Mark[], pos: number) { let k = -1; marks.forEach((m, i) => { if (m.pos <= pos) k = i; }); return k; }
-  // the text a folded section hides: from its text's start to the end of its last line (its subsections included)
-  // (round 5, phase 3: over the page's outline; the Log with no entries, at the end, ends nothing)
+  static sectionAt(marks: readonly Mark[], pos: number) {
+    // the index of the section a position is in (-1: the note's own text)
+    let k = -1; marks.forEach((m, i) => { if (m.pos <= pos) k = i; }); return k;
+  }
   static foldRange(items: readonly { id: string; level: number; pos: number; kind?: string }[], id: string, doc: Text): { from: number; to: number } | null {
+    // the text a folded section hides: from its text's start to the end of its last line (its subsections included),
+    // over the page's outline; the Log with no entries, at the end, ends nothing
     const k = items.findIndex(m => m.id === id); if (k < 0) return null;
     const e = endOf(items, k), endItem = e < 0 ? null : items[e]!;
     const from = Math.min(items[k]!.pos, doc.length), to = Math.min(doc.length, !endItem || (endItem.kind === 'log' && endItem.pos >= doc.length) ? doc.length : endItem.pos - 1);
     return { from, to: Math.max(from, to) };
   }
-  // ATX headings typed in the text (outside code, as Obsidian reads them), each with whether its level fits where it is
   static typedHeadings(state: EditorState, marks: readonly Mark[]): { line: number; from: number; to: number; level: number; name: string; fits: boolean }[] {
+    // ATX headings typed in the text (outside code, as Obsidian reads them), each with whether its level fits where it
+    // is
     const doc = state.doc, all = doc.toString(); if (!all.includes('#')) return [];
     const start = frontMatterText(all).length, body = all.slice(start), lines = linesOf(body), out = [];
     const firstLine = doc.lineAt(start).number + (start > 0 && doc.lineAt(start).from !== start ? 1 : 0), logAt = SectionMarkers.logStart(marks, doc.length);
     for (const h of scanLines(lines).headings) {
       if (!h.atx) continue;
       const l = doc.line(firstLine + h.line);
-      // (round 5, phase 3, #327: a heading in a log entry is text: not a section, not flagged)
+      // a heading in a log entry is text: not a section, not flagged
       if (l.from >= logAt && marks.some(m => m.entry)) continue;
       out.push({ line: l.number, from: l.from, to: l.to, level: h.level, name: cleanName(h.text), fits: levelFits(marks.filter(m => m.pos <= l.from), h.level) });
     }
     return out;
   }
+  // ==== END GROUP: Reading a note's text ====
 
-  // ---------- the extension ----------
+  // ==== GROUP: The extension ====
+  // What: headers, Log headers, frames, folds, flags, the edit filter, the `#` shortcut, tracking editors
+  // Kind: Editor extension (Section and LogEntry views)
+  // Why grouped: everything registered with CodeMirror, in one place
   extension() {
     const field = this.field, folds = this.folds, logVer = this.logVer, host = this.host;
     const toggle = (v: EditorView, id: string) => this.toggleFold(v, id), menu = (v: EditorView, m: Mark, e: MouseEvent) => this.host.menu(v, m, e), openOwn = (v: EditorView) => this.openOwnText(v);
-    // a section's header (round 5: the frame's first row, with the fold arrow and the ⋯ button; #328, #330). `prev`: the
+    // a section's header (the frame's first row, with the fold arrow and the ⋯ button). `prev`: the
     // depth drawn right above it (the frames that end there are drawn on its top)
     class Marker extends WidgetType {
       constructor(readonly m: Mark, readonly prev: number, readonly folded: boolean) { super(); }
@@ -265,7 +278,7 @@ export class SectionMarkers {
       }
       ignoreEvent() { return true; }
     }
-    // round 5, phase 3: the Log's header (with "+ Add progress note") and each entry's header (#322-324)
+    // the Log's header (with "+ Add progress note") and each entry's header
     class LogHead extends WidgetType {
       constructor(readonly prev: number, readonly folded: boolean, readonly count: number, readonly canAdd: boolean) { super(); }
       eq(o: LogHead) { return o.prev === this.prev && o.folded === this.folded && o.count === this.count && o.canAdd === this.canAdd; }
@@ -292,7 +305,7 @@ export class SectionMarkers {
       }
       ignoreEvent() { return true; }
     }
-    // an entry's own page while its text is being edited on its task's page (#326)
+    // an entry's own page while its text is being edited on its task's page
     class LockNote extends WidgetType {
       constructor(readonly task: string) { super(); }
       eq(o: LockNote) { return o.task === this.task; }
@@ -307,7 +320,7 @@ export class SectionMarkers {
       ignoreEvent() { return true; }
     }
     // a note whose own text is empty (its first section starts where its text starts): a drawn place above the first
-    // section; a click opens a line there for the note's own text (#349)
+    // section; a click opens a line there for the note's own text
     class OwnText extends WidgetType {
       eq() { return true; }
       toDOM(view: EditorView) {
@@ -332,7 +345,7 @@ export class SectionMarkers {
     const markers = EditorView.decorations.compute([field, folds, logVer], state => {
       const st = state.field(field), path = state.field(editorInfoField, false)?.file?.path ?? null;
       const out = [], len = state.doc.length;
-      // round 5, phase 3: an entry's own editor, read-only while its region on its task's page has changes (#326)
+      // an entry's own editor, read-only while its region on its task's page has changes
       const by = path ? host.lockedBy(path) : null;
       if (by !== null) out.push(Decoration.widget({ widget: new LockNote(by), block: true, side: -4000 }).range(SectionMarkers.bodyStart(state.doc)));
       const log = !!path && st.ready && host.hasLog(path);
@@ -383,7 +396,7 @@ export class SectionMarkers {
       }
     }, { decorations: p => p.decorations });
     // the line break just before each marker can never be deleted (two sections' texts are never joined); "move line"
-    // across a marker is refused; text holding the marker characters is refused. Round 5, phase 3 (#326): an edit in an
+    // across a marker is refused; text holding the marker characters is refused. An edit in an
     // entry's region that is read-only here (its text being edited in its own tab), or any edit in an entry's own editor
     // while its region on its task's page has changes, is refused
     const protect = EditorState.transactionFilter.of(tr => {
@@ -432,15 +445,19 @@ export class SectionMarkers {
     const views = this.views, adopt = (v: EditorView) => this.adopt(v), track = ViewPlugin.define(view => { views.add(view); window.setTimeout(() => adopt(view), 0); return { update(u: ViewUpdate) { if (u.docChanged && !u.state.field(field, false)?.ready) window.setTimeout(() => adopt(u.view), 0); }, destroy() { views.delete(view); } }; });
     return [field, folds, logVer, markers, hidden, atomic, frames, errors, protect, shortcut, track];
   }
+  // ==== END GROUP: The extension ====
 
-  // ---------- changes made by the plugin (the shortcut, our UI) ----------
+  // ==== GROUP: Changes made by the plugin ====
+  // What: new IDs, a section inserted, the `#` shortcut, add, rename, remove
+  // Kind: Operations (editor; Section)
+  // Why grouped: the plugin's own edits to marks
   private newId(view: EditorView, marks: readonly Mark[]) {
     const note = (this.pathOf(view) ?? 'note').split('/').pop()!.replace(/\.pnote$/, ''), taken = new Set(marks.map(m => m.id));
     for (;;) { const id = `${note}:${Math.random().toString(36).slice(2, 8)}`; if (id.length > note.length + 3 && !taken.has(id)) return id; }
   }
-  // a section put where line `l` starts (its text from there to the next marker), with the line's own text removed
-  // first when `removeLine` (the shortcut). Keeps every section but the last with a line of its own
   private insertAt(view: EditorView, lineNo: number, level: number, name: string, removeLine: boolean): string | null {
+    // a section put where line `l` starts (its text from there to the next marker), with the line's own text removed
+    // first when `removeLine` (the shortcut). Keeps every section but the last with a line of its own
     const st = view.state.field(this.field, false); if (!st?.ready) return null;
     const doc = view.state.doc, l = doc.line(lineNo), marks = st.marks;
     const atStart = marks.some(m => m.pos === l.from), hasBreak = l.to < doc.length;
@@ -459,8 +476,8 @@ export class SectionMarkers {
     this.syncTwins(view);
     return id;
   }
-  // the shortcut, for the first finished heading (not on a line with a cursor) whose level fits; false when none
   convertOne(view: EditorView): boolean {
+    // the shortcut, for the first finished heading (not on a line with a cursor) whose level fits; false when none
     const st = view.state.field(this.field, false); if (!st?.ready) return false;
     const heads = view.state.selection.ranges.map(r => view.state.doc.lineAt(r.head).number);
     const h = SectionMarkers.typedHeadings(view.state, st.marks).find(x => x.fits && !heads.includes(x.line)); if (!h) return false;
@@ -468,15 +485,17 @@ export class SectionMarkers {
     this.log.push({ at: Date.now(), event: 'shortcut', extra: { id, name: h.name, level: h.level } }); if (this.log.length > 100) this.log.shift();
     return id !== null;
   }
-  // the shortcut after typing: every finished heading line (not under a cursor) whose level fits, top down. Also run
-  // before a save of the editor when typing is waiting for it (an action's flush can save before the timer runs)
   pending = new WeakSet<EditorView>();
-  convertPending(view: EditorView) { if (!this.pending.has(view)) return; this.pending.delete(view); for (let pass = 0; pass < 20 && this.convertOne(view); pass++) { /* top down */ } }
-  // our UI: a section (or a subsection of the section the cursor is in) starting at the cursor's line
+  convertPending(view: EditorView) {
+    // the shortcut after typing: every finished heading line (not under a cursor) whose level fits, top down. Also run
+    // before a save of the editor when typing is waiting for it (an action's flush can save before the timer runs)
+    if (!this.pending.has(view)) return; this.pending.delete(view); for (let pass = 0; pass < 20 && this.convertOne(view); pass++) { /* top down */ }
+  }
   addSection(view: EditorView, name: string, sub: boolean): string | null {
+    // our UI: a section (or a subsection of the section the cursor is in) starting at the cursor's line
     const st = view.state.field(this.field, false); if (!st?.ready) return null;
     const head = view.state.selection.main.head, k = SectionMarkers.sectionAt(st.marks, head), cur = k >= 0 ? st.marks[k]!.level : 0;
-    if (k >= 0 && st.marks[k]!.entry) return null; // (round 5, phase 3: entries have no sections, #327)
+    if (k >= 0 && st.marks[k]!.entry) return null; // entries have no sections
     const level = Math.min(6, Math.max(1, sub ? cur + 1 : cur || 1));
     const line = view.state.doc.lineAt(Math.max(head, SectionMarkers.bodyStart(view.state.doc)));
     if (!levelFits(st.marks.filter(m => m.pos <= line.from), level)) return null;
@@ -489,19 +508,23 @@ export class SectionMarkers {
     view.dispatch({ effects: setMarks.of({ marks: st.marks.map(m => m.id === id ? { ...m, name: cleanName(name) } : m), ready: true }), annotations: ownChange.of(true) });
     this.syncTwins(view); this.host.changed(view); return true;
   }
-  // its text joins the section above (or the note's own text); refused while it has subsections
   remove(view: EditorView, id: string): 'removed' | 'has-subsections' | 'none' {
+    // its text joins the section above (or the note's own text); refused while it has subsections
     const st = view.state.field(this.field, false); if (!st?.ready) return 'none';
     const k = st.marks.findIndex(m => m.id === id); if (k < 0) return 'none';
     const next = st.marks[k + 1]; if (next && next.level > st.marks[k]!.level) return 'has-subsections';
     view.dispatch({ effects: setMarks.of({ marks: st.marks.filter(m => m.id !== id), ready: true }), annotations: ownChange.of(true) });
     this.syncTwins(view); this.host.changed(view); return 'removed';
   }
-  // ---------- round 5, phase 2: folding, a subsection from a header's menu, the note's own text ----------
+  // ==== END GROUP: Changes made by the plugin ====
+  // ==== GROUP: Folding, subsections from the menu, the note's own text, the current section ====
+  // What: fold state, toggling a fold, a subsection from a header's menu, opening the note's own text, the section at the cursor
+  // Kind: Operations and queries (editor; Section)
+  // Why grouped: what the header controls and commands do
   folded(view: EditorView): ReadonlySet<string> { return view.state.field(this.folds, false) ?? new Set<string>(); }
-  // fold or unfold a section in this editor; a cursor in the text being hidden moves to just above the section (the end
-  // of the text before it), so the fold is not undone at once
   toggleFold(view: EditorView, id: string, fold?: boolean) {
+    // fold or unfold a section in this editor; a cursor in the text being hidden moves to just above the section, so
+    // the fold is not undone at once
     const st = view.state.field(this.field, false), items = st?.ready ? this.itemsOf(view.state, st.marks) : []; if (!st?.ready || !items.some(m => m.id === id)) return false;
     const on = fold ?? !this.folded(view).has(id), r = SectionMarkers.foldRange(items, id, view.state.doc);
     const spec: { effects: StateEffect<unknown>; selection?: { anchor: number } } = { effects: foldSection.of({ id, fold: on }) };
@@ -513,9 +536,9 @@ export class SectionMarkers {
     this.log.push({ at: Date.now(), event: on ? 'fold' : 'unfold', extra: { id } }); if (this.log.length > 100) this.log.shift();
     return true;
   }
-  // a header's menu, "Add subsection": a new last subsection of that section (one level deeper, after its existing
-  // subsections), with an empty line of its own and the cursor in it; the section unfolded. Our UI, as addSection
   addSubsectionOf(view: EditorView, id: string, name: string): string | null {
+    // a header's menu, "Add subsection": a new last subsection of that section (one level deeper, after its existing
+    // subsections), with an empty line of its own and the cursor in it; the section unfolded
     const st = view.state.field(this.field, false); if (!st?.ready || !cleanName(name)) return null;
     const k = st.marks.findIndex(m => m.id === id); if (k < 0) return null;
     const level = st.marks[k]!.level + 1; if (level > 6) return null;
@@ -528,11 +551,11 @@ export class SectionMarkers {
     this.syncTwins(view); this.host.changed(view); view.focus();
     return nid;
   }
-  // the drawn place above the first section: a line opened there for the note's own text (the first section moves down),
-  // the cursor on it; a blank line after it when the first section's text starts with text (else Markdown would join the
-  // two into one paragraph, and Reading view would draw the section's header above both). Kept out of the undo history,
-  // like the shortcut (#234): the line break before a section cannot be deleted, so Undo could not take it back
   openOwnText(view: EditorView) {
+    // the drawn place above the first section: a line opened there for the note's own text, the cursor on it; a blank
+    // line after it when the first section's text starts with text (else Markdown would join the two into one
+    // paragraph). Kept out of the undo history, like the shortcut: the line break before a section cannot be deleted,
+    // so Undo could not take it back
     const st = view.state.field(this.field, false); if (!st?.ready || !st.marks.length) return false;
     const doc = view.state.doc, top = SectionMarkers.bodyStart(doc); if (st.marks[0]!.pos !== top || st.marks[0]!.entry) return false;
     const insert = top < doc.length && doc.lineAt(top).text.trim() ? '\n\n' : '\n';
@@ -542,6 +565,9 @@ export class SectionMarkers {
     this.log.push({ at: Date.now(), event: 'own-text', extra: { top } }); if (this.log.length > 100) this.log.shift();
     return true;
   }
-  // the section the cursor is in (for the commands), or null in the note's own text
-  current(view: EditorView): Mark | null { const st = view.state.field(this.field, false); if (!st?.ready) return null; const k = SectionMarkers.sectionAt(st.marks, view.state.selection.main.head); return k >= 0 && !st.marks[k]!.entry ? st.marks[k]! : null; }
+  current(view: EditorView): Mark | null {
+    // the section the cursor is in (for the commands), or null in the note's own text
+    const st = view.state.field(this.field, false); if (!st?.ready) return null; const k = SectionMarkers.sectionAt(st.marks, view.state.selection.main.head); return k >= 0 && !st.marks[k]!.entry ? st.marks[k]! : null;
+  }
+  // ==== END GROUP: Folding, subsections from the menu, the note's own text, the current section ====
 }

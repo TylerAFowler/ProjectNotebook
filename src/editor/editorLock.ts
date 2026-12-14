@@ -4,12 +4,11 @@ import { editorInfoField } from 'obsidian';
 import { StateField, StateEffect, EditorState, Prec } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 
-// =====================================================================================================
-// Locking a note's editors while a transaction changes the note (SQLite prototype, phase 3): the editor takes no typing
-// (not editable, read-only, and typing that still arrives is dropped), and gets the class pn-locked. Writes to the file
-// still reach it (Obsidian reloads the editor from the file). Every editor is tracked, so the transaction manager can
-// find the ones showing a note by its path.
-// =====================================================================================================
+// Locking a note's editors while a transaction changes the note.
+// ==== GROUP: Lock state ====
+// What: the lock effect and field; the user events dropped while locked
+// Kind: Editor extension (state)
+// Why grouped: what a locked editor is
 const setLock = StateEffect.define<boolean>();
 const lockField = StateField.define<boolean>({
   create: () => false,
@@ -23,8 +22,16 @@ const lockField = StateField.define<boolean>({
   ],
 });
 const USER_EVENTS = ['input', 'delete', 'move', 'undo', 'redo'];
+// ==== END GROUP: Lock state ====
 
+// ==== GROUP: Editor locks ====
+// What: every editor tracked; locked and unlocked by path
+// Kind: Editor extension
+// Why grouped: one class used by the transaction manager
 export class EditorLocks {
+  // a locked editor takes no typing (not editable, read-only, and typing that still arrives is dropped) and gets the
+  // class pn-locked. Writes to the file still reach it (Obsidian reloads the editor from the file). Every editor is
+  // tracked, so the transaction manager can find the ones showing a note by its path
   views = new Set<EditorView>();
   locked = new Map<string, number>(); // path -> how many running transactions hold it
   pathOf(v: EditorView) { return v.state.field(editorInfoField, false)?.file?.path ?? null; }
@@ -58,3 +65,4 @@ export class EditorLocks {
   }
   isLocked(path: string) { return this.locked.has(path); }
 }
+// ==== END GROUP: Editor locks ====

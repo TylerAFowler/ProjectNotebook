@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import { MarkdownRenderChild, Notice } from 'obsidian';
-import type { App, WorkspaceLeaf } from 'obsidian';
-import type { MaybeFileView } from '../components/TitledView';
-import { TaskForm } from '../forms/TaskForm';
-import type ProjectNotebook from '../ProjectNotebook';
-import { today } from '../shared/dates';
-import { nearView, addButton, shortDate } from './draw';
-
-
-// =====================================================================================================
-// The task list, by ID. Lists: home (a project's or area's top-level tasks), subtasks, meeting,
-// personOwns, personNotify, related, open, neededByOthers, heldUp, noHome, noOwner.
-// =====================================================================================================
+// Task: the task list drawn in pages (moved from views/TaskList.ts).
+// ==== GROUP: List types ====
+// What: a list's config, a wanted piece, a built piece, row options and spec
+// Kind: Definition (types)
+// Why grouped: what the list below is built from
 export interface ListConfig { list: string; name?: string; show?: string; empty?: string }
 // a piece the list shows: [key, signature, build]; it is built again only when the signature changes
 type Wanted = [key: string, sig: string, build: () => HTMLElement];
@@ -23,7 +15,14 @@ interface RowSpecification {
   context?: [string, boolean, boolean?]; restore?: string; proj?: string; archived?: boolean; owners?: [string, boolean]; block?: boolean; notify?: string;
   wait?: string; blocked?: boolean; due?: [string, boolean, true?]; isNextAction?: boolean; hasError?: boolean;
 }
+// ==== END GROUP: List types ====
+// ==== GROUP: Task list: life cycle and state ====
+// What: fields, load / unload, the leaf it is in, drill-down stack, show-done, update and placing pieces
+// Kind: Views (live list)
+// Why grouped: how the list stays in step with its tab
 export class TaskList extends MarkdownRenderChild {
+  // one list of tasks, chosen by `list`: home (a project's or area's top-level tasks), subtasks, meeting, personOwns,
+  // personNotify, related, open, neededByOthers, heldUp, noHome, noOwner
   declare plugin: ProjectNotebook; declare app: App; declare config: ListConfig; declare host: string | null; declare list: string; declare name: string; declare show: string;
   declare root: HTMLDivElement; declare rowElements: Map<string, Built>; declare rowsBox: HTMLDivElement | null; declare stack: string[]; declare rowCount: number;
   declare local: { stack: string[]; showDone: Map<string, boolean> }; declare leaf: WorkspaceLeaf | null; declare leafPath: string | null; declare showOther: boolean;
@@ -64,7 +63,7 @@ export class TaskList extends MarkdownRenderChild {
   setShowDone(level: string, on: boolean) { const k = this.stateKey(); if (k) this.plugin.showDone.set(k + '|' + level, on); else this.local.showDone.set(level, on); this.refreshSame(); }
   refreshSame() { const k = this.stateKey(); this.update(true); if (k) this.plugin.updateLive(c => c !== this && c.stateKey?.() === k); }
   update(force?: boolean) {
-    // a list hidden while empty has no height, so it never counts as near the view: it is computed anyway (TODO 114)
+    // a list hidden while empty has no height, so it never counts as near the view: it is computed anyway
     const hiddenEmpty = !!this.parentBlock && !this.rowCount && !this.stack.length;
     if (!force && !hiddenEmpty && !nearView(this.root)) { this.dirty = true; this.plugin.stats.skipped = (this.plugin.stats.skipped || 0) + 1; return; }
     this.dirty = false;
@@ -84,6 +83,11 @@ export class TaskList extends MarkdownRenderChild {
     for (const [key, cur] of [...store]) if (!keep.has(key)) { cur.element.remove(); store.delete(key); stats.removed++; G.removed++; }
     return prev;
   }
+// ==== END GROUP: Task list: life cycle and state ====
+  // ==== GROUP: Task list: computing rows ====
+  // What: patch the DOM; compute the head, rows and tail from the list rule
+  // Kind: Views (live list)
+  // Why grouped: what the list shows
   patch(m: { head: Wanted[]; rows: Wanted[]; tail: Wanted[] }) {
     if (!this.rowsBox) this.rowsBox = this.root.createDiv({ cls: 'pn-rows' });
     const headStore = this.headStore || (this.headStore = new Map()), tailStore = this.tailStore || (this.tailStore = new Map());
@@ -155,6 +159,11 @@ export class TaskList extends MarkdownRenderChild {
     }]);
     return { head, rows: out, tail };
   }
+  // ==== END GROUP: Task list: computing rows ====
+  // ==== GROUP: Task list: one row ====
+  // What: a row's spec, its drawing, Move up / down
+  // Kind: Views (row)
+  // Why grouped: everything about one task row
   rowSpec(t: string, o: RowOptions) {
     const plugin = this.plugin, fm = plugin.frontMatter(t), kids = plugin.children(t), done = kids.filter(k => plugin.isDone(k)).length;
     const s: RowSpecification = { id: t, title: plugin.titleOf(t), done: plugin.isDone(t), kids: kids.length, step: fm.kind === 'step', arrows: !!o.full, status: plugin.text(t, 'status') || '' };
@@ -214,4 +223,5 @@ export class TaskList extends MarkdownRenderChild {
     const lv = this.levelId(); if (plugin.isDone(list[j]!) && !this.getShowDone(lv)) this.setShowDone(lv, true);
     await plugin.moveInOrder(id, delta, via);
   }
+  // ==== END GROUP: Task list: one row ====
 }

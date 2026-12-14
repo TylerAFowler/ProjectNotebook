@@ -5,9 +5,18 @@ import { BUILT } from '../shared/constants';
 import { entriesOf } from '../shared/util';
 import type { SchemaJson, ObjectDefinition, RelationshipDefinition, RuleDefinition, LinkNotesDefinition } from './SchemaJson';
 
+// ==== GROUP: Constants and helpers ====
+// What: the schema version this plugin reads; a record check
+// Kind: Helpers
+// Why grouped: used by Schema.check
 const SCHEMA_VERSION = 1;
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+// ==== END GROUP: Constants and helpers ====
 
+// ==== GROUP: Schema ====
+// What: schema.json read and checked; lookups by type, interface, relationship, singleton, a property's values
+// Kind: Schema (definition reader)
+// Why grouped: one class over the schema
 export class Schema {
   raw: SchemaJson;
   objects: Record<ObjectName, ObjectDefinition>;
@@ -67,12 +76,17 @@ export class Schema {
     for (const [n, r] of Object.entries(rules)) if (!isRecord(r) || !['Constraint', 'Expectation'].includes(String(r.type))) bad.push(`rule ${n}: type "${isRecord(r) ? String(r.type) : ''}"`);
     return bad;
   }
-  // the object name of a `type:` value (read from a note, so anything)
-  nameOfType(type: unknown): ObjectName | null { return typeof type === 'string' ? this.byType.get(type) || null : null; }
+  nameOfType(type: unknown): ObjectName | null {
+    // the object name of a `type:` value (read from a note, so anything)
+    return typeof type === 'string' ? this.byType.get(type) || null : null;
+  }
   implements(name: string | null, iface: string) { return !!name && (name === iface || !!this.objects[name as ObjectName]?.implements.includes(iface)); }
   isRelationship(n: unknown): n is RelName { return typeof n === 'string' && Object.prototype.hasOwnProperty.call(this.relationships, n); }
   relationship(n: RelName) { return this.relationships[n]; }
   isSingleton(id: string): id is SingletonName { return Object.prototype.hasOwnProperty.call(this.singletons, id); }
-  // round 4, phase 4 (#239): a property's values as the schema lists them (its drop-down), [] when it lists none
-  valuesOf(name: ObjectName, attribute: string): string[] { return [...(this.objects[name]?.attributes.find(a => a.name === attribute)?.values ?? [])]; }
+  valuesOf(name: ObjectName, attribute: string): string[] {
+    // a property's values as the schema lists them (its drop-down), [] when it lists none
+    return [...(this.objects[name]?.attributes.find(a => a.name === attribute)?.values ?? [])];
+  }
 }
+// ==== END GROUP: Schema ====

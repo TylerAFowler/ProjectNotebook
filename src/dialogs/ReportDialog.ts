@@ -5,6 +5,10 @@ import type ProjectNotebook from '../ProjectNotebook';
 import { plural } from '../shared/util';
 import { addButton } from '../views/draw';
 
+// ==== GROUP: Report dialog ====
+// What: the Check references report and its row type
+// Kind: Views (dialog)
+// Why grouped: one class with its row type
 // a row of the Check references report
 export interface ReportRow { id: string; label?: string; rule: string; what: string; action?: [string, () => unknown] | null }
 export class ReportDialog extends Modal {
@@ -24,3 +28,4 @@ export class ReportDialog extends Modal {
     addButton(row, 'Copy the report', async () => { await navigator.clipboard.writeText(this.rows.map(r => `${r.id}\t${r.rule}\t${r.what}`).join('\n')); new Notice('Report copied'); });
   }
 }
+// ==== END GROUP: Report dialog ====

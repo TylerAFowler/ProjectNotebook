@@ -4,14 +4,17 @@ import { Modal, Notice } from 'obsidian';
 import type ProjectNotebook from '../ProjectNotebook';
 import { today, parsePast, moment } from '../shared/dates';
 
-// Round 4, phase 4 (decision 13): a log entry is an object (LogEntry): this is its form, made like any other object's.
-// New (from a task): title (required, #238), date in words with backfill and no future dates, type (the schema's values
-// for LogEntry.kind, #239), and its text; Enter saves, Shift+Enter for a new line. Edit (an existing entry): title, date
-// and type (its text is typed in its own note)
+// ==== GROUP: Log entry form ====
+// What: the LogEntry form: new (from a task) and edit
+// Kind: Views (form; LogEntry)
+// Why grouped: its values type and the form; candidate for Concept/LogEntry/Views/
 export interface LogValues { title: string; date: string; kind: string; text: string }
 export class LogForm extends Modal {
+  // new (from a task): title (required), date in words with backfill and no future dates, type (the schema's values for
+  // LogEntry.kind) and its text; Enter saves, Shift+Enter for a new line. Edit: title, date and type (its text is typed
+  // in its own note)
   plugin: ProjectNotebook; task: string; existing: string | null;
-  // round 5, phase 3 (#323): what follows a new entry made from its task's page (its region gets the cursor)
+  // what follows a new entry made from its task's page (its region gets the cursor)
   onAdded: ((id: string) => void) | null;
   constructor(plugin: ProjectNotebook, task: string, existing: string | null = null, onAdded: ((id: string) => void) | null = null) { super(plugin.app); this.plugin = plugin; this.task = task; this.existing = existing; this.onAdded = onAdded; }
   onOpen() {
@@ -53,3 +56,4 @@ export class LogForm extends Modal {
   }
   onClose() { this.contentEl.empty(); }
 }
+// ==== END GROUP: Log entry form ====

@@ -5,8 +5,12 @@ import type { Schema } from '../schema/Schema';
 import type { Store } from '../relationships/Store';
 import type { View, Edge } from '../relationships/types';
 
-// The vault as it is now, with the same reading interface as a transaction's overlay view
+// ==== GROUP: Store view ====
+// What: the vault as it is now, read like a transaction's overlay view
+// Kind: Rules engine (view)
+// Why grouped: one class
 export class StoreView implements View {
+  // the vault as it is now, with the same reading interface as a transaction's overlay view
   store: Store; schema: Schema;
   constructor(store: Store) { this.store = store; this.schema = store.schema; }
   exists(id: string | null | undefined) { return this.store.exists(id); }
@@ -18,3 +22,4 @@ export class StoreView implements View {
   incoming(rel: Edge['relationship'], id: string) { return this.store.inEdges(rel, id); }
   target(rel: Edge['relationship'], id: string) { return this.store.target(rel, id); }
 }
+// ==== END GROUP: Store view ====

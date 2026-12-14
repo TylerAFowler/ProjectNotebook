@@ -6,7 +6,10 @@ import { moment } from '../shared/dates';
 import { plural } from '../shared/util';
 import { addButton } from '../views/draw';
 
-// the Undo history: newest first; Undo on an action, Redo on an undo. Stays open after each one.
+// ==== GROUP: History dialog ====
+// What: the Undo history: newest first; Undo on an action, Redo on an undo; stays open after each one
+// Kind: Views (dialog)
+// Why grouped: one class
 export class HistoryDialog extends Modal {
   plugin: ProjectNotebook; busy: boolean;
   constructor(plugin: ProjectNotebook) { super(plugin.app); this.plugin = plugin; this.busy = false; }
@@ -24,3 +27,4 @@ export class HistoryDialog extends Modal {
   }
   onClose() { this.contentEl.empty(); }
 }
+// ==== END GROUP: History dialog ====

@@ -6,11 +6,15 @@ import { titleText } from '../Concept/propertyValues';
 import type { Store } from '../relationships/Store';
 import type { Schema } from './Schema';
 
-// Thin object classes over Obsidian's live metadata (no copies). Accessors are generated from the schema: each
-// relationship end gives its type a getter named after the end (`task.parent`, `task.owners`, `area.projects`), and
-// each attribute a getter in camelCase (`task.doneDate`).
-// The getters are added at run time per type and not typed (nothing in the plugin uses them yet).
+// ==== GROUP: Object classes ====
+// What: thin classes over Obsidian's metadata with getters made from the schema
+// Kind: Schema (runtime accessors; not used yet)
+// Why grouped: the class and its builder
 export class Obj {
+  // thin object classes over Obsidian's live metadata (no copies). Accessors are made from the schema: each
+  // relationship end gives its type a getter named after the end (`task.parent`, `task.owners`, `area.projects`), and
+  // each attribute a getter in camelCase (`task.doneDate`). Added at run time per type and not typed (nothing uses them
+  // yet)
   store: Store; id: string;
   constructor(store: Store, id: string) { this.store = store; this.id = id; }
   get file() { return this.store.file(this.id); }
@@ -37,3 +41,4 @@ export function buildAccessors(schema: Schema) {
   }
   return classes;
 }
+// ==== END GROUP: Object classes ====

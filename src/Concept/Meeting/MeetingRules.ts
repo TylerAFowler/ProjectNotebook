@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import type { Transaction } from '../../old_concepts/transactions/Transaction';
-import type { TransactionView } from '../../old_concepts/transactions/TransactionView';
-import { typeFits } from '../../Concept/propertyValues';
-import { today, moment } from '../../shared/dates';
-import { Constraint } from '../Rule';
-import type { RuleContext, Found } from '../Rule';
-
+// Meeting: its constraints and expectations (moved from rules/constraints and rules/expectations).
+// ==== GROUP: Constraints ====
+// What: a future meeting's record is locked
+// Kind: Rules (constraints)
+// Why grouped: the constraints that only concern meetings
 export class MeetingRecordLocked extends Constraint {
   check(v: TransactionView, transaction: Transaction, ctx: RuleContext) {
     // a date that cannot be read: whether the record is open cannot be told, so it is refused like a locked one
@@ -20,3 +18,11 @@ export class MeetingRecordLocked extends Constraint {
     return out;
   }
 }
+// ==== END GROUP: Constraints ====
+// ==== GROUP: Expectations ====
+// What: a meeting has a project or area
+// Kind: Rules (expectations)
+// Why grouped: the expectations that only concern meetings
+
+export const MeetingHasHome = hangingRule('Meetings with no project or area', isType('Meeting'), 'project or area');
+// ==== END GROUP: Expectations ====

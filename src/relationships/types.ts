@@ -4,6 +4,10 @@ import type { RelName, ObjectName } from '../schema/schema-types';
 import type { FrontMatter } from '../Concept/propertyValues';
 import type { Schema } from '../schema/Schema';
 
+// ==== GROUP: Edges and views ====
+// What: one stored link; a resolved link; the view rules read the vault through
+// Kind: Definition (types)
+// Why grouped: the relationship engine's shared shapes
 // one link between two objects, as stored: a pointer property on the From note (via null) or a link note (via its ID)
 export interface Edge { relationship: RelName; from: string; to: string | null; text: string; via: string | null; attributes: FrontMatter; bad?: boolean }
 export interface Resolved { to: string | null; text: string; bad?: boolean; typed?: boolean }
@@ -19,3 +23,4 @@ export interface View {
   incoming(rel: RelName, id: string): Edge[];
   target(rel: RelName, id: string): string | null;
 }
+// ==== END GROUP: Edges and views ====

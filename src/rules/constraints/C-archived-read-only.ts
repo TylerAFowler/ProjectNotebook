@@ -7,11 +7,14 @@ import { Constraint } from '../Rule';
 import type { Found } from '../Rule';
 import { StoreView } from '../StoreView';
 
-// Archived things are read-only for our actions: their own content (title, properties, body) cannot change. Links
-// are free, whichever side they are stored on: link notes, relationship pointers and their link attributes, the
-// archive mark itself, and link words rewritten after a title change (maintenance). Obsidian's own editor is not
-// blocked (the user, 5 Dec 2026). Deleting is not a content change.
+// ==== GROUP: C-archived-read-only ====
+// What: archived things are read-only for our actions
+// Kind: Rules (constraint)
+// Why grouped: one rule per file
 export class ArchivedReadOnly extends Constraint {
+  // their own content (title, properties, body) cannot change. Links are free, whichever side they are stored on: link
+  // notes, relationship pointers and their link attributes, the archive mark itself, and link words rewritten after a
+  // title change (maintenance). Obsidian's own editor is not blocked. Deleting is not a content change
   check(v: TransactionView, transaction: Transaction) {
     const out: Found[] = [], store = transaction.store, base = new StoreView(store);
     for (const c of transaction.changes.values()) {
@@ -26,3 +29,4 @@ export class ArchivedReadOnly extends Constraint {
     return out;
   }
 }
+// ==== END GROUP: C-archived-read-only ====

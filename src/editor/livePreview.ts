@@ -7,15 +7,18 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import type ProjectNotebook from '../ProjectNotebook';
 import { sectionOfSubpath } from '../Concept/Section';
 
-// ---------- Live Preview: bare [[ID]] (round 2: also [[ID.pnote]]) shown as the title while the cursor is elsewhere ----------
-// A rename writes only the renamed note, so open editors are told to redraw (redrawLivePreviewTitles).
-// Round 4, phase 3 (decision 12): a section link ([[ID.pnote#^<section ID>]]) shows the section's name now (a section
-// that is not there: "section not found", drawn as a broken link); in Source mode, where the link's text stays as typed,
-// the same words are drawn after it (muted, not clickable).
+// ==== GROUP: Live Preview titles ====
+// What: bare links shown as the title (section links as the section's name) while the cursor is elsewhere; redrawn after a rename
+// Kind: Editor extension (Live Preview)
+// Why grouped: one view plugin with its widgets
 const TITLES_CHANGED = StateEffect.define<null>();
 const LIVE_PREVIEW_VIEWS = new Set<EditorView>();
 export function redrawLivePreviewTitles() { for (const v of LIVE_PREVIEW_VIEWS) v.dispatch({ effects: TITLES_CHANGED.of(null) }); }
 export function livePreviewTitles(plugin: ProjectNotebook) {
+  // Live Preview: a bare [[ID]] or [[ID.pnote]] shown as the title while the cursor is elsewhere; a rename writes only
+  // the renamed note, so open editors are told to redraw (redrawLivePreviewTitles). A section link
+  // ([[ID.pnote#^<section ID>]]) shows the section's name now (not there: "section not found", drawn as a broken link);
+  // in Source mode, where the link's text stays as typed, the same words are drawn after it (muted, not clickable)
   class TitleWidget extends WidgetType {
     declare text: string; declare target: string; declare broken: boolean;
     constructor(text: string, target: string, broken = false) { super(); this.text = text; this.target = target; this.broken = broken; }
@@ -23,7 +26,7 @@ export function livePreviewTitles(plugin: ProjectNotebook) {
     toDOM() { const s = createSpan({ cls: 'cm-hmd-internal-link pn-lp-title' }); s.dataset.pnTarget = this.target; const a = s.createEl('a', { cls: 'internal-link' + (this.broken ? ' pn-link-broken' : ''), text: this.text, href: '#' }); a.onclick = e => { e.preventDefault(); void plugin.openId(this.target.split('#')[0]!.split('/').pop()!.replace(/\.pnote$/, ''), e.ctrlKey || e.metaKey); }; return s; }
     ignoreEvent() { return false; }
   }
-  // round 2, phase 4: Obsidian's own text of a link with words to a notebook note ([[ID.pnote|words]]) is marked pn-held:
+  // Obsidian's own text of a link with words to a notebook note ([[ID.pnote|words]]) is marked pn-held:
   // drawn and clickable as a link although Obsidian finds no file (as the Reading view's links, titleLink)
   const held = Decoration.mark({ class: 'pn-held' });
   class SourceWords extends WidgetType {
@@ -73,3 +76,4 @@ export function livePreviewTitles(plugin: ProjectNotebook) {
     destroy() { LIVE_PREVIEW_VIEWS.delete(this.view); }
   }, { decorations: v => v.decorations });
 }
+// ==== END GROUP: Live Preview titles ====

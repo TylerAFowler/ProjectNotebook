@@ -1,11 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// Areas: the projects in an area and the projects related to it.
-// Its methods are mixed into the plugin (ProjectNotebook).
+// Area: its definition (the schema.json entry as an object; not wired up).
 import type ProjectNotebook from '../../ProjectNotebook';
 
-export const AreaModel = {
-  // ---------- lists of objects ----------
-  projectsIn(area: string, includeArchived = false) { return this.byTitle(this.store.sources('ProjectInArea', area).filter(p => includeArchived || !this.archived(p))); },
-  relatedProjectsIn(area: string) { return this.byTitle(this.store.sources('ProjectRelatedTo', area)); },
-} satisfies ThisType<ProjectNotebook>;
+// ==== GROUP: Definition ====
+// What: Area's schema.json entry (objects.Area), copied as a TypeScript object
+// Kind: Definition
+// Why grouped: the concept's data shape in one place; not wired up (the plugin still reads schema.json)
+export const Area = {
+  type: 'area',
+  prefix: 'A-',
+  folder: 'Areas',
+  implements: ['IArchivable', 'IContainer', 'IWorkContainer'],
+  attributes: [
+    {
+      name: 'ordered',
+      type: 'checkbox',
+    },
+  ],
+  sections: ['What it covers', 'Projects', 'Routine work', 'Meetings', 'Knowledge'],
+  states: ['Active', 'Archived'],
+};
+// ==== END GROUP: Definition ====

@@ -5,26 +5,32 @@ import { plural } from '../shared/util';
 import { ask } from './AskDialog';
 import type { AskButton } from './AskDialog';
 
-// Archive and Restore: one question with the tree of parts, each a tick box. The boxes follow
-// the rule for now: a part whose every parent is being archived goes along (ticked, fixed); a part with another
-// active parent stays active, and can be ticked only if it can carry its own mark. Archive never changes links.
+// ==== GROUP: Archive dialog ====
+// What: Archive and Restore: one question with the tree of parts, each a tick box
+// Kind: Views (dialog)
+// Why grouped: one class
 export class ArchiveDialog {
+  // the boxes follow the rule: a part whose every parent is being archived goes along (ticked, fixed); a part with
+  // another active parent stays active, and can be ticked only if it can carry its own mark. Archive never changes
+  // links
   plugin: ProjectNotebook; root: string; kind: 'archive' | 'restore'; extra: Set<string>;
   constructor(plugin: ProjectNotebook, root: string, kind: 'archive' | 'restore') { this.plugin = plugin; this.root = root; this.kind = kind; this.extra = new Set(); }
-  // archive: everything archived once the root and the ticked parts are
   going() {
+    // archive: everything archived once the root and the ticked parts are
     const plugin = this.plugin, set = new Set([this.root, ...this.extra]); let grew = true;
     while (grew) { grew = false; for (const x of [...set]) for (const y of plugin.partsOf(x)) if (!set.has(y) && !plugin.archived(y) && plugin.parentsOf(y).every(p => set.has(p) || plugin.archived(p))) { set.add(y); grew = true; } }
     return set;
   }
-  // restore: the archived things holding it, nearest with an own mark (its parents, theirs…)
   holders(id: string, seen = new Set<string>()): string[] {
+    // restore: the archived things holding it, nearest with an own mark (its parents, theirs…)
     const plugin = this.plugin, out: string[] = [];
     for (const p of plugin.parentsOf(id)) { if (seen.has(p)) continue; seen.add(p); if (plugin.ownMark(p)) out.push(p); else if (plugin.archived(p)) out.push(...this.holders(p, seen)); }
     return [...new Set(out)];
   }
-  // the parts under the root with their own mark (they stay archived on Restore unless ticked)
-  markedParts() { const plugin = this.plugin, out: string[] = [], seen = new Set([this.root]); const walk = (x: string) => { for (const y of plugin.partsOf(x)) { if (seen.has(y)) continue; seen.add(y); if (plugin.ownMark(y)) out.push(y); walk(y); } }; walk(this.root); return out; }
+  markedParts() {
+    // the parts under the root with their own mark (they stay archived on Restore unless ticked)
+    const plugin = this.plugin, out: string[] = [], seen = new Set([this.root]); const walk = (x: string) => { for (const y of plugin.partsOf(x)) { if (seen.has(y)) continue; seen.add(y); if (plugin.ownMark(y)) out.push(y); walk(y); } }; walk(this.root); return out;
+  }
   async open() { return this.kind === 'archive' ? this.openArchive() : this.openRestore(); }
   rowFor(box: HTMLElement, id: string, depth: number, state: { ticked: boolean; fixed?: boolean; note?: string }, onTick: (on: boolean) => void) {
     const plugin = this.plugin, l = box.createEl('label', { cls: 'pn-archrow' + (state.fixed ? ' is-fixed' : '') }); l.style.paddingLeft = `${depth * 1.2}em`;
@@ -41,7 +47,7 @@ export class ArchiveDialog {
       const seen = new Set([root]);
       const walk = (x: string, depth: number) => {
         for (const y of plugin.byTitle(plugin.partsOf(x))) {
-          // round 4, phase 4: log entries go with their task and are not listed (UNLISTED)
+          // log entries go with their task and are not listed (UNLISTED)
           if (seen.has(y) || !plugin.listed(y) || (plugin.archived(y) && !go.has(y))) continue; seen.add(y);
           if (go.has(y) && !this.extra.has(y)) { this.rowFor(box, y, depth, { ticked: true, fixed: true, note: 'goes with it' }, () => { }); walk(y, depth + 1); continue; }
           const can = plugin.canOwnMark(y), others = plugin.parentsOf(y).filter(p => !go.has(p) && !plugin.archived(p));
@@ -82,3 +88,4 @@ export class ArchiveDialog {
     return plugin.applyArchive('restore', root, [root, ...picked, ...(a === 'also' ? st : [])]);
   }
 }
+// ==== END GROUP: Archive dialog ====

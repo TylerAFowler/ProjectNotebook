@@ -1,22 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// =====================================================================================================
-// Round 2, phase 4 (decision 6): a typed `[[` opens our own link list instead of Obsidian's, in every editor (our view
-// and Obsidian's Markdown view, Live Preview and Source mode). A CodeMirror input handler (public: registerEditorExtension)
-// sees the second `[` before Obsidian does, takes the first `[` (and the `]` bracket pairing added) out and opens the list.
-//   - The list: the notebook's notes from the database (closed ones too; titles and aliases), then every other file of
-//     the vault (aliases of Markdown notes too).
-//   - Chosen: a notebook note is linked by ID only, `[[ID.pnote]]` (its title is drawn); any other file as Obsidian's own
-//     list would write it (`generateMarkdownLink`, the user's link settings).
-//   - `Name#` / `Name#^` (also `Name^`; no name: the note typed in): for a notebook note, its headings / blocks with an ID, read from its text (the
-//     open file if it has one, else the database); for any other file the text goes back into the note (`[[Name#…`, the
-//     `#…` as typing) and Obsidian's own list takes over.
-//   - Round 4, phase 3 (decision 12): `Name#` on a notebook note (and `#` alone in one) lists its sections first (as the
-//     plugin has them now: an open editor's, else the database's), then any heading lines left in its text; a section
-//     chosen is linked by ID only, `[[ID.pnote#^<section ID>]]` (its name is drawn, so a rename breaks nothing).
-//   - Escape (or a click outside): `[[` and what was typed go back, as typed; the next key opens Obsidian's list.
-//   - `![[` (embeds) is left to Obsidian.
-// =====================================================================================================
+// Our own link list: a typed `[[` opens it instead of Obsidian's, in every editor.
 import { SuggestModal, TFile, editorInfoField, prepareFuzzySearch, renderMatches } from 'obsidian';
 import type { SearchMatches } from 'obsidian';
 import { Prec } from '@codemirror/state';
@@ -27,15 +11,24 @@ import type { FoundRow } from '../palettes/rank';
 import { PNOTE } from '../shared/constants';
 import { toArray } from '../shared/util';
 
+// ==== GROUP: Pick type ====
+// What: what the list offers: a note, a file, a section, a heading, a block
+// Kind: Definition (type)
+// Why grouped: one union
 type Pick =
   | { kind: 'note'; id: string; row: FoundRow; score: number }
   | { kind: 'file'; file: TFile; label: string; alias: string | null; matches: SearchMatches | null; score: number }
   | { kind: 'section'; id: string; section: string; name: string; level: number; matches: SearchMatches | null }
   | { kind: 'heading'; id: string; heading: string; level: number; matches: SearchMatches | null }
   | { kind: 'block'; id: string; block: string; text: string; matches: SearchMatches | null };
+// ==== END GROUP: Pick type ====
 
-// the headings and the blocks with an ID of a note's text (properties left out)
+// ==== GROUP: Outline of a text ====
+// What: the headings and blocks with an ID of a note's text
+// Kind: Helpers (pure)
+// Why grouped: used by the list for `Name#` / `Name^`
 export function outline(text: string) {
+  // the headings and the blocks with an ID of a note's text (properties left out)
   const lines = text.split('\n'), headings: { heading: string; level: number; line: number }[] = [], blocks: { block: string; text: string; line: number }[] = [];
   let i = 0, fence = false;
   if (lines[0] === '---') { for (i = 1; i < lines.length && lines[i] !== '---'; i++); i++; }
@@ -48,8 +41,15 @@ export function outline(text: string) {
   }
   return { headings, blocks, lines };
 }
+// ==== END GROUP: Outline of a text ====
 
+// ==== GROUP: The `[[` catcher ====
+// What: the CodeMirror input handler that opens our list
+// Kind: Editor extension
+// Why grouped: one handler
 export function linkCatcher(plugin: ProjectNotebook) {
+  // a CodeMirror input handler (public: registerEditorExtension) sees the second `[` before Obsidian does, takes the
+  // first `[` (and the `]` bracket pairing added) out and opens the list; `![[` (embeds) is left to Obsidian
   return Prec.high(EditorView.inputHandler.of((view, from, to, text) => {
     if (text !== '[' || from !== to || from < 1) return false;
     const doc = view.state.doc;
@@ -64,8 +64,19 @@ export function linkCatcher(plugin: ProjectNotebook) {
     return true;
   }));
 }
+// ==== END GROUP: The `[[` catcher ====
 
+// ==== GROUP: Link list ====
+// What: the list: notes from the database then other files; `Name#` / `Name^` sections, headings and blocks; the link written; Escape puts the typing back
+// Kind: Views (palette)
+// Why grouped: one SuggestModal
 export class LinkPicker extends SuggestModal<Pick> {
+  // the notebook's notes from the database (closed ones too; titles and aliases), then every other file of the vault. A
+  // notebook note is linked by ID only, `[[ID.pnote]]` (its title is drawn); any other file as Obsidian's own list
+  // would write it (generateMarkdownLink). `Name#` / `Name^` (no name: the note typed in): for a notebook note its
+  // sections first (as the plugin has them now), then heading lines and blocks with an ID read from its text; a section
+  // chosen is linked by ID only, `[[ID.pnote#^<section ID>]]`. For any other file the text goes back into the note and
+  // Obsidian's own list takes over. Escape (or a click outside): `[[` and what was typed go back, as typed
   plugin: ProjectNotebook; view: EditorView; at: number; autoClose: boolean; source: string; done = false;
   constructor(plugin: ProjectNotebook, view: EditorView, at: number, autoClose: boolean, source: string) {
     super(plugin.app); this.plugin = plugin; this.view = view; this.at = at; this.autoClose = autoClose; this.source = source;
@@ -74,9 +85,9 @@ export class LinkPicker extends SuggestModal<Pick> {
     this.inputEl.addEventListener('input', () => this.handBackIfFile());
     this.modalEl.addClass('pn-link-list');
   }
-  // the note or file the text before # or ^ names: the first match, as Obsidian's list takes the typed name
-  // no name (`#…` right after [[): the note the link is typed in
   target(name: string): Pick | null {
+    // the note or file the text before # or ^ names: the first match, as Obsidian's list takes the typed name; no name
+    // (`#…` right after [[): the note the link is typed in
     if (!name.trim()) { const f = this.app.vault.getAbstractFileByPath(this.source); if (!(f instanceof TFile)) return null; return this.isNotebookFile(f) ? { kind: 'note', id: f.basename, row: { id: f.basename, proj: null }, score: 0 } : { kind: 'file', file: f, label: f.basename, alias: null, matches: null, score: 0 }; }
     return this.items(name).find(p => p.kind === 'note' || p.kind === 'file') ?? null;
   }
@@ -103,10 +114,15 @@ export class LinkPicker extends SuggestModal<Pick> {
     const files = out.filter(p => p.kind === 'file').sort((a, b) => (b as { score: number }).score - (a as { score: number }).score);
     return [...out.filter(p => p.kind === 'note'), ...files].slice(0, 50);
   }
-  // a .pnote of a note the database holds is listed once, as that note
-  isNotebookFile(f: TFile) { return f.extension === PNOTE && this.plugin.workingCopies.inDatabase(f.basename); }
-  // a Markdown note named by an ID (the plugin's pages, types outside the prototype) by its title, other files by name
-  labelOf(f: TFile) { if (f.extension !== 'md') return f.name; const t: unknown = this.app.metadataCache.getFileCache(f)?.frontmatter?.title; return typeof t === 'string' && t.trim() && (this.plugin.isOurs(f.basename) || this.plugin.store.schema.idRe.test(f.basename)) ? t : f.basename; }
+  isNotebookFile(f: TFile) {
+    // a .pnote of a note the database holds is listed once, as that note
+    return f.extension === PNOTE && this.plugin.workingCopies.inDatabase(f.basename);
+  }
+  labelOf(f: TFile) {
+    // a Markdown note named by an ID (the plugin's pages, types outside the prototype) by its title, other files by
+    // name
+    if (f.extension !== 'md') return f.name; const t: unknown = this.app.metadataCache.getFileCache(f)?.frontmatter?.title; return typeof t === 'string' && t.trim() && (this.plugin.isOurs(f.basename) || this.plugin.store.schema.idRe.test(f.basename)) ? t : f.basename;
+  }
   getSuggestions(q: string): Pick[] {
     const sp = this.split(q); if (!sp) return this.items(q);
     const tg = this.target(sp.name);
@@ -136,8 +152,8 @@ export class LinkPicker extends SuggestModal<Pick> {
     if (p.kind === 'block') return `[[${p.id}.${PNOTE}#^${p.block}]]`;
     return this.app.fileManager.generateMarkdownLink(p.file, this.source, '', p.alias ?? (p.file.extension === 'md' ? p.file.basename : undefined));
   }
-  // the text goes in where the [[ was; the editor gets the focus back
   put(text: string, cursor = text.length) {
+    // the text goes in where the [[ was; the editor gets the focus back
     const v = this.view, at = Math.min(this.at, v.state.doc.length);
     // not marked as typing: Obsidian's list opens only on typing, so nothing opens until the next key
     v.dispatch({ changes: { from: at, to: at, insert: text }, selection: { anchor: at + cursor } });
@@ -145,8 +161,8 @@ export class LinkPicker extends SuggestModal<Pick> {
   }
   selectSuggestion(p: Pick, evt: MouseEvent | KeyboardEvent) { this.done = true; super.selectSuggestion(p, evt); }
   onChooseSuggestion(p: Pick) { const l = this.linkFor(p); this.plugin.note('link-inserted', { link: l }); this.put(l); }
-  // Name# or Name^ on a file that is not a notebook note: Obsidian's own list answers headings and blocks
   handBackIfFile() {
+    // Name# or Name^ on a file that is not a notebook note: Obsidian's own list answers headings and blocks
     if (this.done) return;
     const sp = this.split(this.inputEl.value); if (!sp) return;
     const tg = this.target(sp.name); if (!tg || tg.kind !== 'file') return;
@@ -169,3 +185,4 @@ export class LinkPicker extends SuggestModal<Pick> {
     this.plugin.note('link-list-escaped', { text: head });
   }
 }
+// ==== END GROUP: Link list ====

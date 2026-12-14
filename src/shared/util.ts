@@ -2,6 +2,10 @@
 // Copyright 2026 Tyler Fowler
 import { getIconIds } from 'obsidian';
 
+// ==== GROUP: Small helpers ====
+// What: sleep, escaping, lists, IDs from paths, plurals, text, typed keys, icons
+// Kind: Helpers
+// Why grouped: small things used everywhere
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const toArray = (v: unknown): unknown[] => Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : [v];
@@ -14,3 +18,4 @@ export const normalizeText = (s: string | null | undefined) => (s ?? '').toLower
 export const keysOf = <K extends string>(o: Partial<Record<K, unknown>>) => Object.keys(o) as K[];
 export const entriesOf = <K extends string, V>(o: Partial<Record<K, V>>) => Object.entries(o) as [K, V][];
 export function iconOr(...names: [string, ...string[]]): string { try { const ids = new Set(getIconIds()); return names.find(n => ids.has(n) || ids.has('lucide-' + n)) || names[names.length - 1]!; } catch { return names[0]; } }
+// ==== END GROUP: Small helpers ====

@@ -12,11 +12,14 @@ import { TYPE_LABEL } from '../shared/constants';
 import { plural } from '../shared/util';
 
 export const IContainerModel = {
-  // ---------- containers and the archive (IContainer) ----------
-  // Move contents to… (IContainer): each part's link to this container is replaced by a link to the target when the
-  // relationship takes it; its other parents stay; a part already in the target just loses this link. Related links
-  // are not moved. Action items that use the meeting's projects follow their meeting.
+  // ==== GROUP: Move contents ====
+  // What: move a container's contents to another container, with its picker
+  // Kind: Operations and UI action (interface)
+  // Why grouped: the Move contents to… path
   moveContentsIn(transaction: Transaction, id: string, target: string) {
+    // each part's link to this container is replaced by a link to the target when the relationship takes it; its other
+    // parents stay; a part already in the target just loses this link. Related links are not moved. Action items that
+    // use the meeting's projects follow their meeting
     const tn = this.nameOf(target), moved: { relationship: RelName; id: string }[] = [];
     for (const [rn, r] of Object.entries(this.store.schema.relationships) as [RelName, RelationshipDefinition][]) {
       if (r.kind !== 'Composition' || r.storage.form !== 'LinkNote' || !r.to.types.includes(this.nameOf(id)!)) continue;
@@ -39,15 +42,20 @@ export const IContainerModel = {
   pickContainerFor(id: string, title: string, then: (target: string) => unknown) {
     new PickPalette(this, this.containers(['Project', 'Area']).filter(c => c !== id).map(c => ({ label: this.titleOf(c), sub: TYPE_LABEL[this.nameOf(c)!], id: c })), title, it => then(it.id!)).open();
   },
-  // what "Delete everything" deletes: the container, and every part whose parents are all being deleted (repeated
-  // down the tree); parts with another parent only lose the link ("Same only home rule for everything")
+  // ==== END GROUP: Move contents ====
+  // ==== GROUP: Delete a container ====
+  // What: what "Delete everything" deletes; the delete dialog; finishing the delete
+  // Kind: Operations (interface)
+  // Why grouped: the container delete path
   deleteSet(id: string) {
+    // what "Delete everything" deletes: the container, and every part whose parents are all being deleted (repeated
+    // down the tree); parts with another parent only lose the link
     const set = new Set([id]); let grew = true;
     while (grew) { grew = false; for (const x of [...set]) for (const y of this.partsOf(x)) if (!set.has(y) && this.parentsOf(y).every(p => set.has(p))) { set.add(y); grew = true; } }
     return set;
   },
-  // the IContainer delete dialog: Move its contents to… · Archive · Delete everything · Back
   async deleteContainer(id: string) {
+    // Move its contents to… · Archive · Delete everything · Back
     const name = this.titleOf(id), set = this.deleteSet(id), gone = [...set].filter(x => x !== id), keep = this.partsOf(id).filter(x => !set.has(x));
     const count = (ids: string[]) => { const by: Record<string, number> = {}; for (const x of ids) { const n = TYPE_LABEL[this.nameOf(x)!] || 'note'; by[n] = (by[n] || 0) + 1; } return Object.entries(by).map(([n, k]) => plural(k, n, n.endsWith('y') ? n.slice(0, -1) + 'ies' : undefined)).join(', '); };
     const what = [gone.length && `It holds ${count(gone)} only here.`, keep.length && `${count(keep)} also in other places keep those.`].filter(Boolean).join(' ') || 'It is empty.';
@@ -72,4 +80,5 @@ export const IContainerModel = {
     await this.refreshTrash();
     this.choiceNotice(`Deleted ${name}${moved ? '; its contents were moved' : ''}.`, [['Undo', () => this.undoLast()]], 10000);
   },
+  // ==== END GROUP: Delete a container ====
 } satisfies ThisType<ProjectNotebook>;

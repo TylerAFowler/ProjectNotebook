@@ -14,6 +14,10 @@ import { RequirementHasHome } from './expectations/E-requirement-has-home';
 import { TaskHasOwner } from './expectations/E-task-has-owner';
 import { UniqueTitle } from './expectations/E-unique-title';
 
+// ==== GROUP: Expectation registry ====
+// What: every expectation class by its rule ID
+// Kind: Wiring (registry)
+// Why grouped: the one list the rules engine reads
 export const EXPECTATIONS: Partial<Record<RuleId, new (id: RuleId, def: RuleDefinition) => Expectation>> = {
   'E-task-has-home': TaskHasHome,
   'E-project-in-area': ProjectInArea,
@@ -25,3 +29,4 @@ export const EXPECTATIONS: Partial<Record<RuleId, new (id: RuleId, def: RuleDefi
   'E-task-has-owner': TaskHasOwner,
   'E-unique-title': UniqueTitle,
 } satisfies Partial<Record<ExpectationId, unknown>>;
+// ==== END GROUP: Expectation registry ====

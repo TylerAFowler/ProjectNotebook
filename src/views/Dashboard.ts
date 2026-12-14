@@ -14,7 +14,10 @@ import { drawPropErrors, linksTo, addButton, archiveSplit, projectRow, emptyHint
 import type { Row, DrawnValue } from './draw';
 
 
-// ---------- the object pages ----------
+// ==== GROUP: Object page: the drawn block ====
+// What: the block at the top of every object's page: property errors, the facts line, then each type's parts
+// Kind: Views (combined: one branch per concept)
+// Why grouped: one entry point that dispatches on the type; each `if (name === …)` branch is a candidate for that concept's Views/
 export function Dashboard(block: Block) {
   const plugin = block.plugin, id = block.id, name = plugin.nameOf(id);
   if (!name) {
@@ -25,11 +28,11 @@ export function Dashboard(block: Block) {
   }
   // property errors first (never dismissed)
   block.part(null, () => { const es = plugin.propErrors(id); return es.length ? es : null; }, (es, el) => drawPropErrors(plugin, id, es, el), { className: 'pn-errbar' });
-  // the line under the title: where it is, the facts, the actions (every type)
+  // the line under the title: where it is, the facts, the actions
   block.part(null, () => factsSpecification(plugin, id), (s, el) => drawFacts(plugin, id, s, el), { className: 'pn-facts' });
-  // (round 5, phase 3, decision 3: a task's log entries are regions of its page after its sections, not a list here)
+  // a task's log entries are drawn after its sections (editor / Reading view), not as a list here
   if (name === 'Task') { block.list('Subtasks', { list: 'subtasks' }); return; }
-  // round 4, phase 4: a log entry's page is its facts line (its task, date, type) above its text
+  // a log entry's page is its facts line (its task, date, type) above its text
   if (name === 'LogEntry') return;
   if (name === 'Project') {
     block.part(null, () => projectTop(plugin, id), (s, el) => drawProjectTop(plugin, id, s, el), { className: 'pn-nextbox' });
@@ -74,22 +77,21 @@ export function Dashboard(block: Block) {
   }
   // knowledge items: the facts line is all
 }
-// a part for a type outside the SQLite prototype (PLAN, SQLite prototype, decision 3)
+// ==== END GROUP: Object page: the drawn block ====
+// ==== GROUP: Prototype gaps ====
+// What: whether a type is in the database; the placeholder part for one that is not
+// Kind: Helpers (views)
+// Why grouped: both mark what the SQLite prototype leaves out
 export const inPrototype = (name: string) => IN_DATABASE.includes(name);
-export function notInPrototype(block: Block, heading: string | null) { block.part(heading, () => ({ out: true }), (s, el) => { el.createDiv({ cls: 'pn-empty pn-not-in-prototype', text: `${heading ?? 'This page'}: ${NOT_IN_PROTOTYPE}` }); }); }
-function meetingsPart(block: Block, host: string) {
-  const plugin = block.plugin;
-  if (!inPrototype('Meeting')) { notInPrototype(block, 'Meetings'); return; }
-  block.part('Meetings', () => { const a = archiveSplit(block, 'meetings', plugin.meetingsOf(host)), ms = a.ids, now = today(), g = meetingGroups(plugin, ms, now); return { a, up: g.up, past: g.past.slice(0, 10), more: Math.max(0, g.past.length - 10), bad: g.bad }; }, (s, el, part) => {
-    const row = (m: string): Row => ({ id: m, cells: [readValue(plugin, m, 'date', formatDate), { id: m }, String(plugin.store.sources('TaskFromMeeting', m).filter(t => !plugin.isDone(t)).length || '')] });
-    if (!s.up.length && !s.past.length && !s.bad.length) emptyHint(plugin, el, 'No meetings yet.', '+ New meeting', () => plugin.openNewForm('Meeting', { homes: [host] }));
-    if (s.up.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Coming up' }); drawTable(plugin, el, ['Date', 'Meeting', 'Open action items'], s.up.map(row), part); }
-    if (s.past.length) { el.createDiv({ cls: 'pn-ngroup', text: 'Past' }); drawTable(plugin, el, ['Date', 'Meeting', 'Open action items'], s.past.map(row), part); if (s.more) el.createDiv({ cls: 'pn-sub', text: `and ${s.more} older (Meetings page)` }); }
-    if (s.bad.length) { el.createDiv({ cls: 'pn-ngroup', text: "Date can't be read" }); drawTable(plugin, el, ['Date', 'Meeting', 'Open action items'], s.bad.map(row), part); }
-    archiveSwitch(block, 'meetings', el, s.a);
-    if (s.up.length || s.past.length || s.bad.length) addButton(el, '+ New meeting', () => plugin.openNewForm('Meeting', { homes: [host] }), 'pn-add');
-  });
+export function notInPrototype(block: Block, heading: string | null) {
+  // a type outside the SQLite prototype: a placeholder part saying so
+  block.part(heading, () => ({ out: true }), (s, el) => { el.createDiv({ cls: 'pn-empty pn-not-in-prototype', text: `${heading ?? 'This page'}: ${NOT_IN_PROTOTYPE}` }); });
 }
+// ==== END GROUP: Prototype gaps ====
+// ==== GROUP: Knowledge part ====
+// What: the Knowledge part on project and area pages
+// Kind: Views (page part; knowledge types)
+// Why grouped: the knowledge types have no concept folder yet, so it stays here
 function knowledgePart(block: Block, host: string) {
   const plugin = block.plugin;
   if (!KNOWLEDGE.some(inPrototype)) { notInPrototype(block, 'Knowledge'); return; }
@@ -101,16 +103,11 @@ function knowledgePart(block: Block, host: string) {
     addButton(el, '+ Add knowledge', e => plugin.knowledgeMenu(e, { homes: [host] }), 'pn-add');
   });
 }
-function projectTop(plugin: ProjectNotebook, id: string) { const na = plugin.nextAction(id); return { na: na ? [na.id, plugin.titleOf(na.id), na.picked] as [string, string, boolean] : null, left: readValue(plugin, id, 'left_off'), leftOn: readValue(plugin, id, 'left_off_on', shortDate), arch: plugin.archived(id) }; }
-function drawProjectTop(plugin: ProjectNotebook, id: string, s: ReturnType<typeof projectTop>, el: HTMLElement) {
-  const a = el.createDiv(); a.createSpan({ cls: 'pn-k', text: 'Next action: ' });
-  if (s.na) { linkTo(plugin, a, s.na[0], s.na[1]); a.createSpan({ cls: 'pn-sub', text: s.na[2] ? '  (picked)' : '  (worked out from the order)' }); } else a.appendText('nothing open');
-  addButton(a, s.na?.[2] ? 'Change or clear' : 'Pick', () => plugin.pickNextAction(id), 'pn-tbtn');
-  const b = el.createDiv(); b.createSpan({ cls: 'pn-k', text: 'Where I left off: ' });
-  if (s.left) drawValue(b, s.left); else b.appendText('—'); if (s.leftOn) { const sp = b.createSpan({ cls: 'pn-sub', text: '  (' }); drawValue(sp, s.leftOn); sp.appendText(')'); }
-  if (!s.arch && !Array.isArray(s.left)) addButton(b, 'Write', () => new TextDialog(plugin, `Where I left off: ${plugin.titleOf(id)}`, s.left as string, v => plugin.writeLeftOff(id, v)).open(), 'pn-tbtn');
-}
-// the facts line for every type, plus the actions
+// ==== END GROUP: Knowledge part ====
+// ==== GROUP: Facts line ====
+// What: the line under the title for every type: its facts (specification, then drawing) and the action buttons
+// Kind: Views (combined: one branch per concept)
+// Why grouped: one part, built in two steps; per-type branches inside both functions
 interface Facts {
   objectName: ObjectName | null; archived: boolean; ownMark: boolean; holders?: string[]; homes?: string[]; derived?: boolean; ancestors?: string[]; gone?: [string, string];
   owners?: string[]; notify?: string[]; related?: string[]; meeting?: string | null; count?: string; positions?: string; splitOrBlock?: string | null; status?: string;
@@ -178,3 +175,4 @@ function drawFacts(plugin: ProjectNotebook, id: string, s: Facts, box: HTMLEleme
   if ((KNOWLEDGE as readonly unknown[]).includes(n)) addButton(act, 'Related to…', () => plugin.pickKnowledgeFor(id));
   addButton(act, '⋯', e => plugin.objectMenu(id, e));
 }
+// ==== END GROUP: Facts line ====

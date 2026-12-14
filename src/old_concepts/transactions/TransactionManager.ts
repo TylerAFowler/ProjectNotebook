@@ -1,39 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// =====================================================================================================
-// The transaction manager on SQLite (prototype, phase 3). One instance (plugin.transactions) and a queue: one
-// transaction at a time, in the order they were asked for. Each one:
-//   1. locks the editors of the notes it changes (no typing into them while it runs) and saves every open editor with
-//      unsaved typing (so what was typed is read, not overwritten);
-//   2. checks the constraints before any write (the rules engine; then SQLite's own constraints at the write);
-//   3. works out each note's text as the action leaves it, and the database rows that text stands for;
-//   4. writes the rows, the history entry (for Undo) and a "notes to write" mark in ONE SQLite transaction: all or
-//      nothing. The database is the truth from here;
-//   5. writes the notes from it. A note that cannot be written (the system trash refuses it) undoes the whole action
-//      (the notes put back, the rows and history entry removed in one SQLite transaction). A crash while the notes are
-//      written leaves the mark: at the next start the notes are written again from the history entry (rolled forward).
-// It returns a result and shows nothing: the frontend (the plugin's callers) turns results into notices.
-// Undo and Redo come from the history table: an action is undone only if its rows and notes are still as it left them;
-// Redo is the undo of the undo.
-// Phase 4: the plugin reads the database (the store is reloaded from it right after each commit).
-// Phase 5 (working copies, WorkingCopies): a note's file exists only while a tab shows it. A transaction works out a
-// note's text from its file when it has one, else from the database; after the commit only the notes that have a file
-// (and pages and other notes the database does not hold) are written. Typed changes are imported by WorkingCopies
-// through this queue (importRows), outside the Undo history.
-// Round 2, phase 3: a note's file is a long-running transaction (EF's change tracker). Saves are checked, not
-// committed; a working copy is committed (commitText: its rows, one history entry = one Undo step, no note written) when
-// its last tab closes, at start-up for files left over, and here before any action that changes it (runNow: the flush,
-// then the pending files of the notes it changes, then the action). Undo does not commit first: a note with pending
-// changes is "changed since". A transaction marked `pending` (the plugin's own follow-ups to typing: aliases and heading
-// after a title typed in the properties, the done date) edits open notes' files only, like typing.
-// Round 3, phase 3 (decisions 5, 6): per piece. An action works on the database's note (never the file); before it, only
-// the pending pieces of an open note that the action also changes are committed (WorkingCopies.commitTouched; a delete
-// commits them all, so its history entry holds them). After the rows are written, the pieces the database changed are
-// written into each open note's file in place (WorkingCopies.patch), never its whole text. Undo / Redo the same: refused
-// only when a piece they would change has typing not committed yet ("typed"); typing in other pieces is kept. Undo of a
-// create removes the note with its file and the typing in it. The object rows' `body` is SQLite's search cache (kept
-// from the sections): it is left out of every history step.
-// =====================================================================================================
+// The transaction manager on SQLite: one transaction at a time; rows, history and notes; Undo / Redo; crash recovery.
 import { MarkdownView, FileSystemAdapter, TFile, stringifyYaml, parseYaml, getFrontMatterInfo } from 'obsidian';
 import * as nodeFs from 'fs';
 import { NOT_REMOVED } from '../../shared/constants';
@@ -54,16 +21,20 @@ import { TrashFailed } from './errors';
 import type { Transaction } from './Transaction';
 import type { Change, Problem } from './types';
 
+// ==== GROUP: Steps, results and helpers ====
+// What: note and row steps and their write order, other notes, history changes, results, history entries; row comparison; SQLite refusals as problems
+// Kind: Definition (types) and helpers
+// Why grouped: the shapes and small functions the manager uses
 // a note's text before and after (null = no file); a row's before and after (null = no row), by table and key
 export interface NoteStep { id: string; path: string; before: string | null; after: string | null }
 export interface RowStep { t: string; k: Row; b: Row | null; a: Row | null }
 // row steps in the order they are written: link rows removed first (Associations before Compositions), then object rows
-// removed, objects written, links written (an action's plan; round 3, phase 4: a commit's steps too). Stable otherwise
+// removed, objects written, links written (an action's plan, a commit's steps too). Stable otherwise
 function sortSteps<S extends { a: Row | null; rank: number }>(steps: S[]): S[] {
   const group = (s: S) => s.a === null ? (s.rank >= 0 ? 0 : 1) : (s.rank >= 0 ? 3 : 2);
   return steps.sort((x, y) => group(x) - group(y) || (group(x) === 0 ? y.rank - x.rank : x.rank - y.rank));
 }
-// another note a commit changes (round 3, phase 4): its text before and after (the database's) and the rows it stands for
+// another note a commit changes: its text before and after (the database's) and the rows it stands for
 export interface OtherNote { id: string; path: string; before: string; after: string; rows: TableRow[] }
 // what the history table's `changes` holds (as JSON text)
 export interface Changes { rows: RowStep[]; notes: NoteStep[] }
@@ -75,7 +46,7 @@ export type Result =
   | { ok: false; why: 'refused'; problems: Problem[] }                      // a constraint (the rules engine or SQLite)
   | { ok: false; why: 'failed'; title: string; error: string; trashFailed: boolean; rollback: Rollback; entry?: Entry } // nothing kept
   | { ok: false; why: 'changed'; title: string; what: string; entry: Entry } // Undo / Redo: changed since
-  | { ok: false; why: 'typed'; title: string; what: string; pieces: string[]; entry: Entry } // Undo / Redo: a piece it changes has typing not committed (round 3, phase 3)
+  | { ok: false; why: 'typed'; title: string; what: string; pieces: string[]; entry: Entry } // Undo / Redo: a piece it changes has typing not committed
   | { ok: false; why: 'nothing' };                                          // nothing to undo / redo
 // the old journal's history entry shape (HistoryDialog, the check scripts)
 export interface HistoryEntry { id: string; title: string; at: string; kind: string; undoOf: string | null; steps: { path: string; before: string | null; after: string | null }[]; undoneBy?: string }
@@ -94,10 +65,31 @@ export function problemOf(e: unknown): Problem | null {
   for (const [re, r] of generic) if (re.test(m)) return { rule: r as Problem['rule'], id: '', message: `Not allowed (${r}: ${m}).` };
   return null;
 }
+// ==== END GROUP: Steps, results and helpers ====
 
 export class TransactionManager {
+  // one instance (plugin.transactions) and a queue: one transaction at a time, in the order asked for. Each one: (1)
+  // locks the editors of the notes it changes and saves every open editor with unsaved typing; (2) checks the
+  // constraints before any write (the rules engine; then SQLite's own at the write); (3) works out each note's text as
+  // the action leaves it and the rows it stands for; (4) writes the rows, the history entry (Undo) and a "notes to
+  // write" mark in one SQLite transaction: from here the database is the truth; (5) writes the notes. A note that
+  // cannot be written (the system trash refuses it) undoes the whole action; a crash while the notes are written leaves
+  // the mark, and the next start writes them again from the history entry. It returns a result and shows nothing: the
+  // callers turn results into notices.
+  // A note's file is a working copy (a long-running transaction, like EF's change tracker): saves are checked, not
+  // committed; a copy is committed (commitText: one history entry = one Undo step, no note written) when its last tab
+  // closes, at start-up for files left over, and before an action that changes it. An action works on the database's
+  // note; only the pending pieces of an open note that it also changes are committed first (a delete commits them all).
+  // After the rows are written, the pieces the database changed are patched into each open note's file, never its whole
+  // text. Undo / Redo come from the history table: refused when a piece they would change has typing not committed yet,
+  // or when a note is not as the action left it; Redo is the undo of the undo. Undo of a create removes the note with
+  // its file. The object rows' `body` (search cache) is never part of a step
+  // ==== GROUP: State and constructor ====
+  // What: the database, layout, rows, link index, editor locks, last writes, the queue's tail, the log
+  // Kind: State
+  // Why grouped: what the manager keeps
   plugin: Host; database: Database; layout: Layout; rows: NoteRows; links: LinkIndex; locks = new EditorLocks();
-  // round 4, phase 3: a write changed a section's name or removed / brought back a section: links to sections are drawn again
+  // a write changed a section's name or removed / brought back a section: links to sections are drawn again
   private sectionsRenamed = false;
   written = new Map<string, string>(); // path -> the text this manager last wrote there (its own change events are not read back)
   private tail: Promise<unknown> = Promise.resolve();
@@ -108,7 +100,11 @@ export class TransactionManager {
     this.plugin = plugin; this.database = database; this.layout = layout; this.rows = new NoteRows(layout, plugin.store);
     this.links = new LinkIndex(database, layout, id => plugin.store.schema.idRe.test(id));
   }
-  // ---------- the queue ----------
+  // ==== END GROUP: State and constructor ====
+  // ==== GROUP: The queue ====
+  // What: one transaction at a time
+  // Kind: Transactions engine (queue)
+  // Why grouped: the entry point
   queue<T>(title: string, fn: () => Promise<T>): Promise<T> {
     this.queued++;
     const p = this.tail.then(async () => {
@@ -119,14 +115,18 @@ export class TransactionManager {
     return p;
   }
   run(transaction: Transaction): Promise<Result> { return this.queue(transaction.title, () => this.runNow(transaction)); }
-  // ---------- reading and writing notes ----------
+  // ==== END GROUP: The queue ====
+  // ==== GROUP: Reading and writing notes ====
+  // What: a note's text, the flush of open editors, writing or trashing a note, moving one aside
+  // Kind: Files (note writes)
+  // Why grouped: everything the manager does to files
   readText(path: string): string | null {
     const ad = this.plugin.app.vault.adapter;
     if (!(ad instanceof FileSystemAdapter)) throw new Error('the vault is not a folder on this computer');
     try { return nodeFs.readFileSync(ad.getFullPath(path), 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
   }
-  // every open editor with typing not yet saved is saved, and Obsidian's index of it awaited (at most 2 s)
   async flush(): Promise<string[]> {
+    // every open editor with typing not yet saved is saved, and Obsidian's index of it awaited (at most 2 s)
     const views: MarkdownView[] = [];
     this.plugin.app.workspace.iterateAllLeaves(l => { if (l.view instanceof MarkdownView && l.view.file) views.push(l.view); });
     const saved: string[] = [], waits: Promise<unknown>[] = [];
@@ -143,8 +143,8 @@ export class TransactionManager {
     if (saved.length) this.plugin.note('tx-flushed', saved);
     return saved;
   }
-  // text null = the note should not exist (throws TrashFailed when the system trash refuses it)
   async putText(path: string, text: string | null, id: string) {
+    // text null = the note should not exist (throws TrashFailed when the system trash refuses it)
     const vault = this.plugin.app.vault, f = vault.getAbstractFileByPath(path);
     if (text === null) this.written.delete(path); else this.written.set(path, text);
     if (text === null) { if (f instanceof TFile) { if (!(await this.plugin.app.fileManager.trashFile(f))) throw new TrashFailed(path, this.plugin.titleOf(id)); } else if (await vault.adapter.exists(path)) await vault.adapter.remove(path); return; }
@@ -152,8 +152,8 @@ export class TransactionManager {
     const folder = path.split('/').slice(0, -1).join('/'); if (folder && !vault.getAbstractFileByPath(folder)) { try { await vault.createFolder(folder); } catch { } }
     if (await vault.adapter.exists(path)) await vault.adapter.write(path, text); else await vault.create(path, text);
   }
-  // a note the system trash refuses goes into NOT_REMOVED (a hidden folder, out of Obsidian's sight)
   async moveAside(path: string): Promise<string | null> {
+    // a note the system trash refuses goes into NOT_REMOVED (a hidden folder, out of Obsidian's sight)
     const ad = this.plugin.app.vault.adapter, name = path.split('/').pop()!, dot = name.lastIndexOf('.');
     const base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
     try {
@@ -165,19 +165,25 @@ export class TransactionManager {
       return to;
     } catch (e) { console.error('PN: could not move aside', path, e); return null; }
   }
-  // a working copy's rows imported (WorkingCopies, inside the queue): its database rows made equal to `rows` in one SQLite
-  // transaction, outside the Undo history; `inside` runs in the same transaction (the working copy's metadata). Throws
-  // the database's refusal (nothing written)
+  // ==== END GROUP: Reading and writing notes ====
+  // ==== GROUP: Working-copy imports and commits ====
+  // What: rows imported, applied, checked and committed for working copies; base text; which IDs and notes steps touch
+  // Kind: Transactions engine (working copies)
+  // Why grouped: what WorkingCopies calls through the queue
   importRows(id: string, rows: TableRow[], inside?: () => void): RowStep[] {
+    // a working copy's rows imported (inside the queue): its database rows made equal to `rows` in one SQLite
+    // transaction, outside the Undo history; `inside` runs in the same transaction (the working copy's metadata).
+    // Throws the database's refusal (nothing written)
     return this.database.transaction(() => { const out = this.applyImport(id, rows); inside?.(); return out; }, { deferForeignKeys: true });
   }
-  // inside a SQLite transaction: a note's rows made equal to `rows`; the steps taken
-  private applyImport(id: string, rows: TableRow[]): RowStep[] { return this.applyNotes([{ id, rows }]); }
-  // the same for several notes at once (round 3, phase 4: a commit with the other notes it changes): every step worked
-  // out first, then written in the order an action's are (links removed, objects removed, objects written, links
-  // written), so the steps' reverse (Undo) can be written too: e.g. a next action is put back only after its task is
-  // open again (C-next-action-in-project)
+  private applyImport(id: string, rows: TableRow[]): RowStep[] {
+    // inside a SQLite transaction: a note's rows made equal to `rows`; the steps taken
+    return this.applyNotes([{ id, rows }]);
+  }
   private applyNotes(notes: readonly { id: string; rows: TableRow[] }[]): RowStep[] {
+    // the same for several notes at once (a commit with the other notes it changes): every step worked out first, then
+    // written in the order an action's are (links removed, objects removed, objects written, links written), so the
+    // steps' reverse (Undo) can be written too: e.g. a next action is put back only after its task is open again
     const steps: (RowStep & { rank: number })[] = [];
     for (const { id, rows } of notes) {
       const want = new Set(rows.map(r => keyText(r.table, r.key)));
@@ -188,20 +194,22 @@ export class TransactionManager {
     this.applyRows(out);
     return out;
   }
-  // a row as the history keeps it: an object row without `body` (round 3, phase 3: SQLite's search cache, kept from the
-  // sections; never written by the plugin, never part of a step)
-  private dbRow(t: string, k: Row): Row | null { const r = this.database.row(t, k); return r ? this.withoutCache(t, r) : null; }
+  private dbRow(t: string, k: Row): Row | null {
+    // a row as the history keeps it: an object row without `body` (SQLite's search cache, never part of a step)
+    const r = this.database.row(t, k); return r ? this.withoutCache(t, r) : null;
+  }
   private withoutCache(t: string, r: Row): Row { if (!this.layout.object(t) || !('body' in r)) return r; const { body: _cache, ...rest } = r; void _cache; return rest; }
-  // a working copy's rows checked by the database and nothing kept (a save). Throws the database's refusal. Round 3,
-  // phase 4 (decision 7): with the other notes the commit would change (`others`), in the same rolled-back transaction
-  checkRows(id: string, rows: TableRow[], others: readonly OtherNote[] = []) { this.database.check(() => { this.applyNotes([{ id, rows }, ...others]); }); }
-  // a working copy committed (WorkingCopies, inside the queue): its rows made equal to its text's, a history entry (one
-  // Undo step; its note step is the file's text before and after, written back by Undo / Redo only while the file
-  // exists) and the working copy's metadata (`inside`), in one SQLite transaction. No note is written: the file already
-  // says it. Rows unchanged: no history entry. Throws the database's refusal (nothing written)
-  // Round 3, phase 4 (decision 7): `others` are the other notes the commit changes (the relationship hooks an action runs:
-  // a next action cleared), written in the same SQLite transaction and the same history entry (one Undo step)
+  checkRows(id: string, rows: TableRow[], others: readonly OtherNote[] = []) {
+    // a working copy's rows checked by the database and nothing kept (a save), with the other notes the commit would
+    // change (`others`). Throws the database's refusal
+    this.database.check(() => { this.applyNotes([{ id, rows }, ...others]); });
+  }
   commitText(c: { id: string; path: string; before: string | null; after: string; rows: TableRow[]; title: string; others?: readonly OtherNote[] }, inside?: () => void): { n: number | null; steps: RowStep[] } {
+    // a working copy committed (inside the queue): its rows made equal to its text's, a history entry (one Undo step;
+    // its note step is the file's text before and after, written back by Undo / Redo only while the file exists) and
+    // the working copy's metadata (`inside`), in one SQLite transaction. No note is written: the file already says it.
+    // Rows unchanged: no history entry. `others`: the other notes the commit changes (a next action cleared), in the
+    // same transaction and history entry. Throws the database's refusal (nothing written)
     const r = this.database.transaction(() => {
       const steps = this.applyNotes([{ id: c.id, rows: c.rows }, ...c.others ?? []]), notes: NoteStep[] = [{ id: c.id, path: c.path, before: c.before, after: c.after }]; let n: number | null = null;
       const touched = this.touched(steps);
@@ -220,20 +228,20 @@ export class TransactionManager {
     return r;
   }
   touchedIds(steps: RowStep[]) { return [...this.touched(steps)]; }
-  // the text a change starts from: a note the database holds as the database has it (round 3, phase 3: never its file,
-  // whose modified pieces are not committed), else its file (a page), else none
   baseText(id: string, path: string): string | null {
+    // the text a change starts from: a note the database holds as the database has it (never its file, whose modified
+    // pieces are not committed), else its file (a page), else none
     if (this.plugin.workingCopies.inDatabase(id)) return this.plugin.store.databaseText(id);
     return this.readText(path);
   }
-  // a note step touches a file when the note has one, or when it is a note the database does not hold (a page)
   private writesFile(s: NoteStep): boolean {
+    // a note step touches a file when the note has one, or when it is a note the database does not hold (a page)
     const exists = this.plugin.app.vault.getAbstractFileByPath(s.path) instanceof TFile || this.readText(s.path) !== null;
     if (s.after === null) return exists;
     return exists || !this.plugin.workingCopies.managedText(s.id, s.after);
   }
-  // the IDs whose rows these steps change: objects, the notes holding pointers, link notes
   private touched(steps: { t: string; k: Row; b?: Row | null; a?: Row | null }[]): Set<string> {
+    // the IDs whose rows these steps change: objects, the notes holding pointers, link notes
     const ids = new Set<string>();
     for (const s of steps) {
       const note = this.noteOfStep(s); if (note !== null) { ids.add(note); continue; }
@@ -242,12 +250,16 @@ export class TransactionManager {
     }
     return ids;
   }
-  // the note a section row belongs to (null: not a section row)
   private noteOfStep(s: { t: string; b?: Row | null; a?: Row | null }): string | null {
+    // the note a section row belongs to (null: not a section row)
     if (s.t !== SECTIONS) return null;
     const r = s.a ?? s.b; return typeof r?.note === 'string' ? r.note : null;
   }
-  // ---------- one transaction ----------
+  // ==== END GROUP: Working-copy imports and commits ====
+  // ==== GROUP: One transaction: plan ====
+  // What: run one transaction, pending edits to open files, the commit order, texts after the change, the rows, the plan, link index rows
+  // Kind: Transactions engine (steps 1-3)
+  // Why grouped: everything worked out before the write
   private async runNow(transaction: Transaction): Promise<Result> {
     const base = { title: transaction.title, notes: transaction.notes, notStored: [] };
     if (transaction.isEmpty()) return { ok: true, empty: true, ...base };
@@ -261,9 +273,9 @@ export class TransactionManager {
       if (transaction.options.pending && changes.every(c => c.kind === 'modify' && wc.entries.has(c.path))) return await this.editFiles(transaction);
       await this.plugin.rules.beforeCommit(transaction);                 // relationship hooks (e.g. NextAction cleared)
       lock();
-      // round 3, phase 3: the action works on the database's note; of the open notes it changes, only the pending pieces it
+      // the action works on the database's note; of the open notes it changes, only the pending pieces it
       // also changes go in first (each note's its own Undo step), the rest stay pending in the file
-      // (round 3, phase 4: such a commit can change other notes too; their open files are brought in step at once)
+      // such a commit can change other notes too: their open files are brought in step at once
       if (wc.commitTouched([...transaction.changes.values()], (c, cur) => this.textAfter(c, cur))) await wc.patchAll();
       if (!transaction.options.raw) {
         const bad = this.plugin.rules.constraints(transaction.view(), transaction);
@@ -278,10 +290,10 @@ export class TransactionManager {
       return { ...r, notes: transaction.notes, notStored: plan.notStored };
     } finally { this.locks.unlock(locked); }
   }
-  // a `pending` transaction: each open note's file edited as the change leaves it, then checked (no commit, no history)
-  // (round 4, phase 2: on the file's text with its marker lines, written back with its marks; a file whose text the
-  // plugin does not know is left alone)
   private async editFiles(transaction: Transaction): Promise<Result> {
+    // a `pending` transaction: each open note's file edited as the change leaves it, then checked (no commit, no
+    // history); on the file's text with its marker lines, written back with its marks; a file whose text the plugin
+    // does not know is left alone
     const paths: string[] = [], wc = this.plugin.workingCopies;
     for (const c of this.order(transaction)) {
       const cur = wc.markedText(c.path); if (cur === null) continue;
@@ -293,20 +305,20 @@ export class TransactionManager {
     this.plugin.note('tx-pending', { title: transaction.title, files: paths });
     return { ok: true, title: transaction.title, notes: transaction.notes, notStored: [] };
   }
-  // the commit order of the notes: link-note creates, edits, main-note creates, main-note trashes, link-note trashes
   private order(transaction: Transaction) {
+    // the commit order of the notes: link-note creates, edits, main-note creates, main-note trashes, link-note trashes
     const rank = (c: Change) => c.kind === 'create' ? (c.link ? 0 : 2) : c.kind === 'modify' ? 1 : (c.link ? 4 : 3);
     return [...transaction.changes.values()].filter(c => c.kind !== 'modify' || c.frontMatterOperations.length || c.bodyOps.length).sort((a, b) => rank(a) - rank(b));
   }
-  // the properties of a note's text (null when it has none, or they cannot be read)
   private propertiesOf(text: string | null): FrontMatter | null {
+    // the properties of a note's text (null when it has none, or they cannot be read)
     if (text === null) return null;
     const info = getFrontMatterInfo(text); if (!info.exists) return null;
     try { const v: unknown = parseYaml(info.frontmatter); return v && typeof v === 'object' && !Array.isArray(v) ? v as FrontMatter : null; } catch { return null; }
   }
-  // a note's text as the change leaves it: properties rewritten as Obsidian's processFrontMatter does (only when they
-  // change), then the body edits
   textAfter(c: Change, cur: string | null): string | null {
+    // a note's text as the change leaves it: properties rewritten as Obsidian's processFrontMatter does (only when they
+    // change), then the body edits
     if (c.kind === 'trash') return null;
     if (c.kind === 'create') return `---\n${stringifyYaml(c.frontMatter)}---\n${c.body}`;
     if (cur === null) throw new Error(`${c.path} is gone`);
@@ -324,8 +336,8 @@ export class TransactionManager {
     if (s.isSingleton(id)) return fm?.type === s.singletons[id].type ? s.singletons[id].type : null;
     return typeof fm?.type === 'string' ? fm.type : null;
   }
-  // the rows the database holds for a note: its object row, the pointers it holds, or a link note's link
   private databaseRowsOf(id: string): TableRow[] {
+    // the rows the database holds for a note: its object row, the pointers it holds, or a link note's link
     const out: TableRow[] = [], t = this.database.typeOf(id), ot = t ? this.layout.objectOfType(t) : null;
     if (ot) { const r = this.dbRow(ot.name, { id }); if (r) out.push({ table: ot.name, key: { id }, row: r, rank: -1 }); }
     for (const [i, l] of this.layout.links.entries()) for (const r of this.database.rowsWhere(l.name, l.linkNote ? 'link_note' : 'from_id', id)) out.push({ table: l.name, key: { from_id: r.from_id!, to_id: r.to_id! }, row: r, rank: i });
@@ -334,8 +346,8 @@ export class TransactionManager {
     return out;
   }
   private rankOf(table: string) { return this.layout.rankOf(table); }
-  // the notes' texts and the row steps of a transaction, worked out before anything is written
   private async plan(transaction: Transaction): Promise<Plan> {
+    // the notes' texts and the row steps of a transaction, worked out before anything is written
     const store = this.plugin.store, notes: NoteStep[] = [], post = new Map<string, { fm: FrontMatter | null; text: string | null; pre: FrontMatter | null; preText: string | null; path: string; kind: Change['kind'] }>();
     for (const c of this.order(transaction)) {
       const cur = c.kind === 'create' ? this.readText(c.path) : this.baseText(c.id, c.path);
@@ -354,9 +366,9 @@ export class TransactionManager {
     const consider = new Map<string, { t: string; k: Row }>(), after = new Map<string, Row>(), notStored: { id: string; problem: string }[] = [], dropped: string[] = [];
     const add = (r: TableRow) => { const ks = keyText(r.table, r.key); consider.set(ks, { t: r.table, k: r.key }); after.set(ks, r.row); };
     const own = (r: TableRow) => consider.set(keyText(r.table, r.key), { t: r.table, k: r.key });
-    // the bridge until phase 5: objects the database does not have yet (notes made or changed outside the plugin) are
-    // imported as they are now, outside the history, so the steps start from what the notes said before. Round 3, phase
-    // 2: with their sections, worked out first, so the notes this transaction changes match their sections to these
+    // the bridge: objects the database does not have yet (notes made or changed outside the plugin) are
+    // imported as they are now, outside the history, so the steps start from what the notes said before,
+    // with their sections, worked out first, so the notes this transaction changes match their sections to these
     const bridge = new Map<string, Row>(), bridgeRows: TableRow[] = [], bridgedOf = new Map<string, TableRow[]>();
     const importNow = async (id: string, fm: FrontMatter | null | undefined, text: string | null, path: string) => {
       if (this.database.exists(id) || bridge.has(keyText('?', { id })) || text === null) return;
@@ -375,7 +387,7 @@ export class TransactionManager {
       dropped.push(...nr.dropped.map(d => `${id} ${d}`));
       for (const r of [...this.databaseRowsOf(id), ...br ?? []]) own(r);
       for (const r of nr.rows) add(r);
-      // a deleted object: the links still pointing at it go from the database (their notes stay until phase 5)
+      // a deleted object: the links still pointing at it go from the database
       if (p.fm === null && p.kind === 'trash') for (const [i, l] of this.layout.links.entries()) for (const col of ['from_id', 'to_id']) for (const r of this.database.rowsWhere(l.name, col, id)) own({ table: l.name, key: { from_id: r.from_id!, to_id: r.to_id! }, row: r, rank: i });
       // a created (or restored) object: links in notes the transaction does not change that now have both ends
       if (p.kind === 'create' && nr.table && 'columns' in nr.table) for (const l of this.layout.links) {
@@ -402,18 +414,26 @@ export class TransactionManager {
     }
     return { notes, rows: sortSteps(steps).map(({ t, k, b, a }) => ({ t, k, b, a })), bridge: bridgeRows, notStored, dropped };
   }
-  // round 4, phase 3 (decision 11): the notes whose text the steps change get their link index rows made again from the
-  // text the steps leave (inside the same SQLite transaction, also for a dry run or a rolled-back read)
   private applyRows(steps: RowStep[]) {
+    // the notes whose text the steps change get their link index rows made again from the text the steps leave (inside
+    // the same SQLite transaction, also for a dry run or a rolled-back read)
     for (const s of steps) { if (s.a === null) this.database.remove(s.t, s.k); else this.database.put(s.t, s.k, s.a); }
     this.links.rebuild(this.links.notesOf(steps));
     if (steps.some(s => s.t === SECTIONS && (s.a === null || s.b === null || s.a.name !== s.b.name))) this.sectionsRenamed = true;
   }
-  // after a write that is kept: links to sections drawn again when a section's name changed or a section went or came back
-  private redrawSectionLinks() { if (!this.sectionsRenamed) return; this.sectionsRenamed = false; this.plugin.redrawSectionLinks(); }
+  // ==== END GROUP: One transaction: plan ====
+  // ==== GROUP: One transaction: write ====
+  // What: section links redrawn, steps inverted, the commit (rows then notes), the notes put back after a failure
+  // Kind: Transactions engine (steps 4-5)
+  // Why grouped: the write and its rollback
+  private redrawSectionLinks() {
+    // after a write that is kept: links to sections drawn again when a section's name changed or a section went or came
+    // back
+    if (!this.sectionsRenamed) return; this.sectionsRenamed = false; this.plugin.redrawSectionLinks();
+  }
   private inverse(c: Changes): Changes { return { rows: [...c.rows].reverse().map(s => ({ t: s.t, k: s.k, b: s.a, a: s.b })), notes: [...c.notes].reverse().map(s => ({ ...s, before: s.after, after: s.before })) }; }
-  // steps 4 and 5: the rows in one SQLite transaction, then the notes from it
   private async commit(plan: Plan, h: { title: string; kind: string; undoOf: number | null }): Promise<Result> {
+    // steps 4 and 5: the rows in one SQLite transaction, then the notes from it
     const debug = this.plugin.debug, changes: Changes = { rows: plan.rows, notes: plan.notes };
     let n: number;
     try {
@@ -443,7 +463,7 @@ export class TransactionManager {
         if (debug.failAtStep === i + 1) { debug.failAtStep = 0; throw new Error(`Injected failure at step ${i + 1}`); }
         if (debug.pauseAtStep === i + 1) { debug.pauseAtStep = 0; this.plugin.note('tx-paused', { n, step: i + 1 }); await sleep(debug.pauseMs || 60000); }
         if (!this.writesFile(s)) continue; // a closed working copy: the database holds it, no file
-        // round 3, phase 3: an open note the database holds gets the pieces that changed, not its whole text
+        // an open note the database holds gets the pieces that changed, not its whole text
         if (s.after !== null && this.plugin.workingCopies.entries.has(s.path) && this.plugin.workingCopies.inDatabase(s.id)) { await this.plugin.workingCopies.patch(s.path); continue; }
         if (s.after !== null) waits.push(this.plugin.awaitIndexed(s.path));
         await this.putText(s.path, s.after, s.id);
@@ -478,8 +498,8 @@ export class TransactionManager {
     this.plugin.note('tx', { title: h.title, n, notes: plan.notes.length, files: written.length, rows: plan.rows.length, bridge: plan.bridge.length });
     return { ok: true, n, title: h.title, notes: [], notStored: [] };
   }
-  // the notes written so far put back, newest first, only where a note is as the step left it
   private async putBack(written: NoteStep[]): Promise<Rollback> {
+    // the notes written so far put back, newest first, only where a note is as the step left it
     const conflicts: string[] = [], moved: string[] = [];
     for (const s of [...written].reverse()) {
       const cur = this.readText(s.path);
@@ -492,7 +512,11 @@ export class TransactionManager {
     }
     return { conflicts, moved };
   }
-  // ---------- at start-up: notes left unwritten by a crash are written from the history entry ----------
+  // ==== END GROUP: One transaction: write ====
+  // ==== GROUP: Crash recovery ====
+  // What: notes left unwritten by a crash written from the history entry
+  // Kind: Transactions engine (start-up)
+  // Why grouped: one start-up step
   recover(): Promise<{ title: string; written: string[]; conflicts: string[] } | null> {
     return this.queue('recover', async () => {
       const p = this.database.meta(PENDING); if (!p) return null;
@@ -510,7 +534,11 @@ export class TransactionManager {
       return { title: h.title, written, conflicts };
     });
   }
-  // ---------- Undo / Redo from the history table ----------
+  // ==== END GROUP: Crash recovery ====
+  // ==== GROUP: Undo and Redo ====
+  // What: undo an entry, typing in its way, changed since, the last undoable / redoable, the history list
+  // Kind: Transactions engine (Undo)
+  // Why grouped: everything read from or done with the history table
   undo(n: number): Promise<Result> {
     return this.queue('undo', async () => {
       const h = this.database.historyRow(n); if (!h) return { ok: false, why: 'nothing' };
@@ -521,7 +549,7 @@ export class TransactionManager {
         await this.flush();
         for (const s of c.rows) if (!sameRow(this.database.row(s.t, s.k), s.a)) { const id = this.noteOfStep(s) ?? String(s.k.id ?? s.k.from_id ?? s.k.section); return { ok: false, why: 'changed', title: h.title, what: this.plugin.titleOf(id), entry }; }
         const inv = this.inverse(c);
-        // round 3, phase 3: an open note's typing blocks it only in the pieces it changes
+        // an open note's typing blocks it only in the pieces it changes
         const typed = this.typedOver(inv);
         if (typed) return { ok: false, why: 'typed', title: h.title, what: typed.what, pieces: typed.pieces, entry };
         for (const s of c.notes) if (!(this.plugin.workingCopies.entries.has(s.path) && this.plugin.workingCopies.inDatabase(s.id)) && this.changedSince(s)) return { ok: false, why: 'changed', title: h.title, what: this.plugin.titleOf(s.id), entry };
@@ -530,12 +558,12 @@ export class TransactionManager {
       } finally { this.locks.unlock(paths); }
     });
   }
-  // round 3, phase 3: the first open note whose file has typing (modified pieces) in a piece these row steps would change,
-  // with those pieces; null when there is none. Worked out on the database as the steps would leave it (a dry run,
-  // nothing kept). A note the steps remove (Undo of a create) is not asked: it goes with its file and the typing in it
   private typedOver(c: Changes): { what: string; pieces: string[] } | null {
+    // the first open note whose file has typing (modified pieces) in a piece these row steps would change, with those
+    // pieces; null when there is none. Worked out on the database as the steps would leave it (a dry run). A note the
+    // steps remove (Undo of a create) is not asked: it goes with its file and the typing in it
     const wc = this.plugin.workingCopies, ids = this.touched(c.rows);
-    // round 5, phase 3: a log entry's text is also a piece of its task's open copy (typing in its region blocks too)
+    // a log entry's text is also a piece of its task's open copy (typing in its region blocks too)
     for (const id of [...ids]) { const t = wc.taskOfEntry(id); if (t) ids.add(t); }
     for (const id of ids) {
       const e = wc.entryOf(id); if (!e || !wc.inDatabase(id)) continue;
@@ -553,9 +581,9 @@ export class TransactionManager {
     }
     return null;
   }
-  // a note an Undo would write is not as the action left it. A working copy is judged by its rows (checked before) and
-  // by being in step with them (not blocked); a closed one has no file to judge; other notes by their text
   private changedSince(s: NoteStep): boolean {
+    // a note an Undo would write is not as the action left it. A working copy is judged by its rows (checked before)
+    // and by being in step with them (not blocked); a closed one has no file to judge; other notes by their text
     const wc = this.plugin.workingCopies, e = wc.entries.get(s.path), cur = e ? wc.markedText(s.path) : this.readText(s.path);
     if (e) return e.state !== 'clean' || cur !== e.base;
     if (cur === null) return s.after !== null && !wc.managedText(s.id, s.after);
@@ -563,9 +591,11 @@ export class TransactionManager {
     return cur !== s.after;
   }
   lastUndoable(): number | null { const h = this.database.historyRows(); for (let i = h.length - 1; i >= 0; i--) { const e = h[i]!; if (e.kind !== 'undo' && e.undone_by === null) return e.n; } return null; }
-  // newest first: redos are skipped, an undo not yet redone is the answer, an action not undone ends the search (a new
-  // action after an undo means there is nothing to redo)
-  lastRedoable(): number | null { const h = this.database.historyRows(); for (let i = h.length - 1; i >= 0; i--) { const e = h[i]!; if (e.kind === 'redo') continue; if (e.kind === 'undo') { if (e.undone_by === null) return e.n; continue; } if (e.undone_by === null) return null; } return null; }
+  lastRedoable(): number | null {
+    // newest first: redos are skipped, an undo not yet redone is the answer, an action not undone ends the search (a
+    // new action after an undo means there is nothing to redo)
+    const h = this.database.historyRows(); for (let i = h.length - 1; i >= 0; i--) { const e = h[i]!; if (e.kind === 'redo') continue; if (e.kind === 'undo') { if (e.undone_by === null) return e.n; continue; } if (e.undone_by === null) return null; } return null;
+  }
   historyEntries(): HistoryEntry[] {
     return this.database.historyRows().map(h => {
       const c = JSON.parse(h.changes) as Changes;
@@ -573,5 +603,11 @@ export class TransactionManager {
     });
   }
   pending(): string[] { const p = this.database.meta(PENDING); return p ? [p] : []; }
+  // ==== END GROUP: Undo and Redo ====
 }
+// ==== GROUP: Plan type ====
+// What: what plan() returns
+// Kind: Definition (type)
+// Why grouped: one local type
 interface Plan { notes: NoteStep[]; rows: RowStep[]; bridge: TableRow[]; notStored: { id: string; problem: string }[]; dropped: string[] }
+// ==== END GROUP: Plan type ====

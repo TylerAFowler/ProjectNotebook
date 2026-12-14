@@ -8,12 +8,21 @@ import type ProjectNotebook from '../ProjectNotebook';
 import { Derived } from '../rules/Derived';
 
 export const IWorkItemModel = {
-  // ---------- tasks ----------
-  // the projects and areas it belongs to (several, none primary; a subtask: its top task's; an action item with none
-  // of its own: its meeting's)
-  containersOf(id: string): string[] { return [...this.store.memo('cont', id, () => Derived.containers(this.storeView(), id))]; },
-  // Related to… (RelatedTo, link notes): work related to projects and areas other than its parents
+  // ==== GROUP: Containers ====
+  // What: the projects and areas a work item belongs to
+  // Kind: Queries (interface)
+  // Why grouped: one answer
+  containersOf(id: string): string[] {
+    // several, none primary; a subtask: its top task's; an action item with none of its own: its meeting's
+    return [...this.store.memo('cont', id, () => Derived.containers(this.storeView(), id))];
+  },
+  // ==== END GROUP: Containers ====
+  // ==== GROUP: Related to… ====
+  // What: the work item "Related to…" picker (RelatedTo)
+  // Kind: Views (UI action, interface)
+  // Why grouped: one picker
   pickRelated(id: string) {
+    // work related to projects and areas other than its parents (RelatedTo, link notes)
     const homes = this.containersOf(id), cur = new Set(this.store.targets('RelatedTo', id));
     new MultiPickDialog(this, `${this.titleOf(id)} is related to…`, this.containers(['Project', 'Area']).filter(h => !homes.includes(h)), cur, async picked => {
       const transaction = new Transaction(this, `Related to: ${this.titleOf(id)}`);
@@ -22,4 +31,5 @@ export const IWorkItemModel = {
       await this.runOrShow(transaction);
     }).open();
   },
+  // ==== END GROUP: Related to… ====
 } satisfies ThisType<ProjectNotebook>;
