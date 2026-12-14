@@ -10,10 +10,8 @@
 		"lint": "eslint ."
 	},
 	"imports": {
-		"#moment": {
-			"types": "moment"
-		}
-	},
+    	"#obsidian": "./src/obsidian-fix.ts"
+  	},
 	"license": "Apache-2.0",
 	"dependencies": {
 		"@lezer/markdown": "^1.8.3",
