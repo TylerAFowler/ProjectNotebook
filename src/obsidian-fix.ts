@@ -1,2 +1,8 @@
-import obsidian from "obsidian";
-export const moment = obsidian.moment as unknown as typeof import("moment");
+import { moment as obsidianMoment } from 'obsidian';
+
+if (typeof obsidianMoment !== 'function') {
+    console.error('This version of Obsidian no longer provides the moment API.');
+}
+
+export const moment = obsidianMoment as unknown as typeof import("moment");
+

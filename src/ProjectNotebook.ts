@@ -1,8 +1,5 @@
-// import { Notice, Plugin } from 'obsidian';
-// import moment from '#moment'
-
 import { Plugin, Notice } from 'obsidian';
-import { moment } from './obsidian-fix.js';
+import { moment } from '#obsidian';
 
 
 
