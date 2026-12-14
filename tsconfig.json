@@ -4,7 +4,7 @@
     "moduleResolution": "bundler",
     "target": "es2021",
     "lib": ["es2021", "dom"],
-    "types": ["node"],
+    "types": ["node", "moment"],
     "strict": true,
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
@@ -13,10 +13,7 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
-    "jsx": "react-jsx",
-    "paths": {
-      "moment": ["./src/moment"]
-    }
+    "jsx": "react-jsx"
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "src/moment.d.cts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
 }
