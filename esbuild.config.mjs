@@ -30,6 +30,7 @@ const context = await esbuild.context({
 		'@lezer/common',
 		'@lezer/highlight',
 		'@lezer/lr',
+		'moment',
 		...builtinModules,
 	],
 	format: 'cjs',
@@ -37,7 +38,7 @@ const context = await esbuild.context({
 	logLevel: 'info',
 	sourcemap: prod ? false : 'inline',
 	treeShaking: true,
-	outfile: 'test_vault/.obsidian/plugins/project-notebook/main.js',
+	outfile: prod ? 'main.js' : 'test_vault/.obsidian/plugins/project-notebook/main.js',
 	minify: prod,
 });
 

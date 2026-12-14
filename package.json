@@ -23,9 +23,10 @@
 		"@types/react-dom": "^19.3.0",
 		"drizzle-kit": "^1.0.0-rc.6",
 		"esbuild": "^0.28.2",
-		"eslint": "^9.39.5",
+		"eslint": "^10.17.0",
 		"eslint-plugin-obsidianmd": "^0.6.0",
-		"moment": "^2.31.0",
+		"globals": "^17.15.0",
+		"jiti": "^2.7.0",
 		"obsidian": "^1.16.0",
 		"typescript": "^6.0.3",
 		"typescript-eslint": "^8.75.0"

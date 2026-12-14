@@ -13,7 +13,7 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
-	"jsx": "react-jsx"
+    "jsx": "react-jsx"
   },
-  "include": ["old_src/**/*.tsx"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

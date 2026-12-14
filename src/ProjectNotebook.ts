@@ -2,7 +2,8 @@ import { Notice, Plugin } from 'obsidian';
 
 export default class HelloTest extends Plugin {
   onload() {
-    new Notice('Hello from hello-test');
+    const today = window.moment();
+    new Notice(today.format("YYYY-MM-DD"));
   }
   onunload() {
     new Notice('hello-test unloaded');
