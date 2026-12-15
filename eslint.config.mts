@@ -6,8 +6,7 @@ export default defineConfig(
 	globalIgnores([
 		'node_modules', 
 		'main.js', 
-		'examples', 
-		'build.mjs', 
+		'examples',
 		'tools/demo.js', 
 		'tools/mkdemo.mjs', 
 		'tests', 
