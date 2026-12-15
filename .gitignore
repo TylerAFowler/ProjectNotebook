@@ -4,7 +4,5 @@ node_modules/
 **/.obsidian/cache
 .trash/
 /main.js
-definitions.xlsx
-build.mjs
-test_vault
+test_vault/
 .vscode/
