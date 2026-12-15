@@ -8,7 +8,8 @@ export default defineConfig(
 		'main.js', 
 		'examples', 
 		'build.mjs', 
-		'tools', 
+		'tools/demo.js', 
+		'tools/mkdemo.mjs', 
 		'tests', 
 		'research',
 		'esbuild.config.mjs', 
@@ -16,7 +17,8 @@ export default defineConfig(
 		'old_src',
 		'version-bump.mjs',
 		'versions.json',
-		'tsconfig.json'
+		'tsconfig.json',
+		'CopyThese'
 	]),
 	{
 		languageOptions: {
@@ -33,4 +35,13 @@ export default defineConfig(
 		},
 	},
 	...obsidianmd.configs.recommended,
+	{
+		// node:test's runner waits for the promises that `test` and `describe` return.
+		files: ['**/*.test.ts'],
+		rules: {
+			'@typescript-eslint/no-floating-promises': ['error', {
+				allowForKnownSafeCalls: [{ from: 'package', package: 'node:test', name: ['test', 'describe'] }],
+			}],
+		},
+	},
 );

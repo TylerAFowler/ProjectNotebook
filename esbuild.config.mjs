@@ -14,7 +14,7 @@ const context = await esbuild.context({
 	banner: {
 		js: banner,
 	},
-	entryPoints: ['src/ProjectNotebook.ts'],
+	entryPoints: ['src/project_notebook.ts'],
 	bundle: true,
 	external: [
 		'obsidian',
