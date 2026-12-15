@@ -5,8 +5,6 @@ import { drizzle, type NodeSQLiteDatabase, type NodeSQLiteRunResult } from 'driz
 import type { SQLiteAsyncTransaction } from 'drizzle-orm/sqlite-core';
 import { DatabaseSync } from 'node:sqlite';
 
-export const DATABASE_FILE_NAME = 'notebook.db';
-
 const BUSY_TIMEOUT_MS = 5000;
 const JOURNAL_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
 
