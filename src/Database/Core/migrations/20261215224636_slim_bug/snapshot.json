@@ -1,18 +1,38 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "68100152-f09f-4f60-bbf4-856fb9c48e07",
+  "id": "643d08b8-78da-45b2-843c-3feae0a19180",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
   "ddl": [
     {
+      "name": "object",
+      "entityType": "tables"
+    },
+    {
       "name": "person",
       "entityType": "tables"
     },
     {
-      "name": "object",
-      "entityType": "tables"
+      "table": "object",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "object",
+      "name": "type",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
     },
     {
       "table": "person",
@@ -95,26 +115,6 @@
       "entityType": "columns"
     },
     {
-      "table": "object",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "object",
-      "name": "type",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
       "table": "person",
       "name": "person_only_one_you",
       "columns": [
@@ -146,8 +146,8 @@
       "entityType": "fks"
     },
     {
-      "table": "person",
-      "name": "person_pk",
+      "table": "object",
+      "name": "object_pk",
       "columns": [
         "id"
       ],
@@ -155,8 +155,8 @@
       "entityType": "pks"
     },
     {
-      "table": "object",
-      "name": "object_pk",
+      "table": "person",
+      "name": "person_pk",
       "columns": [
         "id"
       ],
@@ -174,15 +174,15 @@
       "entityType": "uniques"
     },
     {
-      "table": "person",
-      "name": "person_id_not_null",
+      "table": "object",
+      "name": "object_id_not_null",
       "value": "\"id\" IS NOT NULL",
       "entityType": "checks"
     },
     {
       "table": "person",
-      "name": "person_id_format",
-      "value": "\"id\" GLOB 'PE-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[a-z0-9][a-z0-9][a-z0-9]'",
+      "name": "person_id_not_null",
+      "value": "\"id\" IS NOT NULL",
       "entityType": "checks"
     },
     {
@@ -195,12 +195,6 @@
       "table": "person",
       "name": "person_title_not_blank",
       "value": "trim(\"title\") <> ''",
-      "entityType": "checks"
-    },
-    {
-      "table": "object",
-      "name": "object_id_not_null",
-      "value": "\"id\" IS NOT NULL",
       "entityType": "checks"
     }
   ],

@@ -25,7 +25,6 @@ export type ConceptRule = (change: ConceptChange) => string | undefined;
 export interface IConceptDefinition {
   readonly type: string;
   readonly table: ConceptTable;
-  readonly idPrefix: string;
   readonly label: string;
   readonly deletable: boolean;
   readonly rules: readonly ConceptRule[];
