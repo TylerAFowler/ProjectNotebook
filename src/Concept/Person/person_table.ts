@@ -2,8 +2,8 @@
 // Copyright 2026 Tyler Fowler
 import { inArray, sql } from 'drizzle-orm';
 import { check, foreignKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import { objectIdGlob } from '../../Database/object_id.ts';
-import { objectTable } from '../../Database/object_table.ts';
+import { objectIdGlob } from '../Object/object_id.ts';
+import { objectTable } from '../Object/object_table.ts';
 
 export const PERSON_ID_PREFIX = 'PE-';
 const PERSON_TYPES = ['person', 'you'] as const;

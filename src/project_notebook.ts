@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { Notice, Plugin } from 'obsidian';
-import { closeDatabase, DATABASE_FILE_NAME, openDatabase, type Database } from './Database/database.ts';
-import { applyMigrations } from './Database/apply_migrations.ts';
+import { closeDatabase, DATABASE_FILE_NAME, openDatabase, type Database } from './Database/Core/database.ts';
+import { applyMigrations } from './Database/Core/apply_migrations.ts';
 import { preparePluginFile } from './Vault/plugin_folder.ts';
 
 export default class ProjectNotebook extends Plugin {

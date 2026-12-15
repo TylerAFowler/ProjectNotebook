@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import { formatCompactLocalTimestamp } from '../Shared/local_time.ts';
+import { formatCompactLocalTimestamp } from '../../Shared/local_time.ts';
 
 const RANDOM_CHARACTERS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const RANDOM_LENGTH = 3;
