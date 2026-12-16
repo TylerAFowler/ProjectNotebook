@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import type { IConceptDefinition } from './concept_definition.ts';
-import { personDefinition, youDefinition } from './Person/person_definition.ts';
+import * as Person from './Person/index.ts';
 
 // Every type of object. A type missing here cannot be written by the steps.
-const CONCEPT_DEFINITIONS: readonly IConceptDefinition[] = [personDefinition, youDefinition];
+const CONCEPT_DEFINITIONS: readonly IConceptDefinition[] = [Person.definition, Person.youDefinition];
 
 export function getConceptDefinition(type: string): IConceptDefinition {
   const definition = CONCEPT_DEFINITIONS.find((candidate) => candidate.type === type);

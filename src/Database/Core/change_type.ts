@@ -2,8 +2,7 @@
 // Copyright 2026 Tyler Fowler
 import { eq, sql } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
-import { getConceptDefinition } from '../../Concept/concepts.ts';
-import { objectTable } from '../../Concept/Object/object_table.ts';
+import { getConceptDefinition, objectTable } from '../../Concept/index.ts';
 import type { Transaction } from './database.ts';
 import { findObjectDefinition, readConceptRow } from './read_object.ts';
 import { checkRules, RefusedError } from './refusals.ts';

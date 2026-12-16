@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { Notice, Plugin } from 'obsidian';
-import type { Database } from './Database/Core/database.ts';
+import type { Database } from './Database/Core/index.ts';
 import { describeError } from './Shared/describe_error.ts';
 import { loadDependencies } from './load_dependencies.ts';
 

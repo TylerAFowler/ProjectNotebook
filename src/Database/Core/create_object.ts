@@ -2,9 +2,7 @@
 // Copyright 2026 Tyler Fowler
 import { randomUUIDv7 } from 'node:crypto';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
-import type { ConceptRow } from '../../Concept/concept_definition.ts';
-import { getConceptDefinition } from '../../Concept/concepts.ts';
-import { objectTable } from '../../Concept/Object/object_table.ts';
+import { getConceptDefinition, objectTable, type ConceptRow } from '../../Concept/index.ts';
 import type { Transaction } from './database.ts';
 import { checkRules, checkWritableFields } from './refusals.ts';
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { getColumns } from 'drizzle-orm';
-import type { ConceptChange, ConceptRow, ConceptRule, IConceptDefinition } from '../../Concept/concept_definition.ts';
+import type { ConceptChange, ConceptRow, ConceptRule, IConceptDefinition } from '../../Concept/index.ts';
 
 // A write the steps refused on purpose (a rule, or what the definition allows), as opposed to a fault. Thrown inside
 // the action's transaction, so the whole action rolls back.

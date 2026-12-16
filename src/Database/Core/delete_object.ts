@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { eq } from 'drizzle-orm';
-import { objectTable } from '../../Concept/Object/object_table.ts';
+import { objectTable } from '../../Concept/index.ts';
 import type { Transaction } from './database.ts';
 import { findObjectDefinition, readConceptRow } from './read_object.ts';
 import { checkRules, RefusedError } from './refusals.ts';
