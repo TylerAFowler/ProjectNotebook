@@ -1,0 +1,14 @@
+---
+type: task
+title: Build the county and road filters
+aliases:
+  - Build the county and road filters
+created: 2026-12-05T16:36:58
+kind: task
+done: false
+ordered: true
+---
+﷐T-20261205-163658-72r:tlefas﷑1﷑What's needed
+Both filters drive the counts and the map. Road list comes from the route table, not typed in.
+
+﷐T-20261205-163658-72r:5m4c2q﷑1﷑Notes

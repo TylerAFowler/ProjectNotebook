@@ -1,0 +1,11 @@
+---
+type: logentry
+title: decision · 2026-10-28
+aliases:
+  - decision · 2026-10-28
+created: 2026-10-28T00:00:01
+date: 2026-10-28
+kind: decision
+task: "[[T-20261205-163658-1kk]]"
+---
+County, road, year and severity. No city filter for now: city boundaries are not in the crash data.

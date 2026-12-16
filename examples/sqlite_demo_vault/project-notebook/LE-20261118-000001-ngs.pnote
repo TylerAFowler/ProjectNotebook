@@ -1,0 +1,11 @@
+---
+type: logentry
+title: issue · 2026-11-18
+aliases:
+  - issue · 2026-11-18
+created: 2026-11-18T00:00:01
+date: 2026-11-18
+kind: issue
+task: "[[T-20261205-163700-xsk]]"
+---
+Sandbox returns amounts in cents; our fee table is in dollars. Converted on our side.

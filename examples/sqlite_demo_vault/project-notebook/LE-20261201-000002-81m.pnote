@@ -1,0 +1,11 @@
+---
+type: logentry
+title: work · 2026-12-01
+aliases:
+  - work · 2026-12-01
+created: 2026-12-01T00:00:02
+date: 2026-12-01
+kind: work
+task: "[[T-20261205-163700-xsk]]"
+---
+Round trip to the sandbox payment page works, receipt number saved on the application.

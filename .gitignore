@@ -7,3 +7,5 @@ node_modules/
 # build output of build.mjs (the example vaults carry their own copy)
 /main.js
 definitions.xlsx
+.vscode/
+test_vault/
