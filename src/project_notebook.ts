@@ -3,13 +3,14 @@
 import { Notice, Plugin } from 'obsidian';
 import type { Database } from './Database/Core/database.ts';
 import { describeError } from './Shared/describe_error.ts';
-import { startUp } from './plugin_startup.ts';
+import { loadDependencies } from './load_dependencies.ts';
 
 export default class ProjectNotebook extends Plugin {
   private database: Database | null = null;
 
   async onload(): Promise<void> {
     try {
+      const { startUp } = await loadDependencies();
       this.database = await startUp(this);
     } catch (error) {
       showStartupFailure(error);
