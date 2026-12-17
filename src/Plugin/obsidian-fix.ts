@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tyler Fowler
 import { moment as obsidianMoment } from 'obsidian';
 
 if (typeof obsidianMoment !== 'function') {

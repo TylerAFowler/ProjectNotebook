@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import type { Plugin } from 'obsidian';
-import type { Database } from './Database/Core/database.ts';
+import type { Database } from './Database/Core/index.ts';
 import { describeError, isVersionAtLeast } from './Utils/utils.ts';
 import { getFolderLocation, getFileLocation } from './Plugin/vault.ts';
 import { MINIMUM_ELECTRON_VERSION, NOTEBOOK_FOLDER, DATABASE_FILE } from './config.ts';
