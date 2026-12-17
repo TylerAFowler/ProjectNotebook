@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import { Notice, Plugin } from 'obsidian';
 import type { Database } from './Database/Core/index.ts';
-import { describeError } from './Shared/describe_error.ts';
-import { loadDependencies } from './load_dependencies.ts';
+import { Notice, Plugin } from 'obsidian';
+import { describeError } from './Utils/index.ts';
+import { startup, startDatabase } from './startup.ts';
 
 export default class ProjectNotebook extends Plugin {
   private database: Database | null = null;
-
   async onload(): Promise<void> {
     try {
-      const { startUp } = await loadDependencies();
-      this.database = await startUp(this);
+      startup();
+      this.database = await startDatabase(this)
     } catch (error) {
       showStartupFailure(error);
     }

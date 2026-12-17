@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { Person } from '../../Concept/index.ts';
-import { formatLocalTimestamp } from '../../Shared/local_time.ts';
+import { formatLocalTimestamp } from '../../Utils/index.ts';
 import { createObject, runTransaction, type Database } from '../Core/index.ts';
 
 export interface NewPerson {
