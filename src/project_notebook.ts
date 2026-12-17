@@ -2,14 +2,14 @@
 // Copyright 2026 Tyler Fowler
 import type { Database } from './Database/Core/index.ts';
 import { Notice, Plugin } from 'obsidian';
-import { describeError } from './Utils/index.ts';
+import { describeError } from './Utils/utils.ts';
 import { startup, startDatabase } from './startup.ts';
 
 export default class ProjectNotebook extends Plugin {
   private database: Database | null = null;
   async onload(): Promise<void> {
     try {
-      startup();
+      await startup(this);
       this.database = await startDatabase(this)
     } catch (error) {
       showStartupFailure(error);

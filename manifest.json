@@ -6,8 +6,5 @@
   "description": "Keep track of many projects at once: areas, projects, tasks, meetings, people and knowledge. Every page is drawn for you; changes go through forms, can be undone, and are checked for consistency.",
   "author": "Tyler Fowler",
   "authorUrl": "https://github.com/TylerAFowler",
-  "isDesktopOnly": true,
-  "minElectronVersion": "43.8.9",
-  "plugin_folder": ".project-notebook",
-  "database_name": "project-notebook.db"
+  "isDesktopOnly": true
 }
