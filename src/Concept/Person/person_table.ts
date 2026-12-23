@@ -10,7 +10,7 @@ import type { z } from 'zod';
 const PERSON_TYPES = ['person', 'you'] as const;
 
 const columns = {
-  uuid: text().primaryKey().default(randomUUIDv7()),
+  uuid: text().primaryKey().$defaultFn(() => randomUUIDv7()),
   type: text({ enum: PERSON_TYPES }).notNull(),
   title: text().notNull(),
   role: text(),

@@ -4,7 +4,7 @@ import { sqliteTable, text, unique } from 'drizzle-orm/sqlite-core';
 import { randomUUIDv7 } from 'node:crypto';
 
 const columns = { 
-  uuid: text().primaryKey().default(randomUUIDv7()),
+  uuid: text().primaryKey().$defaultFn(() => randomUUIDv7()),
   type: text().notNull(),
 }
 
