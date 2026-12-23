@@ -4,7 +4,7 @@ import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 
 // A table whose rows are objects: its `id` and `type` point at the row in `object`.
 export type ConceptTable = SQLiteTable & {
-  id: SQLiteColumn;
+  uuid: SQLiteColumn;
   type: SQLiteColumn;
 };
 

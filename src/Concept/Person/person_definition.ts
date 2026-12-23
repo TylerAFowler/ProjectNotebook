@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import type { IConceptDefinition } from '../concept_definition.ts';
-import { personRules } from './person_rules.ts';
 import { personTable } from './person_table.ts';
 
 export const personDefinition: IConceptDefinition = {
@@ -9,7 +8,7 @@ export const personDefinition: IConceptDefinition = {
   table: personTable,
   label: 'Person',
   deletable: true,
-  rules: personRules,
+  rules: []
 };
 
 // You is a person: the same table and rules.

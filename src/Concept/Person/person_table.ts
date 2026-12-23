@@ -1,30 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { inArray, sql } from 'drizzle-orm';
-import { check, foreignKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { check, foreignKey, sqliteTable, text, uniqueIndex, primaryKey } from 'drizzle-orm/sqlite-core';
 import { objectTable } from '../Object/object_table.ts';
+import { randomUUIDv7 } from 'node:crypto';
+import { createInsertSchema } from 'drizzle-orm/zod';
+import type { z } from 'zod';
 
 const PERSON_TYPES = ['person', 'you'] as const;
 
-// You is a person whose type is `you`.
-export const personTable = sqliteTable('person', {
-  id: text().primaryKey(),
+const columns = {
+  uuid: text().primaryKey().default(randomUUIDv7()),
   type: text({ enum: PERSON_TYPES }).notNull(),
   title: text().notNull(),
-  created: text(),
   role: text(),
   org: text(),
   email: text(),
   phone: text(),
-}, (table) => [
-  // A text primary key accepts NULL in SQLite, and drizzle-kit writes no NOT NULL on a primary key.
-  check('person_id_not_null', sql`${table.id} IS NOT NULL`),
-  // Values inlined: drizzle-kit would otherwise write them as `?` parameters, which a CHECK cannot have.
+  created: text()
+}
+
+export const personTable = sqliteTable('person', columns, (table) => [
   check('person_type', inArray(table.type, PERSON_TYPES).inlineParams()),
-  check('person_title_not_blank', sql`trim(${table.title}) <> ''`),
   foreignKey({
-    columns: [table.id, table.type],
-    foreignColumns: [objectTable.id, objectTable.type],
+    columns: [table.uuid, table.type],
+    foreignColumns: [objectTable.uuid, objectTable.type],
   }).onDelete('cascade'),
   uniqueIndex('person_only_one_you').on(table.type).where(sql`${table.type} = 'you'`),
 ]);
+
+export const newPersonSchema = createInsertSchema(personTable);
+export type NewPerson = z.infer<typeof newPersonSchema>;
