@@ -7,5 +7,5 @@ export type { Database, Transaction } from './database.ts';
 export { closeDatabase, openDatabase, runTransaction } from './database.ts';
 export { deleteObject } from './delete_object.ts';
 export { findObjectDefinition } from './read_object.ts';
-export { RefusedError } from './refusals.ts';
+export { checkInput, RefusedError } from './refusals.ts';
 export { updateObject } from './update_object.ts';
