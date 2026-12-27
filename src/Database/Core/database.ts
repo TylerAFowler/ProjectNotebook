@@ -14,7 +14,7 @@ const options: DatabaseSyncOptions = {
 }
 
 type DrizzleDatabase = ReturnType<typeof drizzle>;
-export interface NotebookDatabase extends DrizzleDatabase, Omit<DatabaseHandler, 'get'> {};
+export interface NotebookDatabase extends Omit<DrizzleDatabase, 'insert' | 'update' | 'delete'>, Omit<DatabaseHandler, 'get'> {};
 
 export function openDatabase(path: string): NotebookDatabase {
     const client = new DatabaseSync(path, options);
@@ -30,7 +30,7 @@ export function openDatabase(path: string): NotebookDatabase {
         throw error;
     }
 
-    return new Proxy(database, handler) as NotebookDatabase;
+    return new Proxy(database, handler) as unknown as NotebookDatabase;
 }
 
 class DatabaseHandler implements ProxyHandler<DrizzleDatabase> {
@@ -70,6 +70,6 @@ function makeCommitsDurable(db: DrizzleDatabase): void {
 }
 
 function emptyWal(db: DrizzleDatabase): void {
-    // Folds in and cuts to zero a log left large by a crash.
+    // Folds in and empties a log left over from a crash.
     db.run(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
 }

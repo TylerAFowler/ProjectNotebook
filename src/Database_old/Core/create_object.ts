@@ -4,7 +4,7 @@ import { randomUUIDv7 } from 'node:crypto';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { getConceptDefinition, objectTable, type ConceptRow } from '../../Concept/index.ts';
 import type { Transaction } from './database.ts';
-import { checkRules, checkWritableFields } from './refusals.ts';
+import { checkRules, checkWritableFields } from '../../Database/Core/refusals.ts';
 
 // Writes the `object` row, then the concept row; returns the new ID. `fields` holds neither `id` nor `type`.
 export function createObject(tx: Transaction, type: string, fields: ConceptRow): string {

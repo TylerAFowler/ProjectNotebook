@@ -5,7 +5,7 @@ import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { getConceptDefinition, objectTable } from '../../Concept/index.ts';
 import type { Transaction } from './database.ts';
 import { findObjectDefinition, readConceptRow } from './read_object.ts';
-import { checkRules, RefusedError } from './refusals.ts';
+import { checkRules, RefusedError } from '../../Database/Core/refusals.ts';
 
 // Gives an object another type stored in the same table (person ↔ you); moving a row to another table is not part
 // of the design. Both types' rules judge the change. The action must run with `deferForeignKeys`: between the two

@@ -5,7 +5,7 @@ import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { ConceptRow } from '../../Concept/index.ts';
 import type { Transaction } from './database.ts';
 import { findObjectDefinition, readConceptRow } from './read_object.ts';
-import { checkRules, checkWritableFields } from './refusals.ts';
+import { checkRules, checkWritableFields } from '../../Database/Core/refusals.ts';
 
 // Writes only the fields given, so a field changed by someone else in the meantime is kept. A field set to
 // `undefined` counts as not given; `null` clears it.

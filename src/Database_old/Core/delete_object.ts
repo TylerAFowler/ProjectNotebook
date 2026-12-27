@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import { objectTable } from '../../Concept/index.ts';
 import type { Transaction } from './database.ts';
 import { findObjectDefinition, readConceptRow } from './read_object.ts';
-import { checkRules, RefusedError } from './refusals.ts';
+import { checkRules, RefusedError } from '../../Database/Core/refusals.ts';
 
 // Deletes the `object` row; the database removes the concept row with it (`ON DELETE CASCADE`).
 export function deleteObject(tx: Transaction, id: string): void {
