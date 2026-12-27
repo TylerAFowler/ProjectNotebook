@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import type { IConceptDefinition } from './concept_definition.ts';
+import * as Area from './Area/index.ts';
+import type { ConceptDefinition } from './concept_definition.ts';
 import * as Person from './Person/index.ts';
+import * as Project from './Project/index.ts';
 
-// Every type of object. A type missing here cannot be written by the steps.
-const CONCEPT_DEFINITIONS: readonly IConceptDefinition[] = [Person.definition, Person.youDefinition];
-
-export function getConceptDefinition(type: string): IConceptDefinition {
-  const definition = CONCEPT_DEFINITIONS.find((candidate) => candidate.type === type);
-  if (definition === undefined) {
-    throw new Error(`No concept has the type ${type}.`);
-  }
-  return definition;
-}
+// Every type of object. A type missing here cannot be updated or deleted.
+export const CONCEPT_DEFINITIONS: readonly ConceptDefinition[] = [
+  Area.definition,
+  Person.definition,
+  Person.youDefinition,
+  Project.definition,
+];

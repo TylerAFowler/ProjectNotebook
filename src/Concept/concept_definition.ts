@@ -1,31 +1,70 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import type { z } from 'zod';
+import { formatLocalTimestamp } from '../Utils/utils.ts';
+import type { Change, DataTable, IDefinition, Part, Row } from './definition.ts';
+import { objectTable } from './Object/object_table.ts';
 
-// A table whose rows are objects: its `id` and `type` point at the row in `object`.
-export type ConceptTable = SQLiteTable & {
-  uuid: SQLiteColumn;
+// A table whose rows are objects: its `uuid` and `type` point at the row in `object`.
+export type ConceptTable = DataTable & {
   type: SQLiteColumn;
+  created: SQLiteColumn;
 };
 
-// A concept row by column key, as the steps read or are about to write it.
-export type ConceptRow = Readonly<Record<string, unknown>>;
-
-// What a rule is asked to judge. `before` is the row as stored; `after` the row as it would be once written.
-export type ConceptChange =
-  | { readonly kind: 'create'; readonly after: ConceptRow }
-  | { readonly kind: 'update' | 'change_type'; readonly before: ConceptRow; readonly after: ConceptRow }
-  | { readonly kind: 'delete'; readonly before: ConceptRow };
-
 // Returns why the change is refused, or nothing to allow it. Rules judge only the change: they never read the
-// database, so a concept never depends on `Database/`.
-export type ConceptRule = (change: ConceptChange) => string | undefined;
+// database.
+export type ConceptRule = (change: Change) => string | undefined;
 
-// What the generic steps need to know about one type of object.
-export interface IConceptDefinition {
+interface ConceptSettings<Schema extends z.ZodObject> {
   readonly type: string;
   readonly table: ConceptTable;
+  readonly schema: Schema;
   readonly label: string;
   readonly deletable: boolean;
   readonly rules: readonly ConceptRule[];
+}
+
+// One type of object.
+export class ConceptDefinition<Schema extends z.ZodObject = z.ZodObject> implements IDefinition<Schema> {
+  readonly type: string;
+  readonly table: ConceptTable;
+  readonly baseTable = objectTable;
+  readonly schema: Schema;
+  readonly label: string;
+  readonly deletable: boolean;
+  readonly rules: readonly ConceptRule[];
+
+  constructor(settings: ConceptSettings<Schema>) {
+    this.type = settings.type;
+    this.table = settings.table;
+    this.schema = settings.schema;
+    this.label = settings.label;
+    this.deletable = settings.deletable;
+    this.rules = settings.rules;
+  }
+
+  getOwnFields(): Row {
+    return { type: this.type, created: formatLocalTimestamp(new Date()) };
+  }
+
+  isFor(row: Row): boolean {
+    return row.type === this.type;
+  }
+
+  findRefusal(change: Change): string | undefined {
+    if (change.kind === 'delete' && !this.deletable) {
+      return `${this.label} cannot be deleted.`;
+    }
+    return this.rules.map((rule) => rule(change)).find((refusal) => refusal !== undefined);
+  }
+
+  // What is a part of what is up to the relationships.
+  findPartsOf(): Part[] {
+    return [];
+  }
+
+  isPart(): boolean {
+    return false;
+  }
 }
