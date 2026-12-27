@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import type { Plugin } from 'obsidian';
-import type { Database } from './Database/Core/index.ts';
+import type { Database } from './Database_old/Core/index.ts';
 import { describeError, isVersionAtLeast } from './Utils/utils.ts';
 import { getFolderLocation, getFileLocation } from './Plugin/vault.ts';
 import { MINIMUM_ELECTRON_VERSION, NOTEBOOK_FOLDER, DATABASE_FILE } from './config.ts';
@@ -19,13 +19,13 @@ function checkElectronVersion(): void {
 }
 
 async function loadDependencies(): Promise<void> {
-    try { await import('./Database/Core/index.ts') } catch (error) { throw new Error(`Unable to load node:sqlite (${describeError(error)})`, { cause: error }); }
+    try { await import('./Database_old/Core/index.ts') } catch (error) { throw new Error(`Unable to load node:sqlite (${describeError(error)})`, { cause: error }); }
     try { await import('./Plugin/obsidian-fix.ts')  } catch (error) { throw new Error(`Unable to load obsidian.moment (${describeError(error)})`, { cause: error }); }
 }
 
 export async function startDatabase(plugin: Plugin): Promise<Database> {
   const databasePath = await getFileLocation(`${NOTEBOOK_FOLDER}/${DATABASE_FILE}`, plugin.app.vault);
-  const { openDatabase, closeDatabase, applyMigrations } = await import('./Database/Core/index.ts');
+  const { openDatabase, closeDatabase, applyMigrations } = await import('./Database_old/Core/index.ts');
   let database: Database;
   try {
     database = openDatabase(databasePath);

@@ -29,5 +29,7 @@ export const personTable = sqliteTable('person', columns, (table) => [
   uniqueIndex('person_only_one_you').on(table.type).where(sql`${table.type} = 'you'`),
 ]);
 
-export const newPersonSchema = createInsertSchema(personTable);
+export const newPersonSchema = createInsertSchema(personTable)
+  .omit({ uuid: true, type: true, created: true});
+  
 export type NewPerson = z.infer<typeof newPersonSchema>;
