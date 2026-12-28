@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-// `Database/Core/` as the rest of the plugin sees it; files in here import each other directly.
 export { applyMigrations } from '../Migration/apply_migrations.ts';
 export type { NotebookDatabase } from './database.ts';
 export { openDatabase } from './database.ts';
