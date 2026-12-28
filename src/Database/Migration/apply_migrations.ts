@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { readMigrationsFromRecord } from 'drizzle-orm/migrator.utils';
 import { migrateSync } from 'drizzle-orm/sqlite-core';
 import type { NotebookDatabase } from '../Core/database.ts';
-import { MIGRATIONS } from './Migration/migrations.ts';
+import { MIGRATIONS } from './migrations.ts';
 
 // The history records rows as the tables were: after a migration they may no longer fit. Foreign keys are off then, so
 // deleting the actions does not take the rest along.
