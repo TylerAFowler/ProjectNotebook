@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-export { area } from './area.ts';
-export { concept } from './concept.ts';
-export { person } from './person.ts';
-export { project } from './project.ts';
+export { Area } from './Area.ts';
+export { Concept } from './Concept.ts';
+export { Person } from './Person.ts';
+export { Project } from './Project.ts';

@@ -10,12 +10,12 @@ const columns = {
   ...conceptColumns
 }
 
-export const area = sqliteTable('area', columns);
+export const Area = sqliteTable('Area', columns);
 
-export const areaInsertSchema = createInsertSchema(area);
+export const areaInsertSchema = createInsertSchema(Area);
 
 export const areaDefinition = new ConceptDefinition({
-  table: area,
+  table: Area,
   schema: areaInsertSchema,
   label: 'Area',
   deletable: true,

@@ -14,12 +14,12 @@ const columns = {
   phone: text(),
 }
 
-export const person = sqliteTable('person', columns);
+export const Person = sqliteTable('Person', columns);
 
-export const personInsertSchema = createInsertSchema(person)
+export const personInsertSchema = createInsertSchema(Person)
 
 export const personDefinition = new ConceptDefinition({
-  table: person,
+  table: Person,
   schema: personInsertSchema,
   label: 'Person',
   deletable: true,

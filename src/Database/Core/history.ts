@@ -3,7 +3,7 @@
 import { and, asc, desc, eq, gt, isNull, lte, max } from 'drizzle-orm';
 import type { DataTable, Row } from '../Schema/index.ts';
 import { getDataTable, listColumns } from './definitions.ts';
-import { actionTable, columnChangeTable, rowChangeTable, type RowChangeKind } from './history_table.ts';
+import { actionTable, columnChangeTable, rowChangeTable, type RowChangeKind } from '../Schema/history_table.ts';
 import { RefusedError } from './refusals.ts';
 import { fromStored, readRow, toStored, type DrizzleTransaction, type RowWriter } from './row_writer.ts';
 

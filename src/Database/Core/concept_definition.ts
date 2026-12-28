@@ -4,7 +4,6 @@ import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { z } from 'zod';
 import { formatLocalTimestamp } from '../../Utils/utils.ts';
 import type { Change, DataTable, IDefinition, Part, Row } from './definition.ts';
-import { objectTable } from './Object/object_table.ts';
 
 // A table whose rows are objects: its `uuid` and `type` point at the row in `object`.
 export type ConceptTable = DataTable & {

@@ -4,7 +4,7 @@ import { eq, getTableName, type EmptyRelations } from 'drizzle-orm';
 
 import type { DataTable, Reader, Row } from '../Schema/index.ts';
 import { findReferencesTo, listColumns } from './definitions.ts';
-import { actionTable, columnChangeTable, rowChangeTable, type RowChangeKind, type StoredValue } from './history_table.ts';
+import { actionTable, columnChangeTable, rowChangeTable, type RowChangeKind, type StoredValue } from '../Schema/history_table.ts';
 
 
 

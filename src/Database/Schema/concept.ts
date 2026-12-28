@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import { blob, sqliteTable, text} from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text} from 'drizzle-orm/sqlite-core';
 import { randomUUIDv7 } from 'node:crypto';
 
 const columns = { 
@@ -8,7 +8,7 @@ const columns = {
   type: text().notNull(),
 }
 
-export const concept = sqliteTable('concept', columns);
+export const Concept = sqliteTable('Concept', columns);
 
 
 
