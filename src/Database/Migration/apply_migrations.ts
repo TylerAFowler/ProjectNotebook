@@ -4,11 +4,11 @@ import { sql } from 'drizzle-orm';
 import { readMigrationsFromRecord } from 'drizzle-orm/migrator.utils';
 import { migrateSync } from 'drizzle-orm/sqlite-core';
 import type { NotebookDatabase } from '../Core/database.ts';
-import { MIGRATIONS } from './migrations/migrations.ts';
+import { MIGRATIONS } from './Migration/migrations.ts';
 
 // The history records rows as the tables were: after a migration they may no longer fit. Foreign keys are off then, so
 // deleting the actions does not take the rest along.
-const CLEAR_HISTORY = ['DELETE FROM `column_change`', 'DELETE FROM `row_change`', 'DELETE FROM `action`'];
+const CLEAR_HISTORY = ['DELETE FROM `Transaction`', 'DELETE FROM `TransactionStep`'];
 
 // Applies the migrations the database does not have yet, all or none of them. Drizzle keeps the applied ones in
 // its `__drizzle_migrations` table and matches them by tag.

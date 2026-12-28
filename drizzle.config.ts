@@ -6,5 +6,5 @@ import { defineConfig } from 'drizzle-kit';
 export default defineConfig({
   dialect: 'sqlite',
   schema: './src/Database/Schema/index.ts',
-  out: './src/Database/Core/migrations',
+  out: './src/Database/Migration/migrations',
 });
