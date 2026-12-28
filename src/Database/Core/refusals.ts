@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import type { z } from 'zod';
-import type { Change, IDefinition, Reader } from '../Schema/index.ts';
+import type { Change, IDefinition, Reader } from './definition.ts';
 
 // A write refused on purpose (the input, a rule, or what the definition allows), as opposed to a fault. Thrown inside
 // the action's transaction, so the whole action rolls back.
