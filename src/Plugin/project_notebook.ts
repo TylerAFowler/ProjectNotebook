@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import type { NotebookDatabase } from '#Core';
+import type { NotebookDatabase } from './Data/Core/index.ts';
 import { Notice, Plugin } from 'obsidian';
 import { describeError } from './Utils/utils.ts';
 import { startup, startDatabase } from './startup.ts';
