@@ -4,6 +4,8 @@ import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { z } from 'zod';
 import { formatLocalTimestamp } from '../../Utils/utils.ts';
 import type { Change, DataTable, IDefinition, Part, Row } from './definition.ts';
+import { Concept } from '../Schema/Concept.ts';
+
 
 // A table whose rows are objects: its `uuid` and `type` point at the row in `object`.
 export type ConceptTable = DataTable & {
@@ -25,7 +27,7 @@ interface ConceptSettings<Schema extends z.ZodObject> {
 // One type of object.
 export class ConceptDefinition<Schema extends z.ZodObject = z.ZodObject> implements IDefinition<Schema> {
   readonly table: ConceptTable;
-  readonly baseTable = objectTable;
+  readonly baseTable = Concept;
   readonly schema: Schema;
   readonly label: string;
   readonly deletable: boolean;
