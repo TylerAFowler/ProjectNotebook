@@ -3,7 +3,7 @@
 import { sqliteTable, text, unique } from 'drizzle-orm/sqlite-core';
 import { createInsertSchema } from 'drizzle-orm/zod';
 import { randomUUIDv7 } from 'node:crypto';
-import { Person, Project } from '../Concept/index.ts';
+import { Person, Project } from '../Database/Schema/index.ts';
 import { RelationshipDefinition } from './relationship_definition.ts';
 
 const columns = {

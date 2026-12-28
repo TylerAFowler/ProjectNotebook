@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { eq, getTableName, type EmptyRelations } from 'drizzle-orm';
-import type { NodeSQLiteRunResult } from 'drizzle-orm/node-sqlite';
-import type { SQLiteAsyncTransaction, SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
-import type { DataTable, Reader, Row } from '../../Concept/index.ts';
+
+import type { DataTable, Reader, Row } from '../Schema/index.ts';
 import { findReferencesTo, listColumns } from './definitions.ts';
 import { actionTable, columnChangeTable, rowChangeTable, type RowChangeKind, type StoredValue } from './history_table.ts';
 
-export type DrizzleTransaction = SQLiteAsyncTransaction<'sync', NodeSQLiteRunResult, EmptyRelations>;
+
 
 // The only code that writes data: each function writes its row and records it as the next row change of the action.
 export class RowWriter {

@@ -35,8 +35,6 @@ export interface IDefinition<Schema extends z.ZodObject = z.ZodObject> {
 
   // The fields a new row gets that no caller supplies.
   getOwnFields(): Row;
-  // Two definitions can share a table (Person and You): whose row is this?
-  isFor(row: Row): boolean;
   // Why the change is refused, or nothing to allow it.
   findRefusal(change: Change, reader: Reader): string | undefined;
   // The objects this definition makes a part of the object `whole`.

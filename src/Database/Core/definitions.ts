@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 import { getColumns, getTableName } from 'drizzle-orm';
 import { getTableConfig, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { CONCEPT_DEFINITIONS, type DataTable, type IDefinition, type Part, type Reader, type Row } from '../../Concept/index.ts';
+import { CONCEPT_DEFINITIONS, type DataTable, type IDefinition, type Part, type Reader, type Row } from '../Schema/index.ts';
 import { RELATIONSHIP_DEFINITIONS } from '../../Relationship/index.ts';
 
 // A column of one table that holds the ID of a row in another.

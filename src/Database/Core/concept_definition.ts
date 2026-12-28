@@ -2,13 +2,12 @@
 // Copyright 2026 Tyler Fowler
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { z } from 'zod';
-import { formatLocalTimestamp } from '../Utils/utils.ts';
+import { formatLocalTimestamp } from '../../Utils/utils.ts';
 import type { Change, DataTable, IDefinition, Part, Row } from './definition.ts';
 import { objectTable } from './Object/object_table.ts';
 
 // A table whose rows are objects: its `uuid` and `type` point at the row in `object`.
 export type ConceptTable = DataTable & {
-  type: SQLiteColumn;
   created: SQLiteColumn;
 };
 
@@ -17,7 +16,6 @@ export type ConceptTable = DataTable & {
 export type ConceptRule = (change: Change) => string | undefined;
 
 interface ConceptSettings<Schema extends z.ZodObject> {
-  readonly type: string;
   readonly table: ConceptTable;
   readonly schema: Schema;
   readonly label: string;
@@ -27,7 +25,6 @@ interface ConceptSettings<Schema extends z.ZodObject> {
 
 // One type of object.
 export class ConceptDefinition<Schema extends z.ZodObject = z.ZodObject> implements IDefinition<Schema> {
-  readonly type: string;
   readonly table: ConceptTable;
   readonly baseTable = objectTable;
   readonly schema: Schema;
@@ -36,7 +33,6 @@ export class ConceptDefinition<Schema extends z.ZodObject = z.ZodObject> impleme
   readonly rules: readonly ConceptRule[];
 
   constructor(settings: ConceptSettings<Schema>) {
-    this.type = settings.type;
     this.table = settings.table;
     this.schema = settings.schema;
     this.label = settings.label;
@@ -45,11 +41,7 @@ export class ConceptDefinition<Schema extends z.ZodObject = z.ZodObject> impleme
   }
 
   getOwnFields(): Row {
-    return { type: this.type, created: formatLocalTimestamp(new Date()) };
-  }
-
-  isFor(row: Row): boolean {
-    return row.type === this.type;
+    return { created: formatLocalTimestamp(new Date()) };
   }
 
   findRefusal(change: Change): string | undefined {

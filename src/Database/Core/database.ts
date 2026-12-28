@@ -4,8 +4,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-sqlite';
 import { DatabaseSync, type DatabaseSyncOptions } from 'node:sqlite';
 import { findReplayTarget, replayAction, trimHistory, type ReplayDirection } from './history.ts';
-import { RowWriter, type DrizzleTransaction } from './row_writer.ts';
-import { wrapTransaction, type NotebookTransaction } from './transaction.ts';
+import { type NotebookTransaction } from './transaction.ts';
 
 const BUSY_TIMEOUT_MS = 5000;
 const JOURNAL_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;

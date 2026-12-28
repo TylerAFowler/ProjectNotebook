@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
-import { Person } from '../../Concept/index.ts';
+import { Person } from '../Schema/index.ts';
 import type { NotebookDatabase } from '../Core/index.ts';
 import { findCurrentYou } from '../Reads/index.ts';
 

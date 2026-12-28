@@ -3,7 +3,7 @@
 import { and, eq, ne } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { z } from 'zod';
-import type { Change, DataTable, IDefinition, Part, Reader, Row } from '../Concept/index.ts';
+import type { Change, DataTable, IDefinition, Part, Reader, Row } from '../Database/Schema/index.ts';
 
 // A table whose rows are links: `from` and `to` are the IDs of the two objects.
 export type LinkTable = DataTable & {
