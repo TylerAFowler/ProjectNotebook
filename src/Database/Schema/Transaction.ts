@@ -12,5 +12,3 @@ const columns = {
 
 export const Transaction = sqliteTable('Transaction', columns);
 export const insertTransactionSchema = createInsertSchema(Transaction);
-
-

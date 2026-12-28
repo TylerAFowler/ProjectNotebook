@@ -10,13 +10,3 @@ const columns = {
 }
 
 export const Project = sqliteTable('Project', columns);
-
-export const insertProjectSchema = createInsertSchema(Project)
-
-export const projectDefinition = new ConceptDefinition({
-  table: Project,
-  schema: insertProjectSchema,
-  label: 'Project',
-  deletable: true,
-  rules: []
-});
