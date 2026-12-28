@@ -6,3 +6,4 @@ export { Person } from './Person.ts';
 export { Project } from './Project.ts';
 export { Transaction } from './Transaction.ts';
 export { TransactionStep } from './TransactionStep.ts';
+export type { IConceptTable } from './column.helpers.ts'

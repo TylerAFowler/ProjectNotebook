@@ -1,6 +1,9 @@
-import { text } from 'drizzle-orm/sqlite-core';
+import { text, SQLiteTable, SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { randomUUIDv7 } from 'node:crypto';
 import { Concept } from './Concept.ts';
+
+
+export interface IConceptTable extends SQLiteTable, Record<keyof typeof conceptColumns, SQLiteColumn> {}
 
 export const conceptColumns = {
   uuid: text()

@@ -13,7 +13,10 @@
 		"db:generate": "drizzle-kit generate && node tools/write_migrations_module.ts"
 	},
 	"imports": {
-    	"#obsidian": "./src/obsidian-fix.ts"
+    	"#obsidian": "./src/obsidian-fix.ts",
+		"#Schema": "./src/Database/Schema/index.ts",
+		"#Concept": "./src/Database/Concept/index.ts",
+		"#Core": "./src/Database/Core/index.ts"
   	},
 	"license": "Apache-2.0",
 	"dependencies": {
