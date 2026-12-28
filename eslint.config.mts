@@ -1,6 +1,7 @@
 import obsidianmd from 'eslint-plugin-obsidianmd';
 import globals from 'globals';
 import { globalIgnores, defineConfig } from 'eslint/config';
+import sheriff from '@sheriff-arch/eslint-plugin-sheriff';
 
 export default defineConfig(
 	globalIgnores([
@@ -26,7 +27,7 @@ export default defineConfig(
 			},
 			parserOptions: {
 				projectService: {
-					allowDefaultProject: ['eslint.config.mts', 'manifest.json'],
+					allowDefaultProject: ['manifest.json'],
 				},
 				tsconfigRootDir: import.meta.dirname,
 				extraFileExtensions: ['.json'],
@@ -34,6 +35,20 @@ export default defineConfig(
 		},
 	},
 	...obsidianmd.configs.recommended,
+	{
+		files: ['src/**/*.{ts,tsx}'],
+		plugins: { sheriff: { rules: sheriff.rules } },
+		rules: {
+			'sheriff/dependency-rule': 'error',
+			'sheriff/encapsulation': 'error',
+		},
+	},
+	{ 
+		files: ['src/**/*.{ts,tsx}'], 
+		ignores: ['src/Plugin/**'], 
+		rules: { 
+			'no-restricted-imports': ['error', { name: 'obsidian', message: 'Only Plugin/ may use Obsidian.' }] } 
+		},
 	{
 		// node:test's runner waits for the promises that `test` and `describe` return.
 		files: ['**/*.test.ts'],

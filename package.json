@@ -13,11 +13,17 @@
 		"db:generate": "drizzle-kit generate && node tools/write_migrations_module.ts"
 	},
 	"imports": {
-    	"#Obsidian": "./src/Plugin/obsidian-fix.ts",
-		"#Schema": "./src/Database/Schema/index.ts",
-		"#Concept": "./src/Database/Concept/index.ts",
-		"#Core": "./src/Database/Core/index.ts"
-  	},
+        "#Obsidian": "./src/Plugin/obsidian-fix.ts",
+        "#Presentation": "./src/Presentation/index.ts",
+        "#Client": "./src/Client/index.ts",
+        "#Notebook": "./src/Services/Notebook/index.ts",
+        "#Email": "./src/Services/Email/index.ts",
+        "#Calendar": "./src/Services/Calendar/index.ts",
+        "#Core": "./src/Data/Core/index.ts",
+        "#Concept": "./src/Data/Concept/index.ts",
+        "#Schema": "./src/Data/Schema/index.ts",
+        "#Utils": "./src/Utils/index.ts"
+	},
 	"license": "Apache-2.0",
 	"dependencies": {
 		"@lezer/markdown": "^1.8.3",
@@ -27,6 +33,8 @@
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
+		"@sheriff-arch/eslint-plugin-sheriff": "0.21.1",
+		"@sheriff-arch/sheriff-core": "0.21.1",
 		"@types/node": "^26.6.12",
 		"@types/react": "^19.3.3",
 		"@types/react-dom": "^19.3.0",

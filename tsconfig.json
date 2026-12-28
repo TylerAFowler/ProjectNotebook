@@ -17,5 +17,5 @@
     "erasableSyntaxOnly": true,
     "jsx": "react-jsx"
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "drizzle.config.ts", "tools/write_migrations_module.ts"]
+  "include": ["eslint.config.mts", "src/**/*.ts", "src/**/*.tsx", "drizzle.config.ts", "tools/write_migrations_module.ts", "sheriff.config.ts"]
 }
