@@ -19,10 +19,12 @@
         "#Notebook": "./src/Services/Notebook/index.ts",
         "#Email": "./src/Services/Email/index.ts",
         "#Calendar": "./src/Services/Calendar/index.ts",
-        "#Core": "./src/Data/Core/index.ts",
-        "#Concept": "./src/Data/Concept/index.ts",
-        "#Schema": "./src/Data/Schema/index.ts",
-        "#Utils": "./src/Utils/index.ts"
+        "#Core": "./src/Local/Core/index.ts",
+        "#Concept": "./src/Local/Concept/index.ts",
+        "#Schema": "./src/Local/Schema/index.ts",
+        "#Utils": "./src/Utils/index.ts",
+		"#Contract": "./src/Contract/index.ts",
+		"#Local": "./src/Local/index.ts"
 	},
 	"license": "Apache-2.0",
 	"dependencies": {

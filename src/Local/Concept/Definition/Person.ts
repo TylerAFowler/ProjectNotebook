@@ -2,7 +2,7 @@
 // Copyright 2026 Tyler Fowler
 import { createInsertSchema } from 'drizzle-orm/zod';
 import { ConceptDefinition } from '../ConceptDefinition.ts';
-import * as Schema from '../../Schema/index.ts';
+import * as Schema from '#Schema';
 
 export const personInsertSchema = createInsertSchema(Schema.Person);
 

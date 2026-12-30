@@ -3,22 +3,23 @@ import type { SheriffConfig } from '@sheriff-arch/sheriff-core';
 export const config: SheriffConfig = {
     enableBarrelLess: true,    // folders without an index.ts (Plugin/, Data/Migration/) count too
     modules: {
+        'src/Contract': 'contract',
         'src/Plugin': 'plugin',
         'src/Presentation': 'presentation',
         'src/Client': 'client',
         'src/Services/Notebook': 'notebook',
         'src/Services/<name>': 'service',
-        'src/Data/<part>': 'data',
+        'src/Local/<part>': 'data',
+        'src/Local': 'local',
         'src/Utils': 'utils',
     },
     depRules: {
-        plugin: ['presentation', 'client', 'utils'],
-        presentation: ['client', 'utils'],
-        client: ['notebook', 'service', 'utils'],
-        notebook: ['data', 'utils'],
-        service: ['utils'],
-        data: ['data', 'utils'],
-        utils: [],
-        root: ['data', 'utils'],    // drizzle.config.ts and tools/
+        presentation: ['client', 'contract', 'utils'],
+        client: ['notebook', 'service', 'contract', 'utils'],
+        notebook: ['local', 'contract', 'utils'],
+        local: ['local_part', 'contract', 'utils'],
+        local_part: ['local_part', 'utils'],
+        contract: [],
+        root: ['local_part', 'utils']
     },
 };
