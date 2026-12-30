@@ -6,7 +6,8 @@ import { describeError } from '#Utils';
 import { startup, startDatabase } from './startup.ts';
 
 export default class ProjectNotebook extends Plugin {
-  private database: NotebookDatabase | null = null;
+  protected database: NotebookDatabase | null = null;
+  
   async onload(): Promise<void> {
     try {
       await startup(this);
