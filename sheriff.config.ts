@@ -9,17 +9,20 @@ export const config: SheriffConfig = {
         'src/Client': 'client',
         'src/Services/Notebook': 'notebook',
         'src/Services/<name>': 'service',
-        'src/Local/<part>': 'data',
+        'src/Local/<part>': 'local_part',
         'src/Local': 'local',
         'src/Utils': 'utils',
     },
     depRules: {
+        plugin: ['presentation', 'client', 'utils'],
         presentation: ['client', 'contract', 'utils'],
         client: ['notebook', 'service', 'contract', 'utils'],
         notebook: ['local', 'contract', 'utils'],
         local: ['local_part', 'contract', 'utils'],
         local_part: ['local_part', 'utils'],
         contract: [],
-        root: ['local_part', 'utils']
-    },
+        service: ['utils'],
+        utils: [],
+        root: ['local_part', 'utils'],    // drizzle.config.ts and tools/
+    }
 };
