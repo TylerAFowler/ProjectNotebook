@@ -7,7 +7,7 @@ CREATE TABLE `Area` (
 --> statement-breakpoint
 CREATE TABLE `Concept` (
 	`uuid` text PRIMARY KEY,
-	`type` text NOT NULL
+	`conceptName` text NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `Person` (

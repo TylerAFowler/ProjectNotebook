@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "4abee0da-0001-458e-9e2a-5fa92e23d7a2",
+  "id": "cf0ae224-18b1-4f90-89d9-26971b9c0090",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -72,7 +72,7 @@
     },
     {
       "table": "Concept",
-      "name": "type",
+      "name": "conceptName",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
