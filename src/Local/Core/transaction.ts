@@ -2,7 +2,12 @@
 // Copyright 2026 Tyler Fowler
 import type { NodeSQLiteRunResult } from 'drizzle-orm/node-sqlite';
 import type { SQLiteAsyncTransaction } from 'drizzle-orm/sqlite-core';
-import type { EmptyRelations } from 'drizzle-orm';
+import { getTableName, type EmptyRelations } from 'drizzle-orm';
+import type { ConceptDefinition } from '#Concept';
+import type { z }  from 'zod';
+import { randomUUIDv7 } from 'node:crypto';
+import { formatLocalTimestamp } from '#Utils';
+import { Concept } from '#Schema';
 
 export type DrizzleTransaction = SQLiteAsyncTransaction<'sync', NodeSQLiteRunResult, EmptyRelations>;
 export interface NotebookTransaction extends Omit<DrizzleTransaction, 'insert' | 'update' | 'delete' | 'transaction'>, Omit<TransactionHandler, 'get'> {}
@@ -27,8 +32,15 @@ class TransactionHandler implements ProxyHandler<DrizzleTransaction> {
     }
 
 
-    create(): void {
+    create<Schema extends z.ZodObject>(definition: ConceptDefinition<Schema>, values: z.output<Schema>): string {
+        const conceptName = getTableName(definition.table);
+        const uuid = randomUUIDv7();
+        const created = formatLocalTimestamp(new Date());
 
+        this.tx.insert(Concept).values({ uuid, conceptName}).run();
+        this.tx.insert(definition.table).values({ ...values, uuid, created }).run();
+
+        return uuid;
     }
 
     update(): void {
