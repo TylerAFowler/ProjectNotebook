@@ -3,7 +3,7 @@
 
 // Temporary: tries the database by hand in Obsidian. Delete it once there is a real page.
 import { Modal, Notice, Setting, type App, type Plugin } from 'obsidian';
-import type { NotebookDatabase } from '#Core';
+import type { NotebookDatabase, NotebookTransaction } from '#Core';
 import { Area } from '#Concept';
 import { describeError } from '#Utils';
 
@@ -33,17 +33,35 @@ class TestPanel extends Modal {
       .addButton((button) => button.setButtonText('Create').onClick(() => this.createArea()));
 
     for (const area of this.database.select().from(Area.table).all()) {
-      new Setting(this.contentEl).setName(String(area.title)).setDesc(`${String(area.uuid)}, created ${String(area.created)}`);
+      let title = String(area.title);
+      new Setting(this.contentEl)
+        .setName(title)
+        .setDesc(`${String(area.uuid)}, created ${String(area.created)}`)
+        .addText((text) => text.setValue(title).onChange((value) => { title = value; }))
+        .addButton((button) => button.setButtonText('Rename').onClick(() => this.renameArea(String(area.uuid), title)))
+        .addButton((button) => button.setButtonText('Delete').onClick(() => this.deleteArea(String(area.uuid))));
     }
   }
 
   private createArea(): void {
+    this.write((tx) => { tx.create(Area, { title: this.newTitle }); });
+    this.newTitle = '';
+  }
+
+  private renameArea(uuid: string, title: string): void {
+    this.write((tx) => { tx.update(Area, uuid, { title }); });
+  }
+
+  private deleteArea(uuid: string): void {
+    this.write((tx) => { tx.delete(Area, uuid); });
+  }
+
+  private write(work: (tx: NotebookTransaction) => void): void {
     try {
-      this.database.write((tx) => tx.create(Area, { title: this.newTitle }));
+      this.database.write(work);
     } catch (error) {
       new Notice(describeError(error));
     }
-    this.newTitle = '';
     this.draw();
   }
 }

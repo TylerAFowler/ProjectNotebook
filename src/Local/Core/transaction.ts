@@ -8,7 +8,7 @@ import type { z }  from 'zod';
 import { randomUUIDv7 } from 'node:crypto';
 import { formatLocalTimestamp } from '#Utils';
 import { Concept } from '#Schema';
-import { RefusedError } from './refusals';
+import { RefusedError } from './refusals.ts';
 
 export type DrizzleTransaction = SQLiteAsyncTransaction<'sync', NodeSQLiteRunResult, EmptyRelations>;
 export interface NotebookTransaction extends Omit<DrizzleTransaction, 'insert' | 'update' | 'delete' | 'transaction'>, Omit<TransactionHandler, 'get'> {}
@@ -47,12 +47,17 @@ class TransactionHandler implements ProxyHandler<DrizzleTransaction> {
     update<Schema extends z.ZodObject>(definition: ConceptDefinition<Schema>, uuid: string, values: Partial<z.output<Schema>>): void {
         const row = this.tx.select().from(definition.table).where(eq(definition.table.uuid, uuid)).get();
         if (!row) throw new RefusedError(`uuid: ${uuid} not found for concept ${definition.label}.`);
+
         const updated = { ...row, ...values };
         this.tx.update(definition.table).set(updated).where(eq(definition.table.uuid, uuid)).run();
     }
 
-    delete(): void {
-        
+    delete(definition: ConceptDefinition, uuid: string): void {
+        const row = this.tx.select().from(definition.table).where(eq(definition.table.uuid, uuid)).get();
+        if (!row) throw new RefusedError(`uuid: ${uuid} not found for concept ${definition.label}.`);
+
+        this.tx.delete(definition.table).where(eq(definition.table.uuid, uuid)).run();
+        this.tx.delete(Concept).where(eq(Concept.uuid, uuid)).run();
     }
 
     changeType(): void {
