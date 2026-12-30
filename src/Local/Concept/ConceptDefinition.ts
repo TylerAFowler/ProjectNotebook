@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import type { z } from 'zod';
-import type { IConceptTable } from '#Schema';
+import type { IConceptTable } from '../Schema';
 
 
 interface ConceptSettings<Schema extends z.ZodObject> {
