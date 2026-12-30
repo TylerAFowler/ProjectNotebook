@@ -2,12 +2,13 @@
 // Copyright 2026 Tyler Fowler
 import type { NodeSQLiteRunResult } from 'drizzle-orm/node-sqlite';
 import type { SQLiteAsyncTransaction } from 'drizzle-orm/sqlite-core';
-import { getTableName, type EmptyRelations } from 'drizzle-orm';
+import { getTableName, eq, type EmptyRelations } from 'drizzle-orm';
 import type { ConceptDefinition } from '#Concept';
 import type { z }  from 'zod';
 import { randomUUIDv7 } from 'node:crypto';
 import { formatLocalTimestamp } from '#Utils';
 import { Concept } from '#Schema';
+import { RefusedError } from './refusals';
 
 export type DrizzleTransaction = SQLiteAsyncTransaction<'sync', NodeSQLiteRunResult, EmptyRelations>;
 export interface NotebookTransaction extends Omit<DrizzleTransaction, 'insert' | 'update' | 'delete' | 'transaction'>, Omit<TransactionHandler, 'get'> {}
@@ -43,12 +44,15 @@ class TransactionHandler implements ProxyHandler<DrizzleTransaction> {
         return uuid;
     }
 
-    update(): void {
-
+    update<Schema extends z.ZodObject>(definition: ConceptDefinition<Schema>, uuid: string, values: Partial<z.output<Schema>>): void {
+        const row = this.tx.select().from(definition.table).where(eq(definition.table.uuid, uuid)).get();
+        if (!row) throw new RefusedError(`uuid: ${uuid} not found for concept ${definition.label}.`);
+        const updated = { ...row, ...values };
+        this.tx.update(definition.table).set(updated).where(eq(definition.table.uuid, uuid)).run();
     }
 
     delete(): void {
-
+        
     }
 
     changeType(): void {

@@ -17,5 +17,5 @@
     "erasableSyntaxOnly": true,
     "jsx": "react-jsx"
   },
-  "include": ["eslint.config.mts", "src/**/*.ts", "src/**/*.tsx", "drizzle.config.ts", "tools/write_migrations_module.ts", "tools/reset_test_vault.ts", "tools/test_plugin/*.ts", "sheriff.config.ts", "tools/test_plugin/test_panel.ts"]
+  "include": ["eslint.config.mts", "src/**/*.ts", "src/**/*.tsx", "drizzle.config.ts", "tools/write_migrations_module.ts", "tools/reset_test_vault.ts", "tools/test_plugin/*.ts", "sheriff.config.ts"]
 }
