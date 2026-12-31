@@ -3,5 +3,6 @@
 export { applyMigrations } from '../Migration/apply_migrations.ts';
 export type { NotebookDatabase } from './database.ts';
 export { openDatabase } from './database.ts';
-export { checkInput, RefusedError } from './refusals.ts';
+export { checkInput } from './refusals.ts';
 export type { NotebookTransaction } from './transaction.ts';
+export { RefusedError } from './RefusedError.ts'

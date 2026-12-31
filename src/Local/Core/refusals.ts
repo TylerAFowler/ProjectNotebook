@@ -2,15 +2,8 @@
 // Copyright 2026 Tyler Fowler
 import type { z } from 'zod';
 import type { Change, IDefinition, Reader } from './definition.ts';
+import { RefusedError } from './RefusedError.ts';
 
-// A write refused on purpose (the input, a rule, or what the definition allows), as opposed to a fault. Thrown inside
-// the action's transaction, so the whole action rolls back.
-export class RefusedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'RefusedError';
-  }
-}
 
 // Returns the input as the schema reads it; refused input names each field that failed ("title: A person needs a
 // title.").

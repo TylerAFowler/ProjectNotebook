@@ -8,7 +8,7 @@ import type { z }  from 'zod';
 import { randomUUIDv7 } from 'node:crypto';
 import { formatLocalTimestamp } from '#Utils';
 import { Concept } from '#Schema';
-import { RefusedError } from './refusals.ts';
+import { RefusedError } from './RefusedError.ts';
 
 export type DrizzleTransaction = SQLiteAsyncTransaction<'sync', NodeSQLiteRunResult, EmptyRelations>;
 export interface NotebookTransaction extends Omit<DrizzleTransaction, 'insert' | 'update' | 'delete' | 'transaction'>, Omit<TransactionHandler, 'get'> {}
@@ -31,7 +31,6 @@ class TransactionHandler implements ProxyHandler<DrizzleTransaction> {
         }
         return Reflect.get(target, property);
     }
-
 
     create<Schema extends z.ZodObject>(definition: ConceptDefinition<Schema>, values: z.output<Schema>): string {
         const conceptName = getTableName(definition.table);
