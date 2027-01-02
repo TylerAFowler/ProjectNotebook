@@ -24,7 +24,7 @@
 	"#Concept": "./src/Local/Concept/index.ts",
 	"#Schema": "./src/Local/Schema/index.ts",
 	"#Utils": "./src/Utils/index.ts",
-    "#Contract": "./src/Contract/index.ts",
+    "#Api": "./Api/Typescript/index.ts",
     "#Local": "./src/Local/index.ts"
   },
   "license": "Apache-2.0",

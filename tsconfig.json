@@ -18,6 +18,7 @@
     "jsx": "react-jsx"
   },
   "include": [
+    "Api/**/*.ts",
     "eslint.config.mts", 
     "src/**/*.ts", 
     "src/**/*.tsx", 

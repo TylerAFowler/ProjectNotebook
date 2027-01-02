@@ -33,7 +33,7 @@ export default defineConfig(
   },
   ...obsidianmd.configs.recommended,
   {
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['Api/**/*.ts', 'src/**/*.{ts,tsx}'],
     plugins: { sheriff: { rules: sheriff.rules } },
     rules: {
       'sheriff/dependency-rule': 'error',
@@ -41,7 +41,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['Api/**/*.ts', 'src/**/*.{ts,tsx}'],
     ignores: ['src/Plugin/**'],
     rules: {
       'no-restricted-imports': ['error', { name: 'obsidian', message: 'Only Plugin/ may use Obsidian.' }] }

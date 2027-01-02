@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tyler Fowler
 import { z } from 'zod';
-import { Refusal } from './Refusal.ts'
+import { Refusal } from '../Refusal.ts'
 
 export const ReadRequest = z.object({
   concept: z.string(),
