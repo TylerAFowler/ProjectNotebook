@@ -6,6 +6,7 @@ import { Modal, Notice, Setting, type App, type Plugin } from 'obsidian';
 import type { NotebookDatabase, NotebookTransaction } from '#Core';
 import { Area } from '#Concept';
 import { describeError } from '#Utils';
+import { randomUUIDv7 } from 'node:crypto';
 
 export function addTestPanel(plugin: Plugin, database: NotebookDatabase): void {
   plugin.addRibbonIcon('flask-conical', 'Test the database', () => new TestPanel(plugin.app, database).open());
@@ -44,7 +45,7 @@ class TestPanel extends Modal {
   }
 
   private createArea(): void {
-    this.write((tx) => { tx.create(Area, { title: this.newTitle }); });
+    this.write((tx) => { tx.create(Area, randomUUIDv7(), { title: this.newTitle }); });
     this.newTitle = '';
   }
 

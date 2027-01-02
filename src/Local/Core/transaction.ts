@@ -5,10 +5,9 @@ import type { SQLiteAsyncTransaction } from 'drizzle-orm/sqlite-core';
 import { getTableName, eq, type EmptyRelations } from 'drizzle-orm';
 import type { ConceptDefinition } from '#Concept';
 import type { z }  from 'zod';
-import { randomUUIDv7 } from 'node:crypto';
 import { formatLocalTimestamp } from '#Utils';
 import { Concept } from '#Schema';
-import { RefusedError } from './RefusedError.ts';
+import { RefusedError, DuplicateUuidError } from './RefusedError.ts';
 
 export type DrizzleTransaction = SQLiteAsyncTransaction<'sync', NodeSQLiteRunResult, EmptyRelations>;
 export interface NotebookTransaction extends Omit<DrizzleTransaction, 'insert' | 'update' | 'delete' | 'transaction'>, Omit<TransactionHandler, 'get'> {}
@@ -32,10 +31,12 @@ class TransactionHandler implements ProxyHandler<DrizzleTransaction> {
         return Reflect.get(target, property);
     }
 
-    create<Schema extends z.ZodObject>(definition: ConceptDefinition<Schema>, values: z.output<Schema>): string {
+    create<Schema extends z.ZodObject>(definition: ConceptDefinition<Schema>, uuid: string, values: z.output<Schema>): string {
         const conceptName = getTableName(definition.table);
-        const uuid = randomUUIDv7();
         const created = formatLocalTimestamp(new Date());
+
+        const row = this.tx.select().from(Concept).where(eq(Concept.uuid, uuid)).get();
+        if (row) throw new DuplicateUuidError(uuid);
 
         this.tx.insert(Concept).values({ uuid, conceptName}).run();
         this.tx.insert(definition.table).values({ ...values, uuid, created }).run();

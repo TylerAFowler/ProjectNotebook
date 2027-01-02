@@ -5,4 +5,4 @@ export type { NotebookDatabase } from './database.ts';
 export { openDatabase } from './database.ts';
 export { checkInput } from './refusals.ts';
 export type { NotebookTransaction } from './transaction.ts';
-export { RefusedError } from './RefusedError.ts'
+export { RefusedError, DuplicateUuidError } from './RefusedError.ts'
