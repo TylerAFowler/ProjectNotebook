@@ -1,7 +1,7 @@
 import type { SheriffConfig } from '@sheriff-arch/sheriff-core';
 
 export const config: SheriffConfig = {
-    enableBarrelLess: true,    // folders without an index.ts (Plugin/, Data/Migration/) count too
+    enableBarrelLess: true,
     modules: {
         'src/Contract': 'contract',
         'src/Plugin': 'plugin',
