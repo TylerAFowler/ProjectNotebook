@@ -12,7 +12,7 @@ export class RefusedError extends Error {
 
 export class DuplicateUuidError extends RefusedError {
   constructor(uuid: string) {
-    super(`uuid: ${uuid} arleady exists.`);
+    super(`uuid: ${uuid} already exists.`);
     this.name = 'DuplicateUuidError';
   }
 }

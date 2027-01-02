@@ -31,7 +31,7 @@ class TransactionHandler implements ProxyHandler<DrizzleTransaction> {
         return Reflect.get(target, property);
     }
 
-    create<Schema extends z.ZodObject>(definition: ConceptDefinition<Schema>, uuid: string, values: z.output<Schema>): string {
+    create<Schema extends z.ZodObject>(definition: ConceptDefinition<Schema>, uuid: string, values: z.output<Schema>): void {
         const conceptName = getTableName(definition.table);
         const created = formatLocalTimestamp(new Date());
 
@@ -41,7 +41,6 @@ class TransactionHandler implements ProxyHandler<DrizzleTransaction> {
         this.tx.insert(Concept).values({ uuid, conceptName}).run();
         this.tx.insert(definition.table).values({ ...values, uuid, created }).run();
 
-        return uuid;
     }
 
     update<Schema extends z.ZodObject>(definition: ConceptDefinition<Schema>, uuid: string, values: Partial<z.output<Schema>>): void {
